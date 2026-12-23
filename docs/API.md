@@ -54,7 +54,7 @@ Most reads take:
 | --- | --- | --- |
 | GET | `/health` | name, version, and auth flag |
 | GET | `/me` | the caller's principal and auth state |
-| GET | `/status` | counts, model status; non-master callers get their owner only |
+| GET | `/status` | counts, model status, and queue counts; non-master callers get their owner only |
 | GET | `/owners` | owners visible to the caller |
 | GET | `/lexicons?owner=` | lexicons and weights for an owner |
 | GET | `/overview?owner=&scope=&model=` | counts, movers, recent evidence, clarifications, grid summary |
@@ -63,12 +63,15 @@ Most reads take:
 | GET | `/observations?owner=&scope=&model=&limit=` | recent observations (max 100) |
 | GET | `/grid?owner=&scope=&model=` | current plate: dimensions, capacity, empty cells, nodes |
 | GET | `/clarifications?owner=&status=&limit=` | the distinction queue (`open`, `resolved`, `dismissed`) |
+| GET | `/queue?owner=` | inbox counts, total, oldest pending age, last finish |
+| GET | `/queue/{id}` | one inbox receipt: status, attempts, availability, error |
 | GET | `/credentials?owner=` | credential metadata, never a token; a scoped credential sees only itself |
 
 `sort` is `usage`, `recent`, or `alpha`. `limit` is 1–200 for term pages;
 `offset` is 0–100,000. A search query is capped at 500 characters. The search
-fuses FTS5 lexical hits with vector hits using reciprocal-rank fusion, returning
-the best sense per term.
+fuses FTS5 lexical hits with vector hits using reciprocal-rank fusion. Each word
+result shows the sense that actually matched, not the usage-dominant sense. A
+vector-only candidate below `ATWINTOLOGY_RETRIEVAL_MIN` is dropped.
 
 `/term` includes `ambiguity`, the normalized Shannon entropy of the term's sense
 distribution. It is 0 when only one sense has usage. It is a description of
@@ -99,16 +102,37 @@ All write bodies are JSON with `Content-Type: application/json`.
 
 Returns `201` with `observation_id`, `owner_id`, `lexicon_id`, `timestamp_token`,
 `terms`, `definitions`, `changed_senses`, `warnings`, and `degraded`. Up to 64
-definitions may be attached. Up to
-20,000 characters of text are accepted by default; it is configurable with
-`ATWINTOLOGY_MAX_TEXT`.
+definitions may be attached, and one observation may introduce at most 512
+distinct terms. Up to 20,000 characters of text are accepted by default; it is
+configurable with `ATWINTOLOGY_MAX_TEXT`.
+
+Add `"async": true` to enqueue instead of waiting for the full ingest. The
+response is `202` with a receipt id, owner, lexicon, status, and a
+`deduplicated` flag. The worker applies the same lane and credential checks and
+rechecks credential revocation at claim time. The per-item state is available at
+`GET /queue/{id}` and the aggregate at `GET /queue?owner=`.
+
+`Idempotency-Key` (or `request_id` in the body, or per-item `request_id` in a
+batch) makes an async retry return the same receipt. The key is scoped to the
+owner and hashed against the normalized payload: the same key with a different
+payload is `409`. A batch-level `Idempotency-Key` is expanded to a stable
+per-item key derived from the header and index. The synchronous path is still
+append-only.
+
+The worker runs by default under `atwintology serve`; start a separate one with
+`atwintology worker`, or use `serve --no-worker` and a supervised worker. A
+transient provider or storage failure retries with exponential backoff up to five
+attempts; terminal errors retain their error object. `atwintology worker
+--retry-errors` requeues terminal errors.
 
 For an agent write, include `author_kind: "agent"` and `model: "<model-id>"` (or
 use an agent credential, which fixes both). The service creates the model lane
 on the first write.
 
 Batch form: send `{"observations": [ ... ]}`. Up to 100 items are processed;
-the response is `200` with one result per index, including per-item errors. A
+the response is `200` with one result per index, including per-item errors. With
+`"async": true` the response is `202` and each result carries its receipt; the
+batch-level key is derived per item when no item key is supplied. A synchronous
 batch is not a transaction across items — successful items commit.
 
 If definition extraction is requested and no chat model is configured, the
@@ -141,7 +165,9 @@ unavailable **embedding** backend is a hard failure and nothing is stored.
 
 The UI uses `update` for "save meaning" and offers a separate-sense checkbox.
 `source` is `manual`, `agent`, or `import`. The response includes `sense_id` and
-`changed`. Repeating the exact current definition is a no-op in history.
+`changed`. Repeating the exact current definition with identical provenance is a
+no-op in history; a changed confidence, source, model, or note appends a
+revision even when the definition text is the same.
 
 ### `POST /translate`
 
@@ -172,7 +198,10 @@ source word.
 
 `resolution` is `same`, `different`, or `dismiss`. The result becomes an
 `equivalent` or `contrast` relation with the note; `dismiss` records no
-relation. An agent credential is refused.
+relation. An agent credential is refused. An `equivalent` relation is a positive
+translation relation for that pair; a `contrast` relation blocks the pair even
+when vectors are close. A pair is not re-asked while both senses keep their
+current revisions; a later revision reopens the question.
 
 ### `POST /credentials`
 
@@ -233,8 +262,11 @@ validated against the requested JSON shape before it is used.
 ## Bounds and transport rules
 
 - Request body: 2 MB by default (`ATWINTOLOGY_MAX_BODY`, 16 KB–16 MB).
-- Batch: 100 observations. Definitions: 64 per observation.
+- Batch: 100 observations. Definitions: 64 per observation. Distinct terms: 512
+  per observation.
 - Text: 20,000 characters by default; definitions 1,000; notes 500.
+- Queue: one durable inbox row per async item. A request key is scoped to one
+  owner; the same key with a different normalized payload is `409`.
 - Credential labels: 80 characters; owner ids: 64 characters.
 - A malformed `Content-Type`, malformed JSON, or a missing `Content-Length` for
   a body is rejected before the service is called.

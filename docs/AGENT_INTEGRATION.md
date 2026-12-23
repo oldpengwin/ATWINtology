@@ -62,7 +62,9 @@ atwintology serve
 
 With a master token configured, every API call must carry either the master or a
 scoped credential. The local UI asks for a token. On a single-user loopback
-machine, open mode is simpler; it is not a multi-user mode.
+machine, open mode is simpler; it is not a multi-user mode. `serve` starts a
+background inbox worker by default; use `serve --no-worker` if you want to
+supervise `atwintology worker` separately.
 
 A minimum local setup is:
 
@@ -125,9 +127,24 @@ a later turn or the person can define it. Automatic extraction is opt-in with
 `--extract` or `"extract": true`. If no chat model is configured, the observation
 is still stored and the response names the degraded path.
 
-An ingest is always a new observation. Send a turn once; do not use it as a
-retryable idempotent write. If a write fails with an error label, read the hint
-and decide whether the observation should be retried once.
+A synchronous ingest is always a new observation. For high-rate or lossy
+traffic, enqueue with `"async": true` and an idempotency key:
+
+```sh
+curl -s http://127.0.0.1:8755/api/v1/ingest \
+  -H "Authorization: Bearer $AGENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: session-42-turn-7" \
+  -d '{"owner":"alex","text":"The trace is the recorded path of a run.","async":true}'
+```
+
+The response is `202` with a receipt id. `GET /api/v1/queue/{id}` reports the
+item, and `GET /api/v1/queue?owner=alex` gives depth and oldest lag. A retry with
+the same owner, key, and normalized payload returns the same receipt; the same
+key with a different payload is `409`. The worker rechecks the credential and
+lane before applying the observation. The queue is at-least-once transport with
+an exactly-once observation effect through the unique inbox id; a model call may
+be recomputed if the process died before the observation commit.
 
 ## 5. Read and translate
 
@@ -162,14 +179,19 @@ recorded as dismissed. The system never silently merges two terms.
 ## 6. A reliable loop
 
 1. Capture the relevant human and agent turns with the exact text and time.
+   Use the async receipt path when the agent is producing many turns.
 2. Add definitions only where the conversation supports them.
-3. Look up the person's terms before translating or answering.
+3. Look up the person's terms before translating or answering. Search returns
+   the sense that matched, not merely the most-used sense.
 4. Use `--mode update` when the person is sharpening an existing meaning;
    use `--mode new` only for a genuinely separate sense.
-5. Surface clarifications instead of choosing for the person.
+5. Surface clarifications instead of choosing for the person. Their `same` and
+   `different` answers become translation relations and can reopen a changed
+   pair.
 6. Preserve unmapped terms in translation; do not invent a synonym.
 7. If a model endpoint or extraction fails, report the degraded result and the
-   fixed error label.
+   fixed error label. Transient queue failures retry with backoff; a terminal
+   queue error is visible at its receipt.
 
 ## Boundaries
 

@@ -34,15 +34,21 @@ lexicon's concepts into another lexicon's nearest senses.
 
 ```text
 CLI / HTTP API / browser
-            |
-      LexiconService
-   ingest  lookup  search  translate  clarify  grid
-       \     |       |        |        |       /
-        \    |       |        |        |      /
-      LexiconStore + VectorIndex + FTS5 + ModelGateway
-                      |
-                  SQLite WAL
-                (one file, atomic)
+            |                         |
+            |                    durable inbox
+            |                         |
+            |                    LexiconWorker
+            |                         |
+            +------------+------------+
+                         |
+                   LexiconService
+              ingest  lookup  search  translate  clarify  grid
+                  \     |       |        |        |       /
+                   \    |       |        |        |      /
+                 LexiconStore + VectorIndex + FTS5 + ModelGateway
+                         |
+                     SQLite WAL
+                    (one file, atomic)
 ```
 
 | Module | Responsibility |
@@ -56,6 +62,7 @@ CLI / HTTP API / browser
 | `trends.py` | bucket aggregation, velocity, sparklines, stamp tokens |
 | `retrieval.py` | FTS5 + vector search with reciprocal-rank fusion |
 | `translate.py` | source-concept extraction and target rendering |
+| `worker.py` | durable inbox claim, retry, lease, and ingest |
 | `api.py` | local HTTP contract, auth, CSRF, static UI |
 | `web/` | zero-build browser client |
 
@@ -81,11 +88,21 @@ context window used to assign it. `term_minutes` is the compact use history
 that produces the timestamp token and all trend queries.
 
 `clarifications` hold a question about two nearly identical senses. Their
-answer becomes a `sense_relation`: `equivalent` or `contrast` with a note.
+answer becomes a `sense_relation`: `equivalent` or `contrast` with a note. The
+relation is used by translation, and a later definition revision can reopen the
+question.
+
+`inbox` holds async agent writes until `LexiconWorker` claims them. A claim
+commits a lease token, status, and availability before any model call; the worker
+finishes or fails only with that token. A replayed row checks the unique
+`observations.inbox_id`, so the observation effect is exactly-once while the
+transport is at-least-once.
 
 All writes are in `BEGIN IMMEDIATE` transactions. Reads use WAL snapshots.
-`meta.mutation_epoch` increments on any term/sense/vector mutation and is the
-cache key for the in-process vector and FTS indexes.
+`meta.mutation_epoch` increments on any term/sense/vector mutation. The vector
+index is updated incrementally from `sense_vector_log`; the clarification cache
+is refreshed from the same log. A usage-only mutation leaves the vector log
+unchanged and does not rebuild the matrix.
 
 ## Ingestion state machine
 
@@ -113,6 +130,13 @@ If a required embedding backend is down, the request fails with a labelled
 error and no rows are written. If an optional extraction backend is down, the
 ingest may proceed with explicit definitions and marks the response
 `degraded` with a reason; the warning is also visible in the UI.
+
+An async producer stops after validation and one durable inbox insert. The
+worker later runs the same ingest path. It rechecks that the queued credential
+was not revoked, and retries transient provider/storage failures with
+exponential backoff; validation errors are terminal. `serve` starts a worker by
+default, and `--no-worker` leaves supervision to a separate `atwintology
+worker`.
 
 ## Timestamp token
 
@@ -179,15 +203,19 @@ Hybrid retrieval returns sense-level candidates:
 
 1. FTS5 matches quoted query tokens against `sense_fts` (term plus current
    definition), filtered to the resolved lexicons.
-2. The vector index computes cosine similarity against current sense vectors.
+2. The vector index computes cosine similarity against current sense vectors;
+   candidates below `retrieval_min` are dropped.
 3. Reciprocal-rank fusion combines both with `k = 60`, preserving the
    original lexical and semantic scores.
-4. Results are de-duplicated to the best sense per term for the word list.
+4. Results are de-duplicated to the best sense per term, and the word row shows
+   the sense that actually matched rather than the usage-dominant sense.
 
-The vector index is in-process and cache-keyed by `mutation_epoch`. It uses one
-contiguous float32 matrix for numpy dot products. The cache is bounded by the
-number of senses in the store; a service should watch memory for very large
-lexicons. The limits file records the measured range.
+The vector index is in-process and uses one contiguous float32 matrix for numpy
+dot products. It is updated incrementally from `sense_vector_log`; the full
+matrix is rebuilt only on initialization, deletion, or an embedding-space
+change. The cache is bounded by the number of senses in the store. Query
+embeddings use a bounded in-memory cache and do not write the durable embedding
+table; only ingest/define do. The limits file records the measured range.
 
 ## Translation
 
@@ -197,11 +225,13 @@ Translation is concept-first and transparent.
 2. Match the longest known term spans from the source set in the input text.
 3. For each match, choose the source sense with the highest context + definition
    similarity.
-4. If the exact term exists in the target with a compatible sense, keep it.
-   Otherwise rank target senses by combined definition/context cosine.
-5. Accept a mapping above the translation threshold; render it. Below the
-   threshold, preserve the source term and carry the unmatched concept in the
-   response rather than inventing a synonym.
+4. If the exact term exists in the target with a compatible sense, it is a
+   strong prior, but a clearly closer qualified equivalent wins. Rank target
+   senses by combined definition/context cosine.
+5. A human `equivalent` relation is a positive relation; a `contrast` relation
+   blocks the mapping. Accept a mapping above the translation threshold; render
+   it. Below the threshold, preserve the source term and carry the unmatched
+   concept in the response rather than inventing a synonym.
 6. Return the translated text, ordered `concepts`, ordered `mappings`, and a
    list of `unmapped` spans.
 
@@ -210,16 +240,20 @@ render a fluent sentence with any model it likes.
 
 ## Clarification
 
-A new sense is compared with other senses in the same lexicon. If the two
-definitions are above the near-duplicate threshold (default 0.93) and belong
-to different terms, the service opens one clarification for the unordered pair.
-The same query never opens a duplicate. Answers:
+A new sense is compared with other senses in the same lexicon using a cached
+exact matrix. If the two definitions are above the near-duplicate threshold
+(default 0.93), belong to different terms, and do not contradict on a negation
+or clear morphological negation, the service opens one clarification for the
+unordered pair. The queue is capped per owner. The same open pair is never
+queued twice; a resolved or dismissed pair is not asked again while both senses
+keep their current revisions. Answers:
 
 - `same`: record an `equivalent` relation and resolve.
 - `different`: record a `contrast` relation with the person's note.
 - `dismiss`: resolve without a relation.
 
-The system does not silently merge those terms.
+The relation drives translation and can reopen the question after a later
+revision. The system does not silently merge those terms.
 
 ## Security boundaries
 
@@ -245,11 +279,14 @@ The system does not silently merge those terms.
 - SQLite connection per thread, WAL, foreign keys on, busy timeout 8s.
 - Write transactions retry only for `SQLITE_BUSY` on acquisition, then raise
   a labelled error. They never auto-repeat a write that may have landed.
-- Embedding/generation calls have timeouts and one retry only for an
-  idempotent read-style request. No background writes.
+- Embedding/generation calls have timeouts. Async work can run in the durable
+  worker; its transport is at-least-once, while the unique `inbox_id` makes the
+  observation effect exactly-once and the claim lease prevents an old worker
+  from overwriting a newer state. Model calls are not transactional.
 - A failed transaction rolls back entirely. The response says what failed;
   no partial success is returned as success.
-- `mutation_epoch` and all affected rows commit atomically.
+- `mutation_epoch` and all affected rows commit atomically; `sense_vector_log`
+  and `inbox` commits are separate where noted.
 
 ## Repository boundaries
 

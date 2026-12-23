@@ -38,6 +38,10 @@ vendor-neutral agent skill. One SQLite file is the system of record.
   threshold.
 - **A clarification queue.** Near-duplicate definitions across terms ask the
   person to say *same* or *different*; they are never silently merged.
+- **A durable write-behind worker.** Agent writes can be queued with
+  `"async": true`; a worker drains a SQLite inbox, preserves lanes, rechecks
+  credential revocation, and retries transient model failures with backoff. The
+  browser and API expose queue depth, oldest lag, and per-item receipts.
 - **Local by default.** No cloud account, hosted database, frontend build step,
   or background telemetry.
 
@@ -72,8 +76,10 @@ atwintology define trace "the recorded path of a run, with its timestamps" \
 atwintology serve --open
 ```
 
-`serve` binds `127.0.0.1:8755` by default. `--open` opens the browser; without it,
-open the printed URL. A synthetic teaching ledger is available:
+`serve` binds `127.0.0.1:8755` by default. It starts the background inbox worker
+in the same process; pass `--no-worker` to run the service alone and start
+`atwintology worker` separately. `--open` opens the browser; without it, open
+the printed URL. A synthetic teaching ledger is available:
 
 ```sh
 atwintology demo --owner demo
@@ -143,7 +149,8 @@ atwintology reindex --provider hash --model hash-256
 | `translate` | render a sentence in another vocabulary |
 | `clarify` | list or answer the distinction queue |
 | `token` | create, list, or revoke scoped credentials |
-| `serve` | run the local HTTP API and interface |
+| `serve` | run the local HTTP API, interface, and inbox worker |
+| `worker` | drain the durable inbox; `--once`, `--retry-errors`, `--batch` |
 | `doctor` | check storage, assets, and configured model endpoints |
 | `backup` | copy the SQLite store |
 | `reindex` | re-embed the store in a new or repaired space |
@@ -178,7 +185,21 @@ credentials, or resolve a clarification. In local open mode (no
 `ATWINTOLOGY_TOKEN`) those checks are not enforced, which is appropriate only
 for a single-user loopback install.
 
-The same API is available with `curl`, Python, or any shell-capable agent. See
+For high-rate agent traffic, enqueue instead of waiting for the full ingest:
+
+```sh
+curl -s http://127.0.0.1:8755/api/v1/ingest \
+  -H "Authorization: Bearer $AGENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: session-42-turn-7" \
+  -d '{"owner":"alex","text":"The trace is the recorded path of a run.","async":true}'
+```
+
+The response is `202` with a receipt id. `GET /queue/{id}` reports that item, and
+`GET /queue?owner=alex` gives aggregate depth and oldest lag. A retry with the
+same key and the same payload returns the same receipt; the same key with a
+different payload is `409`. The worker runs by default under `serve`; use
+`atwintology worker` for a separate supervised process. See
 [docs/API.md](docs/API.md) and [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md).
 
 ## Privacy and safety, stated plainly
@@ -211,23 +232,29 @@ The browser smoke needs Node.js and Playwright (`npm install` in `tests/ui`); it
 uses a system Chrome. The benchmark uses a deterministic hash-256 embedder by
 default, so it measures storage, FTS, vector search, and the grid rather than a
 particular model's latency. On this development machine, a 2,000-term /
-8,000-use synthetic ledger took about 3.5 seconds to define, 4.8 seconds to
-ingest, 0.2 seconds to project, and 23 ms per warm search, in a 22 MB store and
-about 60 MB RSS. A 5,000-term run also completed; its ingest time varied with
-host load, so the stable row is the one reported. Details and how to reproduce
-them are in [docs/LIMITS.md](docs/LIMITS.md) and
-[benchmarks/README.md](benchmarks/README.md).
+8,000-use synthetic ledger measured 4.4-6.8 s to define, 3.5-8.2 s to ingest,
+0.19-0.24 s to project, and 16-20 ms per warm search, in a 17 MB store and about
+80 MB RSS; the range is host-load variance. The queue benchmark put a 2,000-item
+producer at 0.14 ms per enqueue against 2.57 ms for a direct ingest, while the
+worker still took 3.1 ms per item. The async path therefore shortens the
+producer's wait, not the total work. The 1,000x end-to-end claim is not
+achievable for exact embeddings plus SQLite; the measured ceilings and the
+reproduction commands are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md),
+[docs/LIMITS.md](docs/LIMITS.md), and [benchmarks/README.md](benchmarks/README.md).
 
 What the tests cover: tokenization and Unicode, the timestamp store and
 30-day timelines, sense history, stem/form grouping, pragmatics aggregation,
 lanes, extraction, credentials, clarification, hybrid retrieval, both directions
 of translation, the grid sequence, API authorization and CSRF/origin checks, body
 and collection bounds, hostile inputs, concurrent writers, the CLI, embedding
-reindexing, and a browser smoke over the main flows, including 360, 390, and 720
-CSS-pixel layouts (the 720 pass is a 200%-zoom-equivalent layout), the
-timeline/pragmatics/morphology sheet, and the grid-growth/reflow path. The suite
-exercises the engine through its public services and the running HTTP service,
-with direct database assertions where the invariant is the persisted state.
+reindexing, async queue receipts, idempotency conflicts, lease recovery,
+transient retry/backoff, crash replay, relation-driven translation, and the
+fail-to-pass accuracy probes, plus a browser smoke over the main flows, including
+360, 390, and 720 CSS-pixel layouts (the 720 pass is a 200%-zoom-equivalent
+layout), the timeline/pragmatics/morphology sheet, and the grid-growth/reflow
+path. The suite exercises the engine through its public services and the running
+HTTP service, with direct database assertions where the invariant is the
+persisted state.
 
 ## Project layout
 

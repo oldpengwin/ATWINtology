@@ -1,11 +1,12 @@
 # Data model
 
 Storage is one SQLite database at `<home>/lexicon.db`, WAL mode, schema version
-1, with foreign keys enabled for every connection. All timestamps are UTC epoch
+3, with foreign keys enabled for every connection. All timestamps are UTC epoch
 milliseconds unless a column name ends in `_token` or `minute`.
 
-The schema is in `src/atwintology/schema.sql`. The server refuses a database
-whose `PRAGMA user_version` is not 1 rather than guessing at a migration.
+The schema is in `src/atwintology/schema.sql`. Initialization migrates schema 1
+and 2 forward to 3; an unknown `PRAGMA user_version` is refused rather than
+guessed at. There is no down-migration.
 
 ## Ownership and lanes
 
@@ -43,9 +44,12 @@ merge terms.
 
 A `senses` row is the current meaning. Its `current_revision_id` points at one
 `sense_revisions` row; updating a meaning appends a revision and moves the
-pointer. An exact repeat of the current definition is a no-op in history. A
+pointer. An exact repeat with the same source, model, confidence, and note is a
+no-op in history; a provenance-only change still appends a revision. A
 definition whose vector falls outside the merge threshold creates a second
-`senses` row instead.
+`senses` row instead. Definitions that differ by a negation marker or a clear
+morphological negation (`not`, `no`, `un-`, `non-`, `anti-`, `-less`) do not
+merge through the automatic path.
 
 `source` is one of:
 
@@ -56,10 +60,14 @@ definition whose vector falls outside the merge threshold creates a second
 - `import` — a definition came through the import/API path.
 - `llm` — a configured chat model proposed it. The model id is retained.
 
-`confidence` is supplied or defaulted; it is provenance, not a calibrated
-probability. `usage_count` is the cumulative count from occurrences. The context
-vector is a running normalized mean of observation context vectors weighted by
-occurrence count; `context_count` is the sum of those weights.
+`confidence` is supplied or defaulted provenance, not a calibrated probability.
+`measured_confidence` is a derived indicator exposed on reads: a prior from the
+declared confidence updated by usage count and the cosine between the current
+definition vector and the running context centroid. It has no ground-truth
+labels and is not an accuracy measurement. `usage_count` is the cumulative count
+from occurrences. The context vector is a running normalized mean of observation
+context vectors weighted by occurrence count; `context_count` is the sum of
+those weights.
 
 The sense vector is the normalized embedding of the definition (or of the
 surface text while provisional). Vectors and their dimension live beside the
@@ -80,8 +88,10 @@ recomputes its context vector. The `metadata` object is size-capped and contains
 the service's `atwintology` object (warnings, degraded, extracted).
 
 `occurrences` records the term-level evidence and the context window used to
-assign it. `assigned_by` is `single`, `context`, or `none`; `similarity` is
-descriptive and is rebuilt by reindexing. Multiple occurrences of a term in one
+assign it. `assigned_by` is `single`, `context`, `abstain`, `ambiguous`, or
+`none`; `similarity` is descriptive and is rebuilt by reindexing. A weak or tied
+context match leaves `sense_id` empty while the term usage still counts; it does
+not give the use to an arbitrary sense. Multiple occurrences of a term in one
 observation are grouped into the occurrence's `count`.
 
 `term_minutes` is why a term can show `202611210715-202611220700-…` without
@@ -106,9 +116,12 @@ is resolved. Resolving with `same` writes an `equivalent` relation; `different`
 writes a `contrast` relation with the note; `dismiss` writes neither. The service
 does not merge or delete either term.
 
-The clarification queue has a cap (250 open rows). Once full, new near-duplicate
-pairs are not queued and the ingest response carries a warning rather than
-failing the observation.
+The clarification queue has a cap of 250 open rows per owner. Once full, new
+near-duplicate pairs are not queued and the ingest response carries a warning
+rather than failing the observation. A resolved or dismissed pair is not asked
+again while both senses keep their existing revisions; a later revision reopens
+the question. An `equivalent` relation is used as a positive translation
+relation, and a `contrast` relation blocks that mapping.
 
 ## Credentials
 
@@ -122,12 +135,28 @@ revoked row remains with `revoked_at` set, so revocation is durable and the
 token cannot authenticate. `kind=agent` requires a model; `kind=human` forbids
 one. Credentials do not own data; they scope a principal.
 
+## Inbox
+
+`inbox` is the durable write-behind queue. Rows hold the resolved owner/lexicon,
+the serialized payload, an optional `request_key` plus payload `request_hash`
+(unique per owner and key), status
+(`pending`/`processing`/`done`/`error`), created/started/finished times,
+`available_at`, a per-claim `lease_token`, attempts, and the stored error object.
+Claims are committed before model work; a stale `processing` row becomes pending
+after its lease. Only the holder of the current lease token can finish or fail
+the row. `observations.inbox_id` is unique, so a crash after the observation
+commit replays without creating a second observation. The inbox and observation
+are separate committed transactions; the model call is not transactional.
+
 ## FTS and embeddings
 
 `sense_fts` is an FTS5 virtual table over `term`, `definition`, and unindexed
 `lexicon_id`/`term_id`, with the Porter + Unicode tokenizer. It is rowid-aligned
 to `senses.id` and is explicitly synchronized when a sense is created or its
 current definition changes; it is not maintained by SQL triggers.
+`sense_vector_log` records sense ids whose current vectors changed. The
+in-process vector and clarification indexes consume that log incrementally; a
+usage-only write changes the mutation epoch but not the vector log.
 
 `embedding_cache` is keyed by `(provider, model, kind, sha256)`. It stores the
 dimension and float32 vector. The service pins the embedding metadata in `meta`:
@@ -142,8 +171,11 @@ The metadata is written at first initialization. A service started with a
 different provider/model raises a configuration error rather than mixing
 spaces. `atwintology reindex` is the explicit path: it re-embeds senses,
 revisions, and observations in one transaction, rebuilds sense context means and
-occurrence similarities, updates the metadata, clears the cache, and bumps the
-mutation epoch. It does not reassign past occurrences to different senses.
+occurrence similarities, updates the metadata, clears the durable and in-memory
+embedding caches, clears the clarification cache, writes the vector log, and
+bumps the mutation epoch. It does not reassign past occurrences to different
+senses. Read-path query embeddings use a bounded in-memory cache and do not write
+the durable embedding table; write-path embeddings do.
 
 Other metadata keys:
 
@@ -165,8 +197,14 @@ Other metadata keys:
   positions are a read-time view, never stored.
 - A timestamp token is compact in `term_minutes`; the long string is materialized
   on read with a cap.
-- Retrieval scores are read-time; the vector index is cache-keyed by
-  `mutation_epoch` and rebuilt when the epoch changes.
+- Retrieval scores are read-time; the vector index is updated incrementally from
+  `sense_vector_log`, with a full rebuild on initialization, deletion, or an
+  embedding-space change. Search returns the matched sense for a term, not the
+  usage-dominant sense. A vector similarity below `retrieval_min` is not
+  returned without a lexical match.
+- The clarification cache is per lexicon, grows by capacity doubling, and is
+  refreshed from `sense_vector_log`. The phrase index is cached by lexicon and
+  highest term id.
 
 ## Size and concurrency
 

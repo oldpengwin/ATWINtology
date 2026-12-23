@@ -37,21 +37,29 @@ Ryzen 9 3950X (32 logical processors), Windows 11, Python 3.13.5, `hash-256`.
 
 | Terms | Uses | Define | Ingest | Grid | Warm search | SQLite | RSS |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 500 | 2,000 | 1.93 s | 0.91 s | 0.07 s | 15.7 ms | 5.6 MB | 51 MB |
-| 2,000 | 8,000 | 3.54 s | 4.82 s | 0.20 s | 22.7 ms | 22 MB | 61 MB |
-| 2,000 (repeat) | 8,000 | 3.48 s | 4.79 s | 0.19 s | 23.2 ms | — | 60 MB |
+| 2,000 | 8,000 | 4.4-6.8 s | 3.5-8.2 s | 0.19-0.24 s | 16-20 ms | 17 MB | 80 MB |
 | 100 (Ollama nomic-embed-text, 768d) | 400 | 2.31 s | 2.16 s | 0.025 s | 21.8 ms | 2.7 MB | 50 MB |
 
-A 5,000-term / 20,000-use run also completed: define about 6.8 s, grid about
-0.4 s, warm search about 37 ms, store about 55 MB, RSS about 76 MB. Its ingest
-time was unstable on this shared host (about 18 s in a quiet run, 49 s and 84 s
-under other load). Treat that as a warning about measuring on a busy machine,
-not as a throughput claim. The stable 2,000-term row is the one quoted in the
-project README.
+The 2,000-term range is host-load variance across repeat runs. Earlier readings
+of 3.5 s define / 4.8 s ingest were taken while a tokenizer bug collapsed the
+synthetic definitions to identical vectors, so the clarification queue hit its
+cap and stopped scanning. The current tokenizer keeps code and number-bearing
+terms distinct; the cache removed repeated vector reloads, and the remaining
+exact all-pairs dot is still quadratic. The 100-term row is a model-round-trip
+sample, not a same-size comparison with the hash rows.
 
-The 100-term row uses a real local embedding model over Ollama on the same
-machine. It shows the model round-trip cost on a small ledger; it is not a
-same-size comparison with the hash rows.
+## Worker benchmark
+
+```sh
+python benchmarks/worker_benchmark.py --terms 2000 --observations 2000 --batch 64
+```
+
+This runs direct ingest and the inbox worker on two empty stores with the same
+texts. On this machine the producer waited 0.14 ms per async enqueue against
+2.57 ms for direct ingest; the worker then spent 3.12 ms per item applying the
+full ingest. The async path shortens the producer's wait; it does not remove the
+worker's work. See [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md) for the
+ceiling and the 1,000x verdict.
 
 ## What the numbers mean
 
@@ -59,10 +67,13 @@ same-size comparison with the hash rows.
   scan. It does not include a chat model.
 - "Ingest" includes one context embedding and four term occurrences per
   observation, but no definition extraction.
-- "Warm search" is after the vector index has been built. The first search at
-  2,000 terms took roughly 0.05 s to build the index on this machine.
+- "Warm search" is after the vector index has been built. The index is updated
+  incrementally from `sense_vector_log`; a deletion or space change forces a
+  rebuild.
 - The search index is a dense numpy matrix over the selected senses. It is not an
-  ANN index; memory and time grow linearly with the number of senses.
+  ANN index; memory and time grow linearly with the number of senses. Query
+  embeddings use the bounded read cache and do not write the durable embedding
+  table.
 - RSS includes the Python process and numpy. The SQLite file size does not include
   the WAL at the moment of measurement.
 

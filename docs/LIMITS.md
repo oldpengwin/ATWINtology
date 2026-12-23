@@ -14,17 +14,23 @@ own latency and consume more memory.
 
 | Ledger | Define time | Ingest time | Grid | Warm search | SQLite file | RSS |
 | --- | --- | --- | --- | --- | --- | --- |
-| 500 terms / 2,000 uses | 1.93 s | 0.91 s | 0.07 s | 15.7 ms | 5.6 MB | 51 MB |
-| 2,000 terms / 8,000 uses | 3.54 s | 4.82 s | 0.20 s | 22.7 ms | 22 MB | 61 MB |
+| 2,000 terms / 8,000 uses | 4.4-6.8 s | 3.5-8.2 s | 0.19-0.24 s | 16-20 ms | 17 MB | 80 MB |
 
-Search timing excludes the first query, which builds the vector index; that
-first query added roughly 0.05–0.1 s at these sizes. "Uses" is the stored
-occurrence count, not the number of observations. The 2,000-term row was
-reproduced at 4.79 s ingest with 23.2 ms search on a repeat run. Reproduce with:
+The ranges are host-load variance across repeat runs. Earlier readings were
+lower only because a tokenizer bug collapsed synthetic definitions to the same
+vector, letting the clarification cap stop the scan early; the current
+tokenizer keeps code and number-bearing terms distinct. Search timing excludes
+the first query, which builds the vector index; the incremental index then
+applies only new or changed senses. "Uses" is the stored occurrence count, not
+the number of observations. The worker benchmark measured a 0.14 ms enqueue
+against a 2.57 ms direct ingest and a 3.12 ms worker item. See
+[PERFORMANCE.md](PERFORMANCE.md) for the full table and the 1,000x ceiling.
+Reproduce with:
 
 ```sh
 python benchmarks/benchmark.py --terms 2000 --observations 2000 --queries 50
 python benchmarks/benchmark.py --terms 500 --observations 500 --queries 20
+python benchmarks/worker_benchmark.py --terms 2000 --observations 2000 --batch 64
 ```
 
 A 5,000-term / 20,000-use run also completed. Its define, grid, search, disk, and
@@ -47,14 +53,15 @@ The benchmark script and the machine/time details are in
 
 - **One writer.** SQLite WAL allows concurrent readers, but writes serialize.
   The service retries a busy acquisition a bounded number of times, then returns
-  `storage_busy`. It does not have a queue or a distributed lock.
+  `storage_busy`. The durable inbox moves agent waits off the full ingest, but a
+  single SQLite writer still applies every observation; there is no distributed
+  lock.
 - **No multi-user tenancy.** There is no account system, per-owner login, or
   quota. Loopback open mode is one machine's local trust boundary.
 - **Linear vector search.** The in-process index computes cosine against the
   selected senses with a numpy matrix. There is no ANN index and no sharding.
-  The index is rebuilt when `mutation_epoch` changes. Cost grows with the number
-  of senses in the resolved view; the search numbers above are for these small
-  synthetic ledgers.
+  It is updated incrementally from `sense_vector_log`; a deletion still forces a
+  full rebuild. Cost grows with the number of senses in the resolved view.
 - **The grid is a projection.** It is deterministic 2D PCA, not a distance-
   preserving embedding. Two close cells are a summary of current vectors, not a
   claim that the words are synonyms. Grid positions are recomputed, not stored.
@@ -62,25 +69,43 @@ The benchmark script and the machine/time details are in
   meanings are separate senses. There is no operation to merge two senses or
   restore a prior revision. The record is inspectable; it is not a Git-like
   version tree.
-- **Clarification detection is pairwise.** A new or changed sense is compared
-  with other senses in its lexicon. The queue has a cap of 250 open rows; beyond
-  that, new pairs are skipped with a warning. The comparison is vector
-  similarity, not an adjudication by a model.
+- **Clarification detection is pairwise and exact.** A new or changed sense is
+  compared with other senses in its lexicon. The queue has a cap of 250 open
+  rows per owner; beyond that, new pairs are skipped with a warning. The
+  comparison is vector similarity plus a polarity guard, not an adjudication by
+  a model. The cache removes database reloads; the all-pairs dot remains
+  quadratic at very large vocabularies.
+- **Durability is process-crash, not power-loss, by default.** The store uses
+  SQLite WAL with `synchronous=NORMAL`. Committed rows survive a process crash;
+  the last transaction may be lost on an OS or power failure. The inbox is the
+  same database and has the same guarantee. `FULL` would cost materially more
+  per commit and is not the default.
+- **One observation has a term cap.** Up to 512 distinct terms per observation
+  (including detected known phrases) are stored; a larger vocabulary is refused
+  rather than silently truncated. Definitions remain capped at 64 per
+  observation.
 - **Minute-resolution timestamps.** The compact token is UTC
   `YYYYMMDDHHMM`. Multiple uses in one minute are stored as a count; the
   materialized token repeats the stamp rather than inventing sub-minute order.
-- **No observation deduplication.** An ingest always appends. The same turn sent
-  twice is two observations and two uses. There is no idempotency key.
+- **Sync ingest is append-only; async has a request key.** A synchronous ingest
+  always appends. An async ingest may carry an `Idempotency-Key` (or per-item
+  `request_id`); the same owner and key with the same payload returns the same
+  receipt, while a different payload is `409`. The transport is at-least-once;
+  the observation effect is exactly-once through the unique `inbox_id`. The
+  inbox row and observation are not one transaction, so a crash after the
+  observation commit replays the receipt check; model calls are not transactional
+  and may be recomputed before commit.
 - **No web corpus or external lookup.** Nothing fetches an encyclopedia, a
   search result, or a citation. The store is what you and your agents put into
   it.
 - **Translations are lexical.** The source span matcher looks up known terms and
   phrases up to six words. Translation returns a rewritten term sequence and
   evidence; it is not a fluent paraphrase. Unknown terms are preserved.
-- **Extraction is opt-in and bounded.** A chat model is asked for JSON; the
-  service validates the response and rejects terms not present in the utterance.
-  Extraction can fail; the observation is still stored with a degraded warning.
-  It is not a guarantee that the model's meaning is correct.
+- **Extraction is opt-in, bounded, and can run in the worker.** A chat model is
+  asked for JSON; the service validates the response and rejects terms not
+  present in the utterance. Extraction can fail; the observation is still stored
+  with a degraded warning. It is not a guarantee that the model's meaning is
+  correct. Async extraction is replayed if the worker retries before commit.
 - **The hash embedder is not semantics.** It is a deterministic baseline for
   tests and minimal installs. Do not treat hash-space neighbours as meaningful
   synonyms. Configure a local learned embedding model for real semantic use.
@@ -118,11 +143,12 @@ measurement above is a single-lane vocabulary, not a 50,000-agent stress test.
 
 ## Engineering limits
 
-- SQLite schema version 1 is the only supported version. There is no migration
-  framework; an unknown `user_version` is refused.
+- SQLite schema versions 1, 2, and 3 are migrated forward at initialization;
+  an unknown `user_version` is refused. There is no down-migration.
 - An embedding dimension is fixed per store until a deliberate reindex.
-- The extraction/embedding calls are synchronous and bounded by timeouts. There
-  is no job queue for model work.
+- The inbox worker can run extraction and call the model outside the write
+  transaction, with retry and lease recovery. One worker item is still one full
+  ingest; batch model calls and stacked commits are not implemented.
 - The UI targets a modern browser, has a responsive 390 px layout, and is a
   zero-build static client. It is not a native mobile application and has no
   offline install/service-worker mode.

@@ -35,7 +35,9 @@ stop a process from running a command needs an execution boundary elsewhere.
   stopped by the `Origin` check when a browser sends `Origin`.
 - An agent that has a scoped credential but tries to write a different lane,
   choose another model id, create a credential, create an owner, seed a demo, or
-  resolve a human distinction. It is refused with `403`.
+  resolve a human distinction. It is refused with `403`. Queued work keeps the
+  resolved lane/model and principal descriptor; the worker rechecks both lane
+  rules and credential revocation before applying the observation.
 - A remote client on a non-loopback bind when a token is configured. It must
   present a bearer token and is confined to its principal.
 - Accidental data loss from an unlabelled reset, an unbounded request, a malformed
@@ -53,7 +55,9 @@ stop a process from running a command needs an execution boundary elsewhere.
 - Traffic confidentiality. Non-loopback HTTP is still HTTP; use a TLS-terminating
   reverse proxy if the network is not trusted.
 - Denial of service by an authenticated client that is willing to spend the
-  server's CPU or write budget. There is no rate limiter.
+  server's CPU or write budget. There is no rate limiter. The queue gives a
+  bounded producer wait but not a bounded backlog; one observation is capped at
+  512 distinct terms and one async batch at 100 items.
 - The authenticity of the word "agent". A credential identifies a lane; it does
   not attest that the process on the other end is that model.
 
@@ -98,6 +102,27 @@ script that can execute in the page's origin can read it. The interface uses DOM
 text nodes, not `innerHTML`, and serves a deny-by-default CSP. If you do not need
 server auth, use loopback open mode rather than putting a master token in the
 browser.
+
+## Async queue
+
+`POST /ingest` with `"async": true` validates the same lane rules, stores the
+resolved owner, lexicon, author kind, model, and a principal descriptor in the
+`inbox` row, and returns a receipt. It does not store the bearer token. The
+worker reconstructs the principal from that descriptor and rechecks that the
+credential is still present and not revoked before applying the observation; a
+revoked credential cancels the queued item. `serve` starts the worker by
+default; `--no-worker` leaves supervision external.
+
+A client `Idempotency-Key` (or `request_id`) is scoped to the owner. The stored
+payload hash must match on replay; a different payload under the same key is
+`409`. The synchronous path is still append-only. A queue lease token is held
+in memory by the worker; a second worker cannot overwrite a finished row with an
+old token. The queue is local trust: a process that can open the data file can
+read queued payloads and is outside this boundary.
+
+The queue uses SQLite WAL with `synchronous=NORMAL`: committed work survives a
+process crash, but the last transaction may be lost on power failure. This is
+the same durability trade-off as the lexicon store, not a power-loss guarantee.
 
 ## HTTP boundary
 

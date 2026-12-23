@@ -50,8 +50,9 @@ atwintology ingest \
   --source chat
 ```
 
-Every ingest writes a new observation with a new timestamp; there is no
-automatic duplicate check. Do not resend the same turn.
+A synchronous ingest writes a new observation with a new timestamp. Do not
+resend a synchronous turn. For agent traffic that may be retried or is faster
+than a full ingest, use the queued form below with an idempotency key.
 
 If you can state a definition that the exchange supports, attach it. This is
 cheaper and more accurate than asking a second model to infer it.
@@ -113,6 +114,38 @@ file:
 atwintology ingest --file turns.json --json
 ```
 
+### Queued writes
+
+For high-rate agent traffic, add `"async": true` (or `--async` on the CLI) and a
+stable idempotency key. The call returns a receipt instead of waiting for the
+full ingest:
+
+```sh
+atwintology ingest --owner alex --text "The trace is the recorded path of a run." \
+  --source chat --async --request-key session-42-turn-7 --json
+```
+
+```sh
+curl -s http://127.0.0.1:8755/api/v1/ingest \
+  -H "Authorization: Bearer $AGENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: session-42-turn-7" \
+  -d '{"owner":"alex","text":"The trace is the recorded path of a run.","async":true}'
+```
+
+`202` carries a receipt id. `GET /api/v1/queue/{id}` reports that item; `GET
+/api/v1/queue?owner=alex` reports depth and oldest lag. A retry with the same
+owner, key, and normalized payload returns the same receipt; a different payload
+under the same key is `409`. The background worker applies the same lane check
+and rechecks credential revocation. The queue is at-least-once transport; the
+observation effect is exactly-once through the unique inbox id. A model call may
+be recomputed if the process dies before the observation commit.
+
+`atwintology serve` starts the worker by default; `atwintology worker` runs it
+separately (`serve --no-worker` disables the in-process one). If the queue has
+pending items, surface the oldest-pending age rather than claiming the write is
+complete.
+
 ## Look something up
 
 Use the narrowest view that answers the question.
@@ -128,8 +161,10 @@ atwintology terms --owner alex --scope collated --sort recent
   dense 30-day use timeline, pragmatics (speaker role, source, author/model),
   stem/observed forms, and relations for a term. Read the provenance before
   relying on a definition.
-- `search` fuses exact/lexical matches with semantic neighbours. The result
-  carries the source and confidence.
+- `search` fuses exact/lexical matches with semantic neighbours. The word row
+  shows the sense that matched, not just the usage-dominant sense, and carries
+  its source and confidence. A vector-only result below the configured floor is
+  omitted.
 - `terms` browses by usage, recency, or spelling.
 - A definition with `source: "surface"` is provisional. It is a held place for
   the word, not a meaning. Do not translate with it.
@@ -163,7 +198,9 @@ atwintology clarify list --owner alex
 
 Surface the question to the person with both definitions and let them decide
 whether the terms are the same or different. Their answer becomes a relation:
-`equivalent` or `contrast` with a note. Do not silently merge the terms.
+`equivalent` or `contrast` with a note. Translation uses the relation: an
+equivalent pair is a positive mapping, a contrast blocks it. A later definition
+revision can reopen the question. Do not silently merge the terms.
 
 ## HTTP form
 
@@ -175,10 +212,11 @@ Content-Type: application/json
 Authorization: Bearer <token-if-configured>
 ```
 
-Endpoints are under `/api/v1`: `ingest`, `define`, `terms`, `term`, `search`
-through `terms?q=`, `grid`, `translate`, `clarifications`, `credentials`,
-`overview`, `observations`, `status`. Successful writes return JSON with the
-observation and lexicon ids. Errors use:
+Endpoints are under `/api/v1`: `ingest` (with `async` and `Idempotency-Key`
+support), `define`, `terms`, `term`, `search` through `terms?q=`, `grid`,
+`translate`, `clarifications`, `credentials`, `overview`, `observations`,
+`status`, `queue`, and `queue/{id}`. Successful synchronous writes return JSON
+with the observation and lexicon ids; async writes return a receipt. Errors use:
 
 ```json
 {"error": {"code": "invalid_request", "message": "...", "hint": "..."}}
