@@ -72,7 +72,7 @@ def test_request_key_replays_the_same_receipt(runtime):
     assert other_owner["id"] != first["id"]
 
 
-def test_worker_preserves_the_agent_lane_and_rechecks_revocation(runtime):
+def test_worker_preserves_the_agent_lane_and_rechecks_revocation(runtime, monkeypatch):
     service = runtime.service
     credential = service.create_credential(
         "alice", kind="agent", model="atlas-4b", label="worker test"
@@ -100,7 +100,20 @@ def test_worker_preserves_the_agent_lane_and_rechecks_revocation(runtime):
         model="atlas-4b",
         principal=principal,
     )
+    calls = []
+    original_embed = service.models.embed
+
+    def spy(texts, *, kind="context"):
+        calls.append(list(texts))
+        return original_embed(texts, kind=kind)
+
+    monkeypatch.setattr(service.models, "embed", spy)
     summary = worker.run_once()
+    assert not any(
+        "tries again after revocation" in text
+        for batch in calls
+        for text in batch
+    )
     assert summary["errors"] == 1
     row = service.db.connection().execute(
         "SELECT status, error FROM inbox WHERE id = ?", (revoked["id"],)

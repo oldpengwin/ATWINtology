@@ -79,6 +79,21 @@ class LexiconWorker:
                 )
         return list(rows), lease_token
 
+    def _queued_credential_active(self, payload: dict[str, Any]) -> bool:
+        principal = payload.get("principal")
+        if not isinstance(principal, dict):
+            return True
+        credential_id = principal.get("credential_id")
+        if not credential_id:
+            return True
+        if str(principal.get("kind") or "") == "master":
+            return True
+        credential = self.service.db.connection().execute(
+            "SELECT revoked_at FROM credentials WHERE id = ?",
+            (credential_id,),
+        ).fetchone()
+        return credential is not None and credential["revoked_at"] is None
+
     def _prewarm(self, rows: list[sqlite3.Row]) -> None:
         """Batch the model calls the individual ingests are about to make.
 
@@ -96,6 +111,8 @@ class LexiconWorker:
             except (TypeError, ValueError):
                 continue
             if not isinstance(payload, dict):
+                continue
+            if not self._queued_credential_active(payload):
                 continue
             text = payload.get("text")
             if isinstance(text, str):
