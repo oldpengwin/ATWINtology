@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Protocol, Sequence
 
 import numpy as np
@@ -22,7 +23,7 @@ import numpy as np
 from .config import Config
 from .db import Database
 from .errors import ConfigError, ModelOutputError, ProviderUnavailable
-from .tokenize import content_tokens, normalize_surface, tokenize
+from .tokenize import LETTER_RE, STOPWORDS, normalize_surface, tokenize
 
 LOG = logging.getLogger(__name__)
 MAX_RESPONSE_BYTES = 8_000_000
@@ -183,6 +184,23 @@ def _pick_ollama_model(base_url: str, kind: str, timeout: float = 4.0) -> tuple[
     return str(candidates[0].get("name")), models
 
 
+@lru_cache(maxsize=131072)
+def _hash_slot(feature: str, dim: int) -> tuple[int, float]:
+    digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
+    index = int.from_bytes(digest[:4], "little") % dim
+    sign = 1.0 if digest[4] & 1 else -1.0
+    return index, sign
+
+
+def _is_content_norm(norm: str) -> bool:
+    return (
+        norm not in STOPWORDS
+        and 2 <= len(norm) <= 64
+        and LETTER_RE.search(norm) is not None
+        and not norm.isdigit()
+    )
+
+
 @dataclass
 class HashEmbedder:
     dim: int = 384
@@ -199,7 +217,9 @@ class HashEmbedder:
         raw_tokens = tokenize(text)
         if not raw_tokens:
             return vector.tolist()
-        content = {token.start for token in content_tokens(text)}
+        content = {
+            token.start for token in raw_tokens if _is_content_norm(token.norm)
+        }
         for token in raw_tokens:
             weight = 1.0 if token.start in content else 0.35
             self._add(vector, f"w:{token.norm}", weight)
@@ -210,12 +230,13 @@ class HashEmbedder:
                         self._add(vector, f"c{width}:{padded[index:index + width]}", 0.18)
         normalized = normalize_surface(text).casefold()
         self._add(vector, f"t:{normalized}", 0.15)
-        return _normalize(vector.tolist())
+        norm = float(np.linalg.norm(vector))
+        if norm:
+            vector /= norm
+        return vector.tolist()
 
     def _add(self, vector: np.ndarray, feature: str, weight: float) -> None:
-        digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
-        index = int.from_bytes(digest[:4], "little") % self.dim
-        sign = 1.0 if digest[4] & 1 else -1.0
+        index, sign = _hash_slot(feature, self.dim)
         vector[index] += sign * weight
 
 

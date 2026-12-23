@@ -1710,6 +1710,19 @@ class LexiconService:
         ).fetchall()
         if len(rows) < 2:
             return
+        matrix = np.stack(
+            [
+                np.frombuffer(row["definition_vector"], dtype=np.float32)
+                for row in rows
+            ]
+        ).astype(np.float32, copy=False)
+        norms = np.linalg.norm(matrix, axis=1)
+        norms[norms == 0] = 1.0
+        matrix = matrix / norms[:, None]
+        row_ids = np.fromiter((int(row["id"]) for row in rows), dtype=np.int64, count=len(rows))
+        row_terms = np.fromiter(
+            (int(row["term_id"]) for row in rows), dtype=np.int64, count=len(rows)
+        )
         by_id = {int(row["id"]): row for row in rows}
         created = 0
         for changed_id in changed:
@@ -1717,15 +1730,21 @@ class LexiconService:
             if target is None or str(target["display"]).strip() == "":
                 continue
             target_vector = np.frombuffer(target["definition_vector"], dtype=np.float32)
-            candidates: list[tuple[float, sqlite3.Row]] = []
-            for row in rows:
-                if int(row["id"]) == changed_id or int(row["term_id"]) == int(target["term_id"]):
-                    continue
-                score = _cosine(target_vector, np.frombuffer(row["definition_vector"], dtype=np.float32))
-                if score >= self.config.clarify_min:
-                    candidates.append((score, row))
-            candidates.sort(key=lambda pair: pair[0], reverse=True)
-            for _, other in candidates[:3]:
+            target_norm = float(np.linalg.norm(target_vector))
+            if target_norm == 0:
+                continue
+            scores = matrix @ (target_vector / target_norm)
+            eligible = (
+                (row_ids != changed_id)
+                & (row_terms != int(target["term_id"]))
+                & (scores >= self.config.clarify_min)
+            )
+            indices = np.flatnonzero(eligible)
+            if not indices.size:
+                continue
+            order = indices[np.argsort(-scores[indices], kind="stable")][:3]
+            candidates = [(float(scores[index]), rows[int(index)]) for index in order]
+            for _, other in candidates:
                 pair = tuple(sorted((changed_id, int(other["id"]))))
                 if self._clarification_exists(conn, pair[0], pair[1]):
                     continue
