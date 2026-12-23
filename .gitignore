@@ -38,3 +38,4 @@ tests/ui/artifacts/
 Thumbs.db
 .idea/
 .vscode/
+requirements-audit.txt
