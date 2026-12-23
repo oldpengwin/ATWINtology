@@ -118,6 +118,8 @@ class _ClarificationCache:
     definitions: list[str]
     vectors: np.ndarray
     positions: dict[int, int]
+    count: int
+    capacity: int
 
 
 def _validate_owner(owner: Any) -> str:
@@ -2140,6 +2142,8 @@ class LexiconService:
                 definitions=[],
                 vectors=np.zeros((0, 0), dtype=np.float32),
                 positions={},
+                count=0,
+                capacity=0,
             )
         matrix = np.stack(
             [np.frombuffer(row["definition_vector"], dtype=np.float32) for row in rows]
@@ -2147,15 +2151,24 @@ class LexiconService:
         norms = np.linalg.norm(matrix, axis=1)
         norms[norms == 0] = 1.0
         matrix = matrix / norms[:, None]
-        ids = np.asarray([int(row["id"]) for row in rows], dtype=np.int64)
+        count = len(rows)
+        capacity = max(64, count)
+        ids = np.zeros(capacity, dtype=np.int64)
+        term_ids = np.zeros(capacity, dtype=np.int64)
+        vectors = np.zeros((capacity, matrix.shape[1]), dtype=np.float32)
+        ids[:count] = [int(row["id"]) for row in rows]
+        term_ids[:count] = [int(row["term_id"]) for row in rows]
+        vectors[:count] = matrix
         return _ClarificationCache(
             last_seq=last_seq,
             ids=ids,
-            term_ids=np.asarray([int(row["term_id"]) for row in rows], dtype=np.int64),
+            term_ids=term_ids,
             displays=[str(row["display"]) for row in rows],
             definitions=[str(row["definition"]) for row in rows],
-            vectors=matrix,
-            positions={int(sense_id): index for index, sense_id in enumerate(ids)},
+            vectors=vectors,
+            positions={int(sense_id): index for index, sense_id in enumerate(ids[:count])},
+            count=count,
+            capacity=capacity,
         )
 
     def _clarification_state(
@@ -2173,7 +2186,7 @@ class LexiconService:
         )
         with self._clarify_lock:
             state = self._clarify_cache.get(lexicon_id)
-            if state is not None and state.last_seq == max_seq and len(state.ids) == count:
+            if state is not None and state.last_seq == max_seq and state.count == count:
                 return state
             if state is not None and state.last_seq <= max_seq:
                 changed = conn.execute(
@@ -2218,23 +2231,32 @@ class LexiconService:
                         new_definitions.append(str(row["definition"]))
                         new_vectors.append(vector)
                 if new_ids:
-                    start = len(state.ids)
-                    state.ids = np.concatenate(
-                        [state.ids, np.asarray(new_ids, dtype=np.int64)]
-                    )
-                    state.term_ids = np.concatenate(
-                        [state.term_ids, np.asarray(new_terms, dtype=np.int64)]
-                    )
+                    start = state.count
+                    required = start + len(new_ids)
+                    if required > state.capacity:
+                        capacity = max(required, max(64, state.capacity * 2))
+                        dim = int(new_vectors[0].size)
+                        ids = np.zeros(capacity, dtype=np.int64)
+                        term_ids = np.zeros(capacity, dtype=np.int64)
+                        vectors = np.zeros((capacity, dim), dtype=np.float32)
+                        if state.capacity:
+                            ids[:start] = state.ids[:start]
+                            term_ids[:start] = state.term_ids[:start]
+                            vectors[:start] = state.vectors[:start]
+                        state.ids = ids
+                        state.term_ids = term_ids
+                        state.vectors = vectors
+                        state.capacity = capacity
+                    state.ids[start:required] = np.asarray(new_ids, dtype=np.int64)
+                    state.term_ids[start:required] = np.asarray(new_terms, dtype=np.int64)
+                    state.vectors[start:required] = np.stack(new_vectors)
                     state.displays.extend(new_displays)
                     state.definitions.extend(new_definitions)
-                    if state.vectors.size == 0:
-                        state.vectors = np.stack(new_vectors)
-                    else:
-                        state.vectors = np.vstack([state.vectors, np.stack(new_vectors)])
                     for offset, sense_id in enumerate(new_ids):
                         state.positions[sense_id] = start + offset
+                    state.count = required
                 state.last_seq = max_seq
-                if len(state.ids) == count:
+                if state.count == count:
                     return state
             state = self._build_clarification_cache(conn, lexicon_id, max_seq)
             self._clarify_cache[lexicon_id] = state
@@ -2266,7 +2288,7 @@ class LexiconService:
             )
             return
         state = self._clarification_state(conn, lexicon_id)
-        if len(state.ids) < 2:
+        if state.count < 2:
             return
         created = 0
         for changed_id in changed:
@@ -2278,10 +2300,10 @@ class LexiconService:
                 continue
             target_term = int(state.term_ids[position])
             target_vector = state.vectors[position]
-            scores = state.vectors @ target_vector
+            scores = state.vectors[: state.count] @ target_vector
             eligible = (
-                (state.ids != int(changed_id))
-                & (state.term_ids != target_term)
+                (state.ids[: state.count] != int(changed_id))
+                & (state.term_ids[: state.count] != target_term)
                 & (scores >= self.config.clarify_min)
             )
             indices = np.flatnonzero(eligible)
