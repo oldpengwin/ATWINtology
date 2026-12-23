@@ -54,11 +54,13 @@ reading, agent tools, and low-friction cross-person translation.
 ## Capabilities and Constraints
 
 - Capture observations with an explicit timestamp, speaker kind, model name,
-  source, and optional conversation id.
+  source, role, and optional conversation id.
 - Separate a human's own dictionary from each agent model's dictionary and from
   a combined view.
-- Store compact occurrence history and expose the timestamp token and trend
-  series.
+- Store compact occurrence history and expose the timestamp token, a dense
+  30-day use timeline, and trend series.
+- Show the observed spellings and conservative stem hint beside the word, and
+  the speaker-role/source/author distribution behind its use.
 - Keep definition revisions instead of flattening them into one string.
 - Use a local model for optional definition extraction and embeddings; use
   explicit definitions without any model.

@@ -124,8 +124,10 @@ atwintology search "checks that stop a bad path" --owner alex
 atwintology terms --owner alex --scope collated --sort recent
 ```
 
-- `look` returns every sense, revision, evidence snippet, timestamp token, and
-  relation for a term. Read the provenance before relying on a definition.
+- `look` returns every sense, revision, evidence snippet, timestamp token, the
+  dense 30-day use timeline, pragmatics (speaker role, source, author/model),
+  stem/observed forms, and relations for a term. Read the provenance before
+  relying on a definition.
 - `search` fuses exact/lexical matches with semantic neighbours. The result
   carries the source and confidence.
 - `terms` browses by usage, recency, or spelling.

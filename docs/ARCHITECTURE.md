@@ -125,7 +125,14 @@ unbounded response.
 
 Trend queries aggregate the minute rows into day, week, or month buckets.
 Velocity compares the recent half-window with the previous half-window with a
-+1 prior smoothing term. A rising word is not a claim about quality.
++1 prior smoothing term. A rising word is not a claim about quality. A term
++ledger expands the store into a dense 30-day timeline for the word sheet; a
++collated view merges the per-lane series before rendering it.
+
+The read side also derives a pragmatics distribution (speaker role, observation
+source, and author/model) from the stored occurrences. Morphology is a display
+hint, not a linguistic stemmer: observed surfaces are kept per term, and a
+conservative stem hint links obvious forms for the related-forms list.
 
 ## Semantic grid
 

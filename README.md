@@ -16,10 +16,14 @@ vendor-neutral agent skill. One SQLite file is the system of record.
 
 - **Timestamped use, not a static dictionary.** Every capture appends the UTC
   minute token. A term can materialize its whole use history as a compact
-  timestamp string, and the trend views compare recent and prior windows.
+  timestamp string, expand it into a 30-day use timeline, and compare recent and
+  prior windows.
 - **Definitions that evolve in place.** A meaning gains revisions with
   provenance. A genuinely different meaning becomes a second sense; the reader
   can see all senses and the sense entropy of the term.
+- **Morphology and pragmatics, visible.** The word ledger shows observed
+  spellings, the stem hint that groups related forms, and the distribution of
+  speaker role, observation source, and author/model behind the current usage.
 - **Separate lanes per person and model.** Human, per-model agent, and read-only
   collated lexicons. An agent credential can write its own model lane and
   cannot write the human lane.
@@ -214,15 +218,16 @@ host load, so the stable row is the one reported. Details and how to reproduce
 them are in [docs/LIMITS.md](docs/LIMITS.md) and
 [benchmarks/README.md](benchmarks/README.md).
 
-What the tests cover: tokenization and Unicode, the timestamp store, sense
-history, lanes, extraction, credentials, clarification, hybrid retrieval,
-translation, the grid sequence, API authorization and CSRF/origin checks, body
+What the tests cover: tokenization and Unicode, the timestamp store and
+30-day timelines, sense history, stem/form grouping, pragmatics aggregation,
+lanes, extraction, credentials, clarification, hybrid retrieval, both directions
+of translation, the grid sequence, API authorization and CSRF/origin checks, body
 and collection bounds, hostile inputs, concurrent writers, the CLI, embedding
 reindexing, and a browser smoke over the main flows, including 360, 390, and 720
-CSS-pixel layouts (the 720 pass is a 200%-zoom-equivalent layout) and the
-grid-growth/reflow path. The suite exercises the engine through its public
-services and the running HTTP service, with direct database assertions where the
-invariant is the persisted state.
+CSS-pixel layouts (the 720 pass is a 200%-zoom-equivalent layout), the
+timeline/pragmatics/morphology sheet, and the grid-growth/reflow path. The suite
+exercises the engine through its public services and the running HTTP service,
+with direct database assertions where the invariant is the persisted state.
 
 ## Project layout
 

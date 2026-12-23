@@ -146,8 +146,8 @@ For a non-human view, use a selector:
 - `collated:alex:atlas-4b` — the owner's lanes plus that model
 
 The agent should read the returned `source`, `confidence`, `model`, `observed_at`,
-and timestamp token before treating a definition as settled. A provisional sense
-is a held place, not an inferred meaning.
+timestamp token, 30-day `timeline`, and `pragmatics` before treating a definition
+as settled. A provisional sense is a held place, not an inferred meaning.
 
 Read the clarification queue and surface questions to the person:
 

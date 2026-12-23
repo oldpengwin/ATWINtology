@@ -59,7 +59,7 @@ Most reads take:
 | GET | `/lexicons?owner=` | lexicons and weights for an owner |
 | GET | `/overview?owner=&scope=&model=` | counts, movers, recent evidence, clarifications, grid summary |
 | GET | `/terms?owner=&scope=&model=&q=&sort=&limit=&offset=` | a page of terms; `q` switches to hybrid search |
-| GET | `/term?owner=&scope=&model=&term=` | one term: senses, revisions, evidence, timestamp token, lanes, entropy |
+| GET | `/term?owner=&scope=&model=&term=` | one term: senses, revisions, evidence, timestamp token, dense 30-day timeline, pragmatics, stem/forms, lanes, entropy |
 | GET | `/observations?owner=&scope=&model=&limit=` | recent observations (max 100) |
 | GET | `/grid?owner=&scope=&model=` | current plate: dimensions, capacity, empty cells, nodes |
 | GET | `/clarifications?owner=&status=&limit=` | the distinction queue (`open`, `resolved`, `dismissed`) |

@@ -156,6 +156,10 @@ Other metadata keys:
 
 - `ambiguity` on a term is the normalized Shannon entropy of its sense usage
   counts. One used sense, or a single sense, is 0.
+- The 30-day `timeline` and `spark` series are read-time aggregations of the
+  merged lanes; the `pragmatics` object aggregates speaker role, source, and
+  author/model over stored occurrences. The stem is a display hint; observed
+  surfaces and related forms come from `term_surfaces` and `terms.stem`.
 - The grid vector for a term is the usage-weighted mean of its current sense
   vectors. It is projected to two dimensions with deterministic PCA; grid
   positions are a read-time view, never stored.

@@ -100,9 +100,11 @@ reflow animation and page transitions. No entrance choreography.
 
 The semantic grid is the product's fingerprint: a square-ish plate that grows
 with the lexicon, each cell a word, each word's position derived from its
-embedding. Selecting a cell opens the word's ledger entry. Reflowing the map
-after a definition change visibly slides words to their new semantic positions
-without leaving the frame.
+embedding. Selecting a cell opens the word's ledger entry, where the timestamp
+token expands into a 30-day use line and the roles, sources, authors, stem, and
+observed forms sit beside the definitions. Reflowing the map after a definition
+change visibly slides words to their new semantic positions without leaving the
+frame.
 
 ## Accessibility
 
