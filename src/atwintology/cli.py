@@ -9,6 +9,7 @@ import os
 import sys
 import webbrowser
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,9 @@ from . import __version__
 from .api import make_server
 from .app import Runtime, build_runtime
 from .config import Config, is_loopback_host, load_config
+from .db import Database
 from .errors import AtwintologyError, ConfigError, ValidationError
+from .lexicon import LexiconService
 from .timeutil import iso_utc
 
 LOG = logging.getLogger(__name__)
@@ -499,6 +502,59 @@ def _cmd_backup(args: argparse.Namespace) -> int:
         runtime.close()
 
 
+def _cmd_reindex(args: argparse.Namespace) -> int:
+    config = load_config()
+    db = Database(config.db_path)
+    db.initialize()
+    stored = (
+        db.meta_get("embed_provider"),
+        db.meta_get("embed_model"),
+        db.meta_get("embed_dim"),
+    )
+    if args.provider is None and args.model is None and all(stored):
+        provider, model = stored[0], stored[1]
+    elif args.provider is not None:
+        provider = args.provider
+        model = args.model
+        if model is None and all(stored) and stored[0] == provider:
+            model = stored[1]
+        elif model is None:
+            model = config.embed_model
+    elif args.model is not None:
+        provider = config.embed_provider
+        model = args.model
+    else:
+        provider, model = config.embed_provider, config.embed_model
+    target = replace(config, embed_provider=provider, embed_model=model or "")
+    backup = None
+    if not args.no_backup:
+        if args.backup:
+            backup = Path(args.backup).expanduser().resolve()
+        else:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            backup = target.home / "backups" / f"pre-reindex-{stamp}.db"
+        backup = db.backup(backup)
+    service = LexiconService(target, db=db, reconfigure_embedding=True)
+    try:
+        result = service.reindex()
+    finally:
+        service.db.close()
+    if args.json:
+        _emit_json({"backup": str(backup) if backup else None, **result})
+    else:
+        print(
+            f"reindexed {result['reembedded']} vectors in "
+            f"{result['provider']} / {result['model']} ({result['dim']}d)"
+        )
+        print(
+            f"senses: {result['senses']}  revisions: {result['revisions']}  "
+            f"observations: {result['observations']}  contexts: {result['contexts']}"
+        )
+        if backup:
+            print(f"backup: {backup}")
+    return 0
+
+
 def _cmd_skill(args: argparse.Namespace) -> int:
     path = Path(__file__).resolve().parent / "agent_skill.md"
     print(path.read_text(encoding="utf-8"))
@@ -674,6 +730,17 @@ def build_parser() -> argparse.ArgumentParser:
     backup = sub.add_parser("backup", help="copy the SQLite store to another path")
     backup.add_argument("output")
     backup.set_defaults(func=_cmd_backup)
+
+    reindex = sub.add_parser(
+        "reindex",
+        help="re-embed the whole store; stop the local service first",
+    )
+    reindex.add_argument("--provider", choices=("auto", "hash", "ollama", "openai"), default=None)
+    reindex.add_argument("--model", default=None)
+    reindex.add_argument("--backup", default=None, help="backup path before reindexing")
+    reindex.add_argument("--no-backup", action="store_true")
+    reindex.add_argument("--json", action="store_true")
+    reindex.set_defaults(func=_cmd_reindex)
 
     demo = sub.add_parser("demo", help="seed a synthetic demonstration lexicon")
     demo.add_argument("--owner", default="demo")

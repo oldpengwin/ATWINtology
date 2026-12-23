@@ -460,32 +460,35 @@ class ModelGateway:
         self._spec: EmbeddingSpec | None = None
         self._initialized = False
         self._chat_error = ""
+        self._reconfiguring = False
 
     # -- setup ------------------------------------------------------------------
 
-    def initialize(self) -> None:
+    def initialize(self, *, reconfigure: bool = False) -> None:
         if self._initialized:
             return
+        self._reconfiguring = reconfigure
         if self._embedder is None:
-            self._embedder = self._resolve_embedder()
+            self._embedder = self._resolve_embedder(ignore_stored=reconfigure)
         self._spec = self._embedder.spec
         if self._spec.dim <= 0:
             vectors = self._embedder.embed(["atwintology dimension check"])
             if not vectors or not vectors[0]:
                 raise ProviderUnavailable("The embedding provider returned an empty vector")
             self._spec = self._embedder.spec
-        self._persist_or_check_spec(self._spec)
+        if not reconfigure:
+            self._persist_or_check_spec(self._spec)
         if self._chat is None:
             self._chat = self._resolve_chat()
         self._initialized = True
 
-    def _resolve_embedder(self) -> Embedder:
+    def _resolve_embedder(self, *, ignore_stored: bool = False) -> Embedder:
         stored_provider = self.db.meta_get("embed_provider")
         stored_model = self.db.meta_get("embed_model")
         stored_dim = self.db.meta_get("embed_dim")
         requested_provider = self.config.embed_provider
         requested_model = self.config.embed_model
-        if stored_provider and stored_model and stored_dim:
+        if not ignore_stored and stored_provider and stored_model and stored_dim:
             if requested_provider not in ("auto", stored_provider):
                 raise ConfigError(
                     "The stored embedding space does not match ATWINTOLOGY_EMBED_PROVIDER",
@@ -616,6 +619,7 @@ class ModelGateway:
             return []
         assert self._embedder is not None
         assert self._spec is not None
+        self._assert_spec_current()
         values = [str(text) for text in texts]
         hashes = [hashlib.sha256(value.encode("utf-8")).hexdigest() for value in values]
         cached = self._cache_lookup(hashes, kind)
@@ -640,6 +644,24 @@ class ModelGateway:
 
     def embed_one(self, text: str, *, kind: str = "text") -> list[float]:
         return self.embed([text], kind=kind)[0]
+
+    def _assert_spec_current(self) -> None:
+        if self._reconfiguring or self._spec is None:
+            return
+        stored = (
+            self.db.meta_get("embed_provider"),
+            self.db.meta_get("embed_model"),
+            self.db.meta_get("embed_dim"),
+        )
+        if all(stored) and stored != (
+            self._spec.provider,
+            self._spec.model,
+            str(self._spec.dim),
+        ):
+            raise ConfigError(
+                "The embedding space was reindexed; restart the service before writing again",
+                hint="Restart the local service so it loads the new embedding space.",
+            )
 
     def _cache_lookup(self, hashes: list[str], kind: str) -> dict[str, list[float]]:
         assert self._spec is not None

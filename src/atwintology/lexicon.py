@@ -256,13 +256,15 @@ class LexiconService:
         embedder: Any | None = None,
         chat: Any | None = None,
         clock: Callable[[], int] | None = None,
+        reconfigure_embedding: bool = False,
     ) -> None:
         config.ensure_home()
         self.config = config
         self.db = db or Database(config.db_path)
         self.db.initialize()
+        self._embedding_reconfigure = reconfigure_embedding
         self.models = models or ModelGateway(self.db, config, embedder=embedder, chat=chat)
-        self.models.initialize()
+        self.models.initialize(reconfigure=reconfigure_embedding)
         self._clock = clock or now_ms
         self._credential_seen: dict[str, int] = {}
         self._credential_seen_lock = threading.Lock()
@@ -577,6 +579,127 @@ class LexiconService:
             },
             "models": self.models.status(probe=probe),
             "config": self.config.public(),
+        }
+
+    def reindex(self) -> dict[str, Any]:
+        """Re-embed every stored definition and observation in one transaction.
+
+        Sense assignments and revision history stay put. Their vectors, context
+        means, and occurrence similarities are rebuilt from the current rows.
+        """
+        if not self._embedding_reconfigure:
+            raise ValidationError(
+                "reindex needs a service opened for embedding reconfiguration"
+            )
+        spec = self.models.spec
+        dim = spec.dim
+        with self.db.transaction():
+            conn = self.db.connection()
+            senses = conn.execute(
+                "SELECT id, definition FROM senses ORDER BY id"
+            ).fetchall()
+            revisions = conn.execute(
+                "SELECT id, definition FROM sense_revisions ORDER BY id"
+            ).fetchall()
+            observations = conn.execute(
+                "SELECT id, text FROM observations ORDER BY id"
+            ).fetchall()
+
+            for start in range(0, len(senses), 64):
+                batch = senses[start:start + 64]
+                vectors = self.models.embed(
+                    [str(row["definition"]) for row in batch], kind="definition"
+                )
+                conn.executemany(
+                    "UPDATE senses SET definition_vector = ?, dim = ? WHERE id = ?",
+                    [(_pack(vector), dim, int(row["id"])) for row, vector in zip(batch, vectors)],
+                )
+            for start in range(0, len(revisions), 64):
+                batch = revisions[start:start + 64]
+                vectors = self.models.embed(
+                    [str(row["definition"]) for row in batch], kind="definition"
+                )
+                conn.executemany(
+                    "UPDATE sense_revisions SET definition_vector = ?, dim = ? WHERE id = ?",
+                    [(_pack(vector), dim, int(row["id"])) for row, vector in zip(batch, vectors)],
+                )
+            for start in range(0, len(observations), 64):
+                batch = observations[start:start + 64]
+                vectors = self.models.embed(
+                    [str(row["text"]) for row in batch], kind="context"
+                )
+                conn.executemany(
+                    "UPDATE observations SET context_vector = ?, dim = ? WHERE id = ?",
+                    [(_pack(vector), dim, int(row["id"])) for row, vector in zip(batch, vectors)],
+                )
+
+            # Rebuild the running, normalized context mean for each sense in the
+            # order the observation rows were written.
+            conn.execute("UPDATE senses SET context_vector = NULL, context_count = 0")
+            grouped = conn.execute(
+                "SELECT occ.sense_id AS sense_id, o.id AS observation_id, "
+                "o.context_vector AS vector, SUM(occ.count) AS weight "
+                "FROM occurrences occ JOIN observations o ON o.id = occ.observation_id "
+                "WHERE occ.sense_id IS NOT NULL "
+                "GROUP BY occ.sense_id, o.id ORDER BY occ.sense_id, o.id"
+            ).fetchall()
+            contexts: dict[int, tuple[np.ndarray, int]] = {}
+            for row in grouped:
+                sense_id = int(row["sense_id"])
+                vector = np.frombuffer(row["vector"], dtype=np.float32) if row["vector"] else None
+                if vector is None or vector.size != dim:
+                    continue
+                weight = int(row["weight"])
+                previous, merged = contexts.get(sense_id, (None, 0))
+                current = np.asarray(vector, dtype=np.float32)
+                if previous is not None and merged > 0:
+                    combined = current * weight + previous * merged
+                    norm = float(np.linalg.norm(combined))
+                    if norm > 0:
+                        combined = combined / norm
+                    current = combined
+                contexts[sense_id] = (current, merged + weight)
+            for sense_id, (vector, count) in contexts.items():
+                conn.execute(
+                    "UPDATE senses SET context_vector = ?, context_count = ? WHERE id = ?",
+                    (_pack(vector), count, sense_id),
+                )
+
+            # Similarity is descriptive provenance, not the assignment itself.
+            rows = conn.execute(
+                "SELECT occ.id AS occurrence_id, o.context_vector AS context, "
+                "s.definition_vector AS definition, o.dim AS context_dim, s.dim AS sense_dim "
+                "FROM occurrences occ "
+                "JOIN observations o ON o.id = occ.observation_id "
+                "JOIN senses s ON s.id = occ.sense_id "
+                "WHERE occ.sense_id IS NOT NULL"
+            ).fetchall()
+            for row in rows:
+                if int(row["context_dim"] or 0) != dim or int(row["sense_dim"] or 0) != dim:
+                    continue
+                similarity = _cosine(
+                    np.frombuffer(row["context"], dtype=np.float32),
+                    np.frombuffer(row["definition"], dtype=np.float32),
+                )
+                conn.execute(
+                    "UPDATE occurrences SET similarity = ? WHERE id = ?",
+                    (float(similarity), int(row["occurrence_id"])),
+                )
+
+            self.db.meta_set("embed_provider", spec.provider)
+            self.db.meta_set("embed_model", spec.model)
+            self.db.meta_set("embed_dim", str(spec.dim))
+            conn.execute("DELETE FROM embedding_cache")
+            self.db.bump_epoch()
+        return {
+            "provider": spec.provider,
+            "model": spec.model,
+            "dim": spec.dim,
+            "senses": len(senses),
+            "revisions": len(revisions),
+            "observations": len(observations),
+            "reembedded": len(senses) + len(revisions) + len(observations),
+            "contexts": len(contexts),
         }
 
     # -- credentials ------------------------------------------------------------

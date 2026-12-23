@@ -26,6 +26,7 @@ htmlcov/
 # Node and tooling
 node_modules/
 .playwright/
+tests/ui/artifacts/
 .impeccable/config.local.json
 .impeccable/live/
 .impeccable/review/
