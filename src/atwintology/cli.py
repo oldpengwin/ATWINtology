@@ -1,0 +1,715 @@
+"""Command line interface. Human-friendly by default, JSON with --json."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+import webbrowser
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .api import make_server
+from .app import Runtime, build_runtime
+from .config import Config, is_loopback_host, load_config
+from .errors import AtwintologyError, ConfigError, ValidationError
+from .timeutil import iso_utc
+
+LOG = logging.getLogger(__name__)
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2, default=str)
+
+
+def _configure_logging() -> None:
+    logging.basicConfig(
+        level=getattr(logging, os.environ.get("ATWINTOLOGY_LOG", "WARNING").upper(), logging.WARNING),
+        format="%(levelname)s %(name)s: %(message)s",
+    )
+
+
+def _runtime() -> Runtime:
+    return build_runtime(load_config())
+
+
+def _emit_json(value: Any) -> None:
+    print(_json(value))
+
+
+def _parse_selector(value: str) -> tuple[str, str, str | None]:
+    raw = value.strip()
+    if not raw:
+        raise ValidationError("selector is empty")
+    if ":" not in raw:
+        return raw, "human", None
+    kind, rest = raw.split(":", 1)
+    kind = kind.lower()
+    if kind == "human":
+        if ":" in rest:
+            raise ValidationError("human selectors are human:<owner>")
+        return rest, "human", None
+    if kind == "agent":
+        owner, separator, model = rest.partition(":")
+        if not separator or not model:
+            raise ValidationError("agent selectors are agent:<owner>:<model>")
+        return owner, "agent", model
+    if kind == "collated":
+        owner, separator, model = rest.partition(":")
+        if separator and not model:
+            raise ValidationError("collated selectors are collated:<owner>[:<model>]")
+        return owner, "collated", model or None
+    raise ValidationError("selector must be <owner>, human:<owner>, agent:<owner>:<model>, or collated:<owner>")
+
+
+def _definition_args(values: list[str] | None) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    for raw in values or []:
+        if "=" not in raw:
+            raise ValidationError("each --definition must look like term=meaning")
+        term, definition = raw.split("=", 1)
+        if not term.strip() or not definition.strip():
+            raise ValidationError("each --definition needs a term and a meaning")
+        result.append({"term": term.strip(), "definition": definition.strip()})
+    return result
+
+
+def _batches(raw: Any) -> list[dict[str, Any]]:
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, dict) and "observations" in raw:
+        items = raw["observations"]
+    elif isinstance(raw, dict):
+        items = [raw]
+    else:
+        raise ValidationError("JSON input must be an object, a list, or {'observations': [...]}")
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ValidationError("observations must be objects")
+    if not items:
+        raise ValidationError("the input has no observations")
+    if len(items) > 200:
+        raise ValidationError("a CLI batch may contain at most 200 observations")
+    return items
+
+
+def _observation_kwargs(item: dict[str, Any], defaults: dict[str, Any]) -> dict[str, Any]:
+    data = dict(defaults)
+    for key in (
+        "owner",
+        "text",
+        "author_kind",
+        "author_name",
+        "model",
+        "role",
+        "source",
+        "conversation_id",
+        "observed_at",
+        "definitions",
+        "extract",
+        "metadata",
+    ):
+        if key in item:
+            data[key] = item[key]
+    return data
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        runtime.service.resolve_view(args.owner, "human", create=True)
+        created = runtime.service.list_lexicons(args.owner)
+        if args.json:
+            _emit_json({"owner": args.owner, "lexicons": created, "database": str(runtime.config.home / "lexicon.db")})
+        else:
+            print(f"owner {args.owner} ready")
+            print(f"data: {runtime.config.home}")
+            print(f"database: {runtime.config.db_path}")
+            print("next: atwintology serve")
+    finally:
+        runtime.close()
+    return 0
+
+
+def _cmd_ingest(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        if args.file:
+            raw_text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+            raw = json.loads(raw_text)
+            items = _batches(raw)
+            defaults = {
+                "owner": args.owner,
+                "author_kind": args.author,
+                "model": args.model,
+                "role": args.role,
+                "source": args.source,
+                "extract": False,
+            }
+            results = []
+            for index, item in enumerate(items):
+                kwargs = _observation_kwargs(item, defaults)
+                kwargs.pop("file", None)
+                results.append(runtime.service.ingest(**kwargs))
+            if args.json:
+                _emit_json({"results": results})
+            else:
+                for index, result in enumerate(results):
+                    print(
+                        f"[{index}] stored observation {result['observation_id']} "
+                        f"in {result['lexicon_id']} ({result['terms'] and len(result['terms']) or 0} terms)"
+                    )
+                    for warning in result.get("warnings") or []:
+                        print(f"  warning: {warning}")
+            return 0
+        if not isinstance(args.text, str) or not args.text.strip():
+            raise ValidationError("provide --text or --file")
+        definitions = _definition_args(args.definition)
+        extract = args.extract
+        if extract is None:
+            extract = bool(not definitions and runtime.service.models.has_chat)
+        result = runtime.service.ingest(
+            owner=args.owner,
+            text=args.text,
+            author_kind=args.author,
+            author_name=args.name or "",
+            model=args.model,
+            role=args.role,
+            source=args.source,
+            conversation_id=args.conversation,
+            observed_at=args.at,
+            definitions=definitions or None,
+            extract=extract,
+        )
+        if args.json:
+            _emit_json(result)
+        else:
+            print(f"stored observation {result['observation_id']} in {result['lexicon_id']}")
+            print(f"timestamp_token: {result['timestamp_token']}")
+            print(f"terms: {', '.join(result['terms'])}")
+            if result.get("degraded"):
+                print("status: degraded (see warnings)")
+            for warning in result.get("warnings") or []:
+                print(f"warning: {warning}")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_define(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        result = runtime.service.define(
+            owner=args.owner,
+            scope=args.scope,
+            model=args.model,
+            term=args.term,
+            definition=args.definition,
+            source=args.source,
+            confidence=args.confidence,
+            observed_at=args.at,
+            note=args.note,
+            mode=args.mode,
+            sense_id=args.sense_id,
+        )
+        if args.json:
+            _emit_json(result)
+        else:
+            print(f"{args.term}: sense {result['sense_id']} updated={result['changed']}")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_look(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        result = runtime.retrieval.detail(
+            args.owner, scope=args.scope, model=args.model, term=args.term
+        )
+        if args.json:
+            _emit_json(result)
+        else:
+            print(result["term"])
+            print(f"  definition: {result['senses'][0]['definition'] if result['senses'] else '(none)'}")
+            print(f"  scope: {result['scope']} owner: {result['owner_id']}")
+            print(f"  uses: {result['activity']['total']}  last seen: {iso_utc(result['activity']['last_seen']) if result['activity'].get('last_seen') else 'never'}")
+            print(f"  timestamp token: {result['timestamp_token']['token']} ({result['timestamp_token']['total']} total)")
+            for lane in result["lanes"]:
+                print(f"  lane {lane['lexicon_id']}: {lane['term']} ({lane['activity']['total']} uses)")
+            for sense in result["senses"]:
+                marker = "provisional" if sense["provisional"] else sense["source"]
+                print(f"  - {sense['definition'] or '(no definition yet)'} [{marker}, conf {sense['confidence']:.2f}, uses {sense['usage_count']}]")
+            for relation in result["relations"]:
+                print(f"  relation: {relation['kind']} {relation['note'] or ''}")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_search(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        result = runtime.retrieval.browse(
+            args.owner,
+            scope=args.scope,
+            model=args.model,
+            query=args.query,
+            sort=args.sort,
+            limit=args.limit,
+            offset=args.offset,
+        )
+        if args.json:
+            _emit_json(result)
+        else:
+            for item in result["items"]:
+                definition = item["definition"].replace("\n", " ")[:120]
+                print(f"{item['usage']:>4}  {item['term']:<22} {definition}")
+            print(f"{result['total']} matching terms")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_terms(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        result = runtime.retrieval.browse(
+            args.owner,
+            scope=args.scope,
+            model=args.model,
+            sort=args.sort,
+            limit=args.limit,
+            offset=args.offset,
+        )
+        if args.json:
+            _emit_json(result)
+        else:
+            for item in result["items"]:
+                definition = item["definition"].replace("\n", " ")[:120]
+                print(f"{item['usage']:>4}  {item['term']:<22} {definition}")
+            print(f"{result['total']} terms")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_overview(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        result = runtime.retrieval.overview(
+            args.owner, scope=args.scope, model=args.model
+        )
+        if args.json:
+            _emit_json(result)
+        else:
+            counts = result["counts"]
+            print(f"{args.owner} / {args.scope}: {counts['terms']} terms, {counts['senses']} senses, {counts['observations']} observations")
+            print("rising:")
+            for item in result["trending"]:
+                print(f"  {item['term']}  {item['recent']} recent, {item['velocity']}x")
+            print("recent observations:")
+            for item in result["observations"]:
+                print(f"  {item['timestamp_token']} {item['author_kind']}: {item['text'][:100]}")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_grid(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        result = runtime.retrieval.grid(
+            args.owner, scope=args.scope, model=args.model
+        )
+        if args.json:
+            _emit_json(result)
+        else:
+            print(f"{result['width']}x{result['height']} grid, {result['count']} words, {result['empty']} open cells")
+            for node in result["nodes"][:20]:
+                print(f"  ({node['column']},{node['row']}) {node['term']}  {node['definition'][:80]}")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_translate(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        text = args.text_option if args.text_option is not None else args.text
+        if not text:
+            raise ValidationError("provide the text as an argument or with --text")
+        source = _parse_selector(args.source)
+        target = _parse_selector(args.target)
+        result = runtime.translation.translate(
+            text,
+            source_owner=source[0],
+            source_scope=source[1],
+            source_model=source[2],
+            target_owner=target[0],
+            target_scope=target[1],
+            target_model=target[2],
+        )
+        if args.json:
+            _emit_json(result)
+        else:
+            print(result["output"])
+            for mapping in result["mappings"]:
+                if mapping["kind"] == "unmapped":
+                    print(f"  {mapping['source']} -> (no equivalent)")
+                else:
+                    print(f"  {mapping['source']} -> {mapping['target']}  [{mapping['kind']} {mapping['score']:.2f}]")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_clarify(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        if args.action == "list":
+            rows = runtime.service.list_clarifications(
+                args.owner, status=args.status, limit=args.limit
+            )
+            if args.json:
+                _emit_json({"clarifications": rows})
+            else:
+                for row in rows:
+                    print(f"#{row['id']} [{row['status']}] {row['question']}")
+                    print(f"  {row['a_term']}: {row['a_definition']}")
+                    print(f"  {row['b_term']}: {row['b_definition']}")
+            return 0
+        if args.id is None:
+            raise ValidationError("clarify answer needs an id")
+        if args.resolution is None:
+            raise ValidationError("clarify answer needs --resolution")
+        result = runtime.service.answer_clarification(
+            int(args.id), resolution=args.resolution, note=args.note
+        )
+        if args.json:
+            _emit_json(result)
+        else:
+            print(f"clarification {result['id']}: {result['status']}")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_token(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        if args.action == "create":
+            result = runtime.service.create_credential(
+                args.owner,
+                kind=args.kind,
+                model=args.model,
+                label=args.label,
+            )
+            if args.json:
+                _emit_json(result)
+            else:
+                print(result["token"])
+                print("Store this token now; it is shown once.")
+                print(f"id: {result['id']}  owner: {result['owner_id']}  kind: {result['kind']}  model: {result['model']}")
+            return 0
+        if args.action == "list":
+            rows = runtime.service.list_credentials(args.owner)
+            if args.json:
+                _emit_json({"credentials": rows})
+            else:
+                for row in rows:
+                    print(f"{row['id']}  {row['kind']:<5} {row['model'] or '-':<24} {row['token_prefix']}… revoked={bool(row['revoked_at'])}")
+            return 0
+        runtime.service.revoke_credential(args.id)
+        if args.json:
+            _emit_json({"revoked": args.id})
+        else:
+            print(f"revoked {args.id}")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    config = load_config()
+    host = args.host or config.host
+    port = args.port or config.port
+    if not is_loopback_host(host) and not config.token:
+        raise ConfigError(
+            "A non-loopback bind requires ATWINTOLOGY_TOKEN",
+            hint="Set a long random token or bind 127.0.0.1.",
+        )
+    config = replace(config, host=host, port=port)
+    runtime = build_runtime(config)
+    server = make_server(runtime)
+    host_display = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
+    url = f"http://{host_display}:{server.server_address[1]}"
+    print(f"ATWINtology is running at {url}")
+    print("Press Ctrl+C to stop.")
+    if args.open:
+        webbrowser.open(url)
+    try:
+        server.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt:
+        print("\nstopping")
+    finally:
+        server.server_close()
+        runtime.close()
+    return 0
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        status = runtime.service.status(probe=True)
+        checks = {
+            "database": runtime.config.db_path.is_file(),
+            "web_ui": (Path(__file__).resolve().parent / "web" / "index.html").is_file(),
+            "agent_skill": (Path(__file__).resolve().parent / "agent_skill.md").is_file(),
+        }
+        if args.json:
+            _emit_json({"status": status, "checks": checks})
+        else:
+            print(f"database: {runtime.config.db_path} ({'ok' if checks['database'] else 'missing'})")
+            print(f"web ui: {'ok' if checks['web_ui'] else 'missing'}")
+            print(f"agent skill: {'ok' if checks['agent_skill'] else 'missing'}")
+            models = status["models"]
+            emb = models["embedding"]
+            print(f"embedding: {emb['provider']} / {emb['model']} ({emb['dim']}d)")
+            chat = models["chat"]
+            print(f"definition model: {chat.get('provider') or 'none'}" + (f" / {chat['model']}" if chat.get('model') else ""))
+            if chat.get("error"):
+                print(f"definition model detail: {chat['error']}")
+            print(f"counts: {status['counts']}")
+        return 0 if all(checks.values()) else 1
+    finally:
+        runtime.close()
+
+
+def _cmd_backup(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        target = runtime.service.db.backup(args.output)
+        print(str(target))
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_skill(args: argparse.Namespace) -> int:
+    path = Path(__file__).resolve().parent / "agent_skill.md"
+    print(path.read_text(encoding="utf-8"))
+    return 0
+
+
+def _cmd_install_skill(args: argparse.Namespace) -> int:
+    source = Path(__file__).resolve().parent / "agent_skill.md"
+    target = Path(args.target).expanduser().resolve() / "atwintology" / "SKILL.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists() and not args.force:
+        raise ValidationError(
+            f"{target} already exists; pass --force to replace it"
+        )
+    target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    print(str(target))
+    return 0
+
+
+def _cmd_demo(args: argparse.Namespace) -> int:
+    from .demo import seed_demo
+
+    runtime = _runtime()
+    try:
+        result = seed_demo(runtime, owner=args.owner, reset=args.reset)
+        if args.json:
+            _emit_json(result)
+        else:
+            print(f"demo owner {args.owner} ready")
+            print(f"observations: {result['observations']}  terms: {result['terms']}  clarifications: {result['clarifications']}")
+            print(f"open: atwintology serve")
+        return 0
+    finally:
+        runtime.close()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="atwintology",
+        description="A local, evolving lexicon for people and their agents.",
+        epilog=(
+            "Examples:\n"
+            "  atwintology init\n"
+            "  atwintology serve --open\n"
+            "  atwintology ingest --text \"Rigorous means thorough and verifiable.\"\n"
+            "  atwintology look rigorous\n"
+            "  atwintology translate --from alice --to bob --text \"gabagoo\""
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--version", action="version", version=__version__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    init = sub.add_parser("init", help="create the local store and an owner")
+    init.add_argument("--owner", default="me")
+    init.add_argument("--json", action="store_true")
+    init.set_defaults(func=_cmd_init)
+
+    ingest = sub.add_parser("ingest", help="store an observation and update its lexicon")
+    ingest.add_argument("--owner", default="me")
+    ingest.add_argument("--text", default=None)
+    ingest.add_argument("--file", default=None, help="JSON file, '-' for stdin; one observation or a batch")
+    ingest.add_argument("--author", choices=("human", "agent"), default="human")
+    ingest.add_argument("--model", default=None, help="required when --author agent")
+    ingest.add_argument("--name", default="")
+    ingest.add_argument("--role", default="user")
+    ingest.add_argument("--source", default="chat")
+    ingest.add_argument("--conversation", default=None)
+    ingest.add_argument("--at", default=None, help="ISO 8601 time or epoch; defaults to now")
+    ingest.add_argument("--definition", action="append", default=None, metavar="TERM=MEANING")
+    ingest.add_argument("--extract", dest="extract", action="store_true", default=None)
+    ingest.add_argument("--no-extract", dest="extract", action="store_false")
+    ingest.add_argument("--json", action="store_true")
+    ingest.set_defaults(func=_cmd_ingest)
+
+    define = sub.add_parser("define", help="set a definition directly on a lexicon")
+    define.add_argument("term")
+    define.add_argument("definition")
+    define.add_argument("--owner", default="me")
+    define.add_argument("--scope", choices=("human", "agent"), default="human")
+    define.add_argument("--model", default=None)
+    define.add_argument("--source", default=None)
+    define.add_argument("--confidence", type=float, default=None)
+    define.add_argument("--at", default=None)
+    define.add_argument("--note", default=None)
+    define.add_argument("--mode", choices=("auto", "update", "new"), default="auto")
+    define.add_argument("--sense-id", type=int, default=None)
+    define.add_argument("--json", action="store_true")
+    define.set_defaults(func=_cmd_define)
+
+    look = sub.add_parser("look", help="show one word's senses, evidence, and timestamp token")
+    look.add_argument("term")
+    look.add_argument("--owner", default="me")
+    look.add_argument("--scope", choices=("human", "agent", "collated"), default="human")
+    look.add_argument("--model", default=None)
+    look.add_argument("--json", action="store_true")
+    look.set_defaults(func=_cmd_look)
+
+    search = sub.add_parser("search", help="hybrid retrieval over a resolved view")
+    search.add_argument("query")
+    search.add_argument("--owner", default="me")
+    search.add_argument("--scope", choices=("human", "agent", "collated"), default="human")
+    search.add_argument("--model", default=None)
+    search.add_argument("--sort", default="usage")
+    search.add_argument("--limit", type=int, default=20)
+    search.add_argument("--offset", type=int, default=0)
+    search.add_argument("--json", action="store_true")
+    search.set_defaults(func=_cmd_search)
+
+    terms = sub.add_parser("terms", help="browse the terms in a view")
+    terms.add_argument("--owner", default="me")
+    terms.add_argument("--scope", choices=("human", "agent", "collated"), default="human")
+    terms.add_argument("--model", default=None)
+    terms.add_argument("--sort", choices=("usage", "recent", "alpha"), default="usage")
+    terms.add_argument("--limit", type=int, default=50)
+    terms.add_argument("--offset", type=int, default=0)
+    terms.add_argument("--json", action="store_true")
+    terms.set_defaults(func=_cmd_terms)
+
+    overview = sub.add_parser("overview", help="summary for an owner and view")
+    overview.add_argument("--owner", default="me")
+    overview.add_argument("--scope", choices=("human", "agent", "collated"), default="human")
+    overview.add_argument("--model", default=None)
+    overview.add_argument("--json", action="store_true")
+    overview.set_defaults(func=_cmd_overview)
+
+    grid = sub.add_parser("grid", help="show the semantic grid")
+    grid.add_argument("--owner", default="me")
+    grid.add_argument("--scope", choices=("human", "agent", "collated"), default="human")
+    grid.add_argument("--model", default=None)
+    grid.add_argument("--json", action="store_true")
+    grid.set_defaults(func=_cmd_grid)
+
+    translate = sub.add_parser("translate", help="render a message in another lexicon")
+    translate.add_argument("text", nargs="?")
+    translate.add_argument("--text", dest="text_option", default=None)
+    translate.add_argument("--from", dest="source", required=True, help="owner, human:owner, agent:owner:model, or collated:owner[:model]")
+    translate.add_argument("--to", dest="target", required=True)
+    translate.add_argument("--json", action="store_true")
+    translate.set_defaults(func=_cmd_translate)
+
+    clarify = sub.add_parser("clarify", help="list or answer the distinction queue")
+    clarify.add_argument("action", choices=("list", "answer"))
+    clarify.add_argument("id", nargs="?", default=None)
+    clarify.add_argument("--owner", default="me")
+    clarify.add_argument("--status", default="open")
+    clarify.add_argument("--limit", type=int, default=50)
+    clarify.add_argument("--resolution", choices=("same", "different", "dismiss"), default=None)
+    clarify.add_argument("--note", default=None)
+    clarify.add_argument("--json", action="store_true")
+    clarify.set_defaults(func=_cmd_clarify)
+
+    token = sub.add_parser("token", help="create, list, or revoke scoped credentials")
+    token.add_argument("action", choices=("create", "list", "revoke"))
+    token.add_argument("--owner", default="me")
+    token.add_argument("--kind", choices=("agent", "human"), default="agent")
+    token.add_argument("--model", default=None)
+    token.add_argument("--label", default="")
+    token.add_argument("id", nargs="?", default=None)
+    token.add_argument("--json", action="store_true")
+    token.set_defaults(func=_cmd_token)
+
+    serve = sub.add_parser("serve", help="run the local web UI and HTTP API")
+    serve.add_argument("--host", default=None)
+    serve.add_argument("--port", type=int, default=None)
+    serve.add_argument("--open", action="store_true", help="open the browser after binding")
+    serve.set_defaults(func=_cmd_serve)
+
+    doctor = sub.add_parser("doctor", help="check storage, UI assets, and model endpoints")
+    doctor.add_argument("--json", action="store_true")
+    doctor.set_defaults(func=_cmd_doctor)
+
+    backup = sub.add_parser("backup", help="copy the SQLite store to another path")
+    backup.add_argument("output")
+    backup.set_defaults(func=_cmd_backup)
+
+    demo = sub.add_parser("demo", help="seed a synthetic demonstration lexicon")
+    demo.add_argument("--owner", default="demo")
+    demo.add_argument("--reset", action="store_true", help="replace the named owner's data first")
+    demo.add_argument("--json", action="store_true")
+    demo.set_defaults(func=_cmd_demo)
+
+    skill = sub.add_parser("skill", help="print the vendor-neutral agent skill")
+    skill.set_defaults(func=_cmd_skill)
+
+    install_skill = sub.add_parser("install-skill", help="write the agent skill into a directory")
+    install_skill.add_argument("--target", default=".")
+    install_skill.add_argument("--force", action="store_true")
+    install_skill.set_defaults(func=_cmd_install_skill)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    _configure_logging()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args))
+    except AtwintologyError as error:
+        print(
+            f"error [{error.code}]: {error.message}" + (f"\n       {error.hint}" if error.hint else ""),
+            file=sys.stderr,
+        )
+        return 2
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, json.JSONDecodeError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,795 @@
+"""Local HTTP API and static UI server.
+
+Loopback by default. With a master token configured, every API call requires
+either that token or a scoped credential; agent credentials can write only
+their own model lane. Browser writes are same-origin or allowlisted.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import mimetypes
+import sqlite3
+import threading
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from . import __version__
+from .errors import (
+    AtwintologyError,
+    AuthError,
+    ForbiddenError,
+    NotFoundError,
+    PayloadTooLarge,
+    ValidationError,
+)
+from .lexicon import Principal
+from .app import Runtime
+
+LOG = logging.getLogger(__name__)
+WEB_ROOT = Path(__file__).resolve().parent / "web"
+API_PREFIX = "/api/v1"
+JSON_LIMIT = 2_000_000
+BATCH_LIMIT = 100
+
+_SERVE_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+class ApiServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, runtime: Runtime, address: tuple[str, int]) -> None:
+        self.runtime = runtime
+        super().__init__(address, ApiHandler)
+
+
+class ApiHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "ATWINtology"
+    sys_version = ""
+
+    # -- basic plumbing ---------------------------------------------------------
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A003
+        LOG.debug("http %s", format % args)
+
+    def _runtime(self) -> Runtime:
+        return self.server.runtime  # type: ignore[attr-defined]
+
+    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self._common_headers()
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _send_error_json(self, error: AtwintologyError) -> None:
+        self._send_json(error.status, {"error": error.public()})
+
+    def _common_headers(self) -> None:
+        for key, value in _SERVE_HEADERS.items():
+            self.send_header(key, value)
+        origin = self.headers.get("Origin")
+        if origin and self._cors_allowed(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+
+    def _send_bytes(
+        self,
+        status: int,
+        raw: bytes,
+        content_type: str,
+        *,
+        cache: str = "no-cache",
+        csp: bool = False,
+    ) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", cache)
+        self._common_headers()
+        if csp:
+            self.send_header("Content-Security-Policy", _CSP)
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _send_text(self, status: int, text: str, content_type: str = "text/plain; charset=utf-8") -> None:
+        self._send_bytes(status, text.encode("utf-8"), content_type)
+
+    # -- security gates ---------------------------------------------------------
+
+    def _host_allowed(self) -> bool:
+        runtime = self._runtime()
+        host_header = self.headers.get("Host")
+        if not host_header:
+            return True
+        try:
+            host = (urlsplit(f"//{host_header}").hostname or "").lower()
+        except ValueError:
+            return False
+        if runtime.config.host in {"0.0.0.0", "::"}:
+            return True
+        allowed = {
+            "127.0.0.1",
+            "localhost",
+            "::1",
+            runtime.config.host.lower(),
+        }
+        for origin in runtime.config.allowed_origins:
+            try:
+                allowed.add((urlsplit(origin).hostname or "").lower())
+            except ValueError:
+                continue
+        return host in allowed
+
+    def _cors_allowed(self, origin: str) -> bool:
+        runtime = self._runtime()
+        if origin in runtime.config.allowed_origins:
+            return True
+        host_header = self.headers.get("Host", "")
+        return _same_host(origin, host_header)
+
+    def _same_origin_for_write(self) -> bool:
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        runtime = self._runtime()
+        return origin in runtime.config.allowed_origins or _same_host(
+            origin, self.headers.get("Host", "")
+        )
+
+    def _authenticate(self) -> Principal | None:
+        runtime = self._runtime()
+        header = self.headers.get("Authorization")
+        if header is not None:
+            if not header.lower().startswith("bearer "):
+                raise AuthError("The Authorization header must use Bearer")
+            token = header[7:].strip()
+            principal = runtime.service.authenticate(token)
+            if principal is None:
+                raise AuthError("That credential is not valid")
+            return principal
+        if runtime.config.token:
+            raise AuthError("Authentication is required")
+        return None
+
+    def _enforce_origin(self) -> None:
+        if self.command in {"POST", "DELETE"} and not self._same_origin_for_write():
+            raise ForbiddenError("Cross-origin writes are not allowed")
+        if self.command == "OPTIONS":
+            origin = self.headers.get("Origin")
+            if origin and not self._cors_allowed(origin):
+                raise ForbiddenError("That origin is not allowed")
+
+    def _read_json(self) -> dict[str, Any]:
+        content_type = self.headers.get("Content-Type", "")
+        if content_type.split(";", 1)[0].strip().lower() != "application/json":
+            raise ValidationError("Content-Type must be application/json")
+        length_header = self.headers.get("Content-Length")
+        if length_header is None:
+            raise ValidationError("Content-Length is required")
+        try:
+            length = int(length_header)
+        except ValueError as exc:
+            raise ValidationError("Content-Length is invalid") from exc
+        runtime = self._runtime()
+        limit = min(runtime.config.max_body_bytes, JSON_LIMIT)
+        if length < 1:
+            raise ValidationError("Request body is empty")
+        if length > limit:
+            self.close_connection = True
+            raise PayloadTooLarge(
+                "Request body is too large",
+                hint=f"The limit is {limit} bytes.",
+            )
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise ValidationError("Request body ended early")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValidationError("Request body is not valid UTF-8 JSON") from exc
+        if not isinstance(payload, dict):
+            raise ValidationError("The request body must be a JSON object")
+        return payload
+
+    # -- dispatch ---------------------------------------------------------------
+
+    def do_OPTIONS(self) -> None:
+        try:
+            self._enforce_origin()
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self._common_headers()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        except AtwintologyError as error:
+            self._send_error_json(error)
+
+    def do_GET(self) -> None:
+        self._handle("GET")
+
+    def do_POST(self) -> None:
+        self._handle("POST")
+
+    def do_DELETE(self) -> None:
+        self._handle("DELETE")
+
+    def _handle(self, method: str) -> None:
+        runtime = self._runtime()
+        started = time.monotonic()
+        status = 500
+        try:
+            if not self._host_allowed():
+                raise ForbiddenError("This host is not allowed")
+            split = urlsplit(self.path)
+            path = unquote(split.path)
+            query = parse_qs(split.query, keep_blank_values=True)
+            if path.startswith(API_PREFIX):
+                self._enforce_origin()
+                status = self._handle_api(method, path, query)
+            elif method == "GET":
+                status = self._handle_static(path)
+            else:
+                raise NotFoundError("Route not found")
+        except AtwintologyError as error:
+            self._send_error_json(error)
+            status = error.status
+        except (ConnectionResetError, BrokenPipeError):
+            status = 499
+        except sqlite3.Error:
+            LOG.exception("storage error")
+            self._send_json(
+                500,
+                {
+                    "error": {
+                        "code": "storage_error",
+                        "message": "The storage layer failed",
+                        "hint": "Run the doctor command and check the data directory.",
+                    }
+                },
+            )
+            status = 500
+        except Exception:  # noqa: BLE001
+            LOG.exception("unhandled API error")
+            self._send_json(
+                500,
+                {
+                    "error": {
+                        "code": "internal_error",
+                        "message": "The request could not be completed",
+                        "hint": "Check the local logs or retry the request.",
+                    }
+                },
+            )
+            status = 500
+        finally:
+            LOG.info("%s %s -> %s in %.1fms", method, urlsplit(self.path).path, status, (time.monotonic() - started) * 1000)
+
+    def _handle_static(self, path: str) -> int:
+        if path in {"", "/"}:
+            relative = "index.html"
+        else:
+            relative = path.lstrip("/")
+        if ".." in relative or relative.startswith("/") or "\\" in relative:
+            raise NotFoundError("File not found")
+        target = (WEB_ROOT / relative).resolve()
+        try:
+            target.relative_to(WEB_ROOT.resolve())
+        except ValueError as exc:
+            raise NotFoundError("File not found") from exc
+        if not target.is_file():
+            raise NotFoundError("File not found")
+        raw = target.read_bytes()
+        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if target.suffix == ".html":
+            content_type = "text/html; charset=utf-8"
+        elif target.suffix in {".js", ".mjs"}:
+            content_type = "text/javascript; charset=utf-8"
+        elif target.suffix == ".css":
+            content_type = "text/css; charset=utf-8"
+        elif target.suffix == ".svg":
+            content_type = "image/svg+xml"
+        self._send_bytes(
+            200,
+            raw,
+            content_type,
+            cache="no-cache" if target.suffix in {".html", ".js", ".css"} else "public, max-age=3600",
+            csp=target.suffix == ".html",
+        )
+        return 200
+
+    # -- API routing ------------------------------------------------------------
+
+    def _handle_api(self, method: str, path: str, query: dict[str, list[str]]) -> int:
+        runtime = self._runtime()
+        if path == f"{API_PREFIX}/health" and method == "GET":
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "name": "ATWINtology",
+                    "version": __version__,
+                    "auth_required": bool(runtime.config.token),
+                },
+            )
+            return 200
+        principal = self._authenticate()
+        if method == "GET":
+            return self._get(path, query, principal)
+        if method == "POST":
+            return self._post(path, principal)
+        if method == "DELETE":
+            return self._delete(path, principal)
+        raise NotFoundError("Route not found")
+
+    def _get(self, path: str, query: dict[str, list[str]], principal: Principal | None) -> int:
+        runtime = self._runtime()
+        if path == f"{API_PREFIX}/me":
+            self._send_json(
+                200,
+                {
+                    "auth_required": bool(runtime.config.token),
+                    "authenticated": principal is not None,
+                    "kind": principal.kind if principal is not None else "open",
+                    "owner_id": principal.owner_id if principal is not None else None,
+                    "model": principal.model if principal is not None else None,
+                },
+            )
+            return 200
+        if path == f"{API_PREFIX}/status":
+            if principal is not None and not principal.is_master:
+                data = runtime.service.status(owner_id=principal.owner_id)
+            else:
+                data = runtime.service.status()
+            self._send_json(200, data)
+            return 200
+        if path == f"{API_PREFIX}/owners":
+            owners = runtime.service.list_owners()
+            if principal is not None and not principal.is_master:
+                owners = [item for item in owners if item["id"] == principal.owner_id]
+            self._send_json(200, {"owners": owners})
+            return 200
+        if path == f"{API_PREFIX}/lexicons":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            self._send_json(
+                200,
+                {
+                    "lexicons": runtime.service.list_lexicons(owner, principal=principal)
+                },
+            )
+            return 200
+        if path == f"{API_PREFIX}/overview":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            data = runtime.retrieval.overview(
+                owner,
+                scope=_scope(query),
+                model=_model(query),
+            )
+            self._send_json(200, data)
+            return 200
+        if path == f"{API_PREFIX}/terms":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            data = runtime.retrieval.browse(
+                owner,
+                scope=_scope(query),
+                model=_model(query),
+                query=_optional(query, "q"),
+                sort=_optional(query, "sort") or "usage",
+                limit=_int_query(query, "limit", 50),
+                offset=_int_query(query, "offset", 0),
+            )
+            self._send_json(200, data)
+            return 200
+        if path == f"{API_PREFIX}/term":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            term = _required(query, "term")
+            data = runtime.retrieval.detail(
+                owner,
+                scope=_scope(query),
+                model=_model(query),
+                term=term,
+            )
+            self._send_json(200, data)
+            return 200
+        if path == f"{API_PREFIX}/observations":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            data = runtime.retrieval.observations(
+                owner,
+                scope=_scope(query),
+                model=_model(query),
+                limit=_int_query(query, "limit", 8),
+            )
+            self._send_json(200, {"observations": data})
+            return 200
+        if path == f"{API_PREFIX}/grid":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            data = runtime.retrieval.grid(
+                owner,
+                scope=_scope(query),
+                model=_model(query),
+            )
+            self._send_json(200, data)
+            return 200
+        if path == f"{API_PREFIX}/clarifications":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            data = runtime.service.list_clarifications(
+                owner,
+                status=_optional(query, "status") or "open",
+                limit=_int_query(query, "limit", 50),
+                principal=principal,
+            )
+            self._send_json(200, {"clarifications": data})
+            return 200
+        if path == f"{API_PREFIX}/credentials":
+            owner = _required(query, "owner")
+            if principal is not None and not principal.is_master:
+                if principal.owner_id != owner:
+                    raise ForbiddenError("This credential belongs to another owner")
+            data = runtime.service.list_credentials(owner)
+            if principal is not None and not principal.is_master:
+                data = [item for item in data if item["id"] != principal.credential_id]
+            self._send_json(200, {"credentials": data})
+            return 200
+        raise NotFoundError("Route not found")
+
+    def _post(self, path: str, principal: Principal | None) -> int:
+        runtime = self._runtime()
+        if path == f"{API_PREFIX}/owners":
+            if principal is not None and not principal.is_master:
+                raise ForbiddenError("Only the master credential may create an owner")
+            body = self._read_json()
+            result = runtime.service.create_owner(
+                _required_body(body, "owner"),
+                label=body.get("label"),
+                principal=principal,
+            )
+            self._send_json(201, result)
+            return 201
+        if path == f"{API_PREFIX}/demo":
+            if principal is not None and not principal.is_master:
+                raise ForbiddenError("Only the master credential may seed the demo")
+            body = self._read_json()
+            from .demo import seed_demo
+
+            result = seed_demo(
+                runtime,
+                owner=str(body.get("owner") or "demo"),
+                reset=bool(body.get("reset", False)),
+            )
+            self._send_json(201, result)
+            return 201
+        if path == f"{API_PREFIX}/ingest":
+            body = self._read_json()
+            return self._ingest(body, principal)
+        if path == f"{API_PREFIX}/define":
+            body = self._read_json()
+            return self._define(body, principal)
+        if path == f"{API_PREFIX}/translate":
+            body = self._read_json()
+            source_owner = _required_body(body, "source_owner")
+            target_owner = _required_body(body, "target_owner")
+            _require_owner_read(principal, source_owner)
+            _require_owner_read(principal, target_owner)
+            result = runtime.translation.translate(
+                _required_body(body, "text"),
+                source_owner=source_owner,
+                target_owner=target_owner,
+                source_scope=_body_choice(body, "source_scope", "human"),
+                target_scope=_body_choice(body, "target_scope", "human"),
+                source_model=body.get("source_model"),
+                target_model=body.get("target_model"),
+            )
+            self._send_json(200, result)
+            return 200
+        if path.startswith(f"{API_PREFIX}/clarifications/"):
+            clarification_id = _path_int(path)
+            body = self._read_json()
+            if principal is not None and principal.kind == "agent":
+                raise ForbiddenError("An agent credential cannot resolve a human distinction")
+            result = runtime.service.answer_clarification(
+                clarification_id,
+                resolution=_required_body(body, "resolution"),
+                note=body.get("note"),
+                principal=principal,
+            )
+            self._send_json(200, result)
+            return 200
+        if path == f"{API_PREFIX}/credentials":
+            if principal is not None and not principal.is_master:
+                raise ForbiddenError("Only the master credential may create credentials")
+            body = self._read_json()
+            result = runtime.service.create_credential(
+                _required_body(body, "owner"),
+                kind=str(body.get("kind") or "agent"),
+                model=body.get("model"),
+                label=str(body.get("label") or ""),
+                principal=principal,
+            )
+            self._send_json(201, result)
+            return 201
+        raise NotFoundError("Route not found")
+
+    def _delete(self, path: str, principal: Principal | None) -> int:
+        runtime = self._runtime()
+        if path.startswith(f"{API_PREFIX}/credentials/"):
+            if principal is not None and not principal.is_master:
+                raise ForbiddenError("Only the master credential may revoke credentials")
+            credential_id = path[len(f"{API_PREFIX}/credentials/"):]
+            if not credential_id:
+                raise NotFoundError("Credential not found")
+            runtime.service.revoke_credential(credential_id)
+            self._send_json(200, {"revoked": credential_id})
+            return 200
+        raise NotFoundError("Route not found")
+
+    # -- mutations --------------------------------------------------------------
+
+    def _ingest(self, body: dict[str, Any], principal: Principal | None) -> int:
+        runtime = self._runtime()
+        if "observations" in body:
+            observations = body["observations"]
+            if not isinstance(observations, list) or not observations:
+                raise ValidationError("observations must be a non-empty list")
+            if len(observations) > BATCH_LIMIT:
+                raise ValidationError(f"a batch may contain at most {BATCH_LIMIT} observations")
+            results = []
+            for index, item in enumerate(observations):
+                if not isinstance(item, dict):
+                    results.append(
+                        {
+                            "index": index,
+                            "ok": False,
+                            "error": {
+                                "code": "invalid_request",
+                                "message": "each observation must be an object",
+                            },
+                        }
+                    )
+                    continue
+                try:
+                    prepared = _prepare_ingest(item, principal)
+                    result = runtime.service.ingest(**prepared)
+                except AtwintologyError as error:
+                    results.append({"index": index, "ok": False, "error": error.public()})
+                else:
+                    results.append({"index": index, "ok": True, "result": result})
+            self._send_json(200, {"results": results})
+            return 200
+        prepared = _prepare_ingest(body, principal)
+        result = runtime.service.ingest(**prepared)
+        self._send_json(201, result)
+        return 201
+
+    def _define(self, body: dict[str, Any], principal: Principal | None) -> int:
+        runtime = self._runtime()
+        prepared = _prepare_define(body, principal)
+        result = runtime.service.define(**prepared)
+        self._send_json(201, result)
+        return 201
+
+    # -- error helpers ---------------------------------------------------------
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:  # noqa: D401
+        error = _http_error(code, message)
+        try:
+            self._send_json(error.status, {"error": error.public()})
+        except Exception:  # noqa: BLE001
+            self.close_connection = True
+
+
+def make_server(runtime: Runtime) -> ApiServer:
+    return ApiServer(runtime, (runtime.config.host, runtime.config.port))
+
+
+# -- pure helpers ---------------------------------------------------------------
+
+
+def _same_host(origin: str, host_header: str) -> bool:
+    if not origin or not host_header:
+        return False
+    try:
+        parsed = urlsplit(origin)
+        origin_host = (parsed.hostname or "").lower()
+        origin_port = parsed.port
+        host_parts = urlsplit(f"//{host_header}")
+        host = (host_parts.hostname or "").lower()
+        host_port = host_parts.port
+    except ValueError:
+        return False
+    if origin_host != host:
+        return False
+    if origin_port is not None and host_port is not None and origin_port != host_port:
+        return False
+    return True
+
+
+def _http_error(code: int, message: str | None) -> AtwintologyError:
+    status = int(code)
+    if status == 400:
+        return ValidationError(message or "Bad request")
+    if status == 401:
+        return AuthError(message or "Authentication required")
+    if status == 403:
+        return ForbiddenError(message or "Forbidden")
+    if status == 404:
+        return NotFoundError(message or "Not found")
+    if status == 413:
+        return PayloadTooLarge(message or "Request too large")
+    if status == 414:
+        error = AtwintologyError(message or "URI too long")
+        error.code = "uri_too_long"
+        error.status = 414
+        return error
+    return AtwintologyError(message or "Request failed")
+
+
+def _path_int(path: str) -> int:
+    tail = path.rsplit("/", 1)[-1]
+    if not tail.isdigit():
+        raise NotFoundError("Resource not found")
+    return int(tail)
+
+
+def _require_owner_read(principal: Principal | None, owner: str) -> None:
+    if principal is None or principal.is_master:
+        return
+    if principal.owner_id != str(owner).strip().lower():
+        raise ForbiddenError("This credential can only read its own owner's lexicons")
+
+
+def _required(query: dict[str, list[str]], name: str) -> str:
+    value = query.get(name)
+    if not value or not value[0].strip():
+        raise ValidationError(f"query parameter '{name}' is required")
+    return value[0].strip()
+
+
+def _optional(query: dict[str, list[str]], name: str) -> str | None:
+    value = query.get(name)
+    if not value:
+        return None
+    return value[0].strip() or None
+
+
+def _int_query(query: dict[str, list[str]], name: str, default: int) -> int:
+    raw = _optional(query, name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ValidationError(f"query parameter '{name}' must be an integer") from exc
+
+
+def _scope(query: dict[str, list[str]]) -> str:
+    return _optional(query, "scope") or "human"
+
+
+def _model(query: dict[str, list[str]]) -> str | None:
+    value = _optional(query, "model")
+    return value or None
+
+
+def _required_body(body: dict[str, Any], name: str) -> Any:
+    if name not in body or body[name] in (None, ""):
+        raise ValidationError(f"body field '{name}' is required")
+    return body[name]
+
+
+def _body_choice(body: dict[str, Any], name: str, default: str) -> str:
+    value = body.get(name)
+    if value in (None, ""):
+        return default
+    if not isinstance(value, str):
+        raise ValidationError(f"body field '{name}' must be a string")
+    return value
+
+
+def _prepare_ingest(body: dict[str, Any], principal: Principal | None) -> dict[str, Any]:
+    if not isinstance(body, dict):
+        raise ValidationError("each observation must be an object")
+    owner = body.get("owner")
+    author_kind = body.get("author_kind")
+    model = body.get("model")
+    if owner in (None, ""):
+        if principal is not None and principal.owner_id:
+            owner = principal.owner_id
+        else:
+            raise ValidationError("body field 'owner' is required")
+    if principal is not None:
+        if not principal.is_master and principal.owner_id != str(owner).strip().lower():
+            raise ForbiddenError("This credential belongs to another owner")
+        if principal.kind == "agent":
+            if author_kind not in (None, "", "agent"):
+                raise ForbiddenError("An agent credential cannot write the human lane")
+            if model not in (None, "", principal.model):
+                raise ForbiddenError("An agent credential cannot write another model's lane")
+            author_kind = "agent"
+            model = principal.model
+        elif principal.kind == "human":
+            if author_kind not in (None, "", "human"):
+                raise ForbiddenError("A human credential cannot write an agent lane")
+            if model not in (None, ""):
+                raise ForbiddenError("A human credential cannot name a model")
+            author_kind = "human"
+            model = None
+    if owner is None:
+        raise ValidationError("body field 'owner' is required")
+    return {
+        "owner": owner,
+        "text": _required_body(body, "text"),
+        "author_kind": author_kind or "human",
+        "author_name": str(body.get("author_name") or ""),
+        "model": model,
+        "role": str(body.get("role") or "user"),
+        "source": str(body.get("source") or "chat"),
+        "conversation_id": body.get("conversation_id"),
+        "observed_at": body.get("observed_at"),
+        "definitions": body.get("definitions"),
+        "extract": bool(body.get("extract", False)),
+        "metadata": body.get("metadata"),
+        "principal": principal,
+    }
+
+
+def _prepare_define(body: dict[str, Any], principal: Principal | None) -> dict[str, Any]:
+    owner = body.get("owner")
+    if owner in (None, "") and principal is not None and principal.owner_id:
+        owner = principal.owner_id
+    if owner in (None, ""):
+        raise ValidationError("body field 'owner' is required")
+    scope = body.get("scope") or "human"
+    model = body.get("model")
+    if principal is not None and not principal.is_master:
+        if principal.owner_id != str(owner).strip().lower():
+            raise ForbiddenError("This credential belongs to another owner")
+        if principal.kind == "agent":
+            scope = "agent"
+            model = principal.model
+        elif principal.kind == "human":
+            if model not in (None, ""):
+                raise ForbiddenError("A human credential cannot name a model")
+            scope = "human"
+            model = None
+    return {
+        "owner": owner,
+        "scope": scope,
+        "model": model,
+        "term": _required_body(body, "term"),
+        "definition": _required_body(body, "definition"),
+        "source": str(body.get("source") or ("agent" if scope == "agent" else "manual")),
+        "confidence": body.get("confidence"),
+        "observed_at": body.get("observed_at"),
+        "note": body.get("note"),
+        "mode": str(body.get("mode") or "auto"),
+        "sense_id": body.get("sense_id"),
+        "principal": principal,
+    }
