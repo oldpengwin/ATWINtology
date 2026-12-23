@@ -8,6 +8,7 @@ explicit reindex operation.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import logging
 import math
@@ -94,14 +95,14 @@ def _read_json(
         retryable = exc.code == 429 or exc.code >= 500
         LOG.warning("model endpoint returned HTTP %s", exc.code)
         raise _EndpointFailure(retryable=retryable) from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
         LOG.warning("model endpoint was unreachable: %s", type(exc).__name__)
         raise _EndpointFailure(retryable=True) from exc
     if len(raw) > MAX_RESPONSE_BYTES:
         raise ProviderUnavailable("The model endpoint returned an oversized response")
     try:
         return json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ProviderUnavailable("The model endpoint returned invalid JSON") from exc
 
 
@@ -156,8 +157,15 @@ def _validated_vectors(items: Sequence[Any], expected: int | None = None) -> lis
 
 
 def _normalize(vector: Sequence[float]) -> list[float]:
-    array = np.asarray(vector, dtype=np.float32)
+    try:
+        array = np.asarray(vector, dtype=np.float32)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ProviderUnavailable("The embedding endpoint returned a non-numeric vector") from exc
+    if not np.all(np.isfinite(array)):
+        raise ProviderUnavailable("The embedding endpoint returned a non-finite vector")
     norm = float(np.linalg.norm(array))
+    if not math.isfinite(norm):
+        raise ProviderUnavailable("The embedding endpoint returned a non-finite vector")
     if norm == 0.0:
         return [0.0] * len(array)
     return (array / norm).astype(np.float32).tolist()
@@ -173,7 +181,8 @@ def _ollama_tags(base_url: str, timeout: float = 4.0) -> list[dict[str, Any]]:
 
 def _is_embedding_model(item: dict[str, Any]) -> bool:
     name = str(item.get("name", "")).lower()
-    caps = {str(cap).lower() for cap in item.get("capabilities", []) or []}
+    raw_caps = item.get("capabilities")
+    caps = {str(cap).lower() for cap in raw_caps} if isinstance(raw_caps, list) else set()
     if "embedding" in caps:
         return True
     return "embed" in name or "nomic" in name or "bge-" in name or "mxbai" in name
@@ -181,10 +190,16 @@ def _is_embedding_model(item: dict[str, Any]) -> bool:
 
 def _is_chat_model(item: dict[str, Any]) -> bool:
     name = str(item.get("name", "")).lower()
-    caps = {str(cap).lower() for cap in item.get("capabilities", []) or []}
+    raw_caps = item.get("capabilities")
+    caps = {str(cap).lower() for cap in raw_caps} if isinstance(raw_caps, list) else set()
     if not caps:
         return not any(hint in name for hint in ("embed", "nomic", "bge-", "mxbai"))
     return bool(caps & {"completion", "tools", "insert"}) and not _is_embedding_model(item)
+
+
+def _model_size(item: dict[str, Any]) -> int:
+    size = item.get("size")
+    return size if isinstance(size, int) and not isinstance(size, bool) else 0
 
 
 def _pick_ollama_model(base_url: str, kind: str, timeout: float = 4.0) -> tuple[str, list[dict[str, Any]]]:
@@ -192,7 +207,7 @@ def _pick_ollama_model(base_url: str, kind: str, timeout: float = 4.0) -> tuple[
     candidates = [item for item in models if (_is_embedding_model if kind == "embedding" else _is_chat_model)(item)]
     if not candidates:
         raise ProviderUnavailable(f"No {kind} model was found at the local Ollama endpoint")
-    candidates.sort(key=lambda item: (int(item.get("size", 0) or 0), str(item.get("name", ""))))
+    candidates.sort(key=lambda item: (_model_size(item), str(item.get("name", ""))))
     return str(candidates[0].get("name")), models
 
 
@@ -468,7 +483,7 @@ def parse_json_payload(text: str) -> Any:
     start = min(starts)
     try:
         parsed, _ = json.JSONDecoder().raw_decode(value[start:])
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise ModelOutputError("The local model returned invalid JSON") from exc
     if not isinstance(parsed, (dict, list)):
         raise ModelOutputError("The local model returned a scalar instead of a mapping")
