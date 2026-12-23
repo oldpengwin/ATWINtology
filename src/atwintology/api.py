@@ -74,6 +74,11 @@ class ApiHandler(BaseHTTPRequestHandler):
         return self.server.runtime  # type: ignore[attr-defined]
 
     def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        # Any error response while a declared body is still on the socket must
+        # close the connection: HTTP/1.1 keep-alive would parse that body as a
+        # second request (the request-smuggling path).
+        if status >= 400 and not getattr(self, "_body_consumed", False) and self._has_declared_body():
+            self.close_connection = True
         raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -230,7 +235,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             raise ValidationError("Request body ended early")
         try:
             payload = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
             raise ValidationError("Request body is not valid UTF-8 JSON") from exc
         if not isinstance(payload, dict):
             raise ValidationError("The request body must be a JSON object")
@@ -240,7 +245,13 @@ class ApiHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self) -> None:
         try:
+            if not self._host_allowed():
+                raise ForbiddenError("This host is not allowed")
             self._enforce_origin()
+            if self._has_declared_body():
+                # A 204 carries no read of the request body. Leave the socket
+                # open and HTTP/1.1 parses the body as the next request.
+                self.close_connection = True
             self.send_response(HTTPStatus.NO_CONTENT)
             self._common_headers()
             self.send_header("Content-Length", "0")

@@ -255,6 +255,50 @@ def test_early_origin_rejection_closes_the_socket_without_parsing_the_body(fake_
         assert b"must-not-land" not in response
 
 
+def test_options_requires_an_allowed_host(fake_runtime):
+    with serve(fake_runtime) as port:
+        status, _, _, _ = request(
+            port, "OPTIONS", "/api/v1/ingest", headers={"Host": "evil.example"}
+        )
+        assert status == 403
+
+
+def test_successful_options_with_body_closes_before_parsing_the_next_request(fake_runtime):
+    with serve(fake_runtime) as port:
+        host = f"127.0.0.1:{port}"
+        inner_body = b'{"owner":"alice","text":"must-not-land"}'
+        smuggled = (
+            b"POST /api/v1/ingest HTTP/1.1\r\n"
+            b"Host: " + host.encode() + b"\r\n"
+            b"Origin: http://" + host.encode() + b"\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: " + str(len(inner_body)).encode() + b"\r\n"
+            b"Connection: close\r\n\r\n" + inner_body
+        )
+        outer = (
+            b"OPTIONS /api/v1/ingest HTTP/1.1\r\n"
+            b"Host: " + host.encode() + b"\r\n"
+            b"Origin: http://" + host.encode() + b"\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: " + str(len(smuggled)).encode() + b"\r\n"
+            b"Connection: keep-alive\r\n\r\n" + smuggled
+        )
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+            client.sendall(outer)
+            chunks = []
+            while True:
+                chunk = client.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        response = b"".join(chunks)
+        assert b"204" in response
+        assert b"201" not in response
+        assert b"must-not-land" not in response
+    owners = fake_runtime.service.list_owners()
+    assert "alice" not in {owner["id"] for owner in owners}
+
+
 def test_csrf_host_and_content_guards(fake_runtime):
     with serve(fake_runtime) as port:
         same = f"http://127.0.0.1:{port}"
