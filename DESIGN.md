@@ -2,167 +2,156 @@
 
 ## Direction contract
 
-**THESIS.** A living record for language that moves. The public site is a signal
-field at night: the same word splitting across agents, drawn as halftone light.
-The app is the instrument that keeps the record. Dark is the default; the cream
-day ledger is an alternate, not the identity. The chartreuse/cream default is
-retired.
+**THESIS.** Two runs of one migration. The public site is a dark desk with two
+bone record panels: the left keeps three private definitions and no shared
+event, the right keeps the record, the 409, and the current definition. The page
+proves the difference rather than naming an enemy and a weapon. The app is the
+instrument that keeps the record. Dark is the default; the light app theme is the
+day alternate.
 
-**OWN-WORLD.** Near-black ink, warm paper text, and four chromatic roles: ember
-for the live signal, rose for the blocked or unresolved, iris for agent lanes and
-the map, cyan for synced. Libre Caslon Display carries the argument; Public Sans
-carries the interface; Azeret Mono carries timestamps, event ids, and code. The
-site uses printed halftone dots, grain, and controlled gradient depth. The app is
-matte and ruled, with no decorative gradient or glass. The one shared gradient is
-the brand mark: a ring with the A.
+**OWN-WORLD.** A near-black dot-grid desk; bone record panels with ink text and
+1px rules; Public Sans for the page voice; Azeret Mono for data, timestamps,
+agents, events, and the 409; Libre Caslon only for the word `safe` and the
+wordmark. Ember is the signal, rose the private/no-shared-event state, iris the
+agent lane, cyan the synced state. Flat panels, 10-12px radius, no gradients,
+halftone, glow, or glass. The one gradient is the shared brand ring.
 
-**STORY.** On the site, the visitor sees "safe" mean three things to three
-agents, names the private tunnel that keeps those meanings apart, then sees the
-record keep the revisions and the mesh refuse a stale write. In the app, the
-person sees the same movement as data: moving words, the grid, the word ledger,
-the bridge.
+**STORY.** The visitor sees the same migration run twice. The left run has three
+private definitions and stops at `no shared event`. The right run has #412, the
+409, the sync, the challenge, the confirm, and the current definition. The
+visitor then sees the word ledger and the map, the handoff use cases, and the
+install.
 
-**FIRST VIEWPORT.** Site: the thesis "The same word. Three meanings." and one
-primary action on the left; a halftone tunnel with the word "safe" and three
-definitions in ember, iris, and cyan on the right. App: the dark rail, the
-owner/scope selectors, the title "The same word. Three meanings.", and the
-asymmetric moving-words / semantic-grid spread.
+**FIRST VIEWPORT.** A side rail reads `three agents / one word`; the headline is
+`Same migration. Twice.` in Public Sans, with `Twice.` as a lighter italic. One
+product line and two actions sit below. Two bone panels fill the width:
+`without` and `with ATWINtology`. The panels begin inside the first viewport.
 
-**FORM.** The site is Persuade: a scroll of argument and evidence with one
-interactive comparison, private context against recorded. The app is Operate: a
-dense ledger with an asymmetric spread. The site draws state directly and ships
-no GIF.
+**FORM.** Persuade. A product demonstration with two-panel comparisons: the hero
+runs, the record and map, the handoff table, the install. The authored motion is
+the two-run sequence. The site ships no GIF.
+
+**FINISH.** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
 
 ## Modes and surfaces
 
-- **Operate** is the app: a person scans a lexicon, reads a word's history,
-  moves between views, and translates.
-- **Read** applies to the word detail and agent bridge: evidence and instructions
-  are easy to follow.
-- **Persuade** is the public site: the problem, the enemy, the weapon, the use
-  cases, and the command.
-- The public site is `site/`. The app is `src/atwintology/web/`. The README front
-  is a sales surface and uses a still from the site, not a GIF.
+- **Site, Persuade:** the same migration twice, the record, the handoff, install.
+  `site/`.
+- **App, Operate:** the word ledger, map, lexicons, translate, bridge.
+  `src/atwintology/web/`.
+- **Read:** word detail, API docs, agent bridge.
+- The README front is a sales surface and uses a still from the site. There is no
+  GIF in the repository.
 
 ## Color
 
 | Role | Site | App dark | App light | Meaning |
 | --- | --- | --- | --- | --- |
-| Ink | `--ink #07060b` | `--forest #050409` | `--forest #112a20` | Page and rail ground |
-| Paper | `--surface #13101b` | `--paper #0a0810` | `--paper #f1ede2` | Raised or working surface |
-| Text | `--text #f4ede4` | `--ink #f4ede4` | `--ink #142019` | Primary reading |
-| Ember | `--ember #ff7a45` | `--signal #ff7a45` | `--signal #c2410c` | Live signal, primary action |
-| Ember ink | `--ink #07060b` | `--signal-ink #1b0b05` | `--signal-ink #fff8f0` | Text on ember |
-| Rose | `--rose #ff4f8b` | `--stamp #ff5c6c` | `--stamp #c94c2c` | Blocked, unresolved, destructive |
-| Iris | `--iris #9b6bff` | `--blue #9b6bff` | `--blue #315c8a` | Agent lanes, map highlights |
-| Cyan | `--cyan #3ee0c8` | `--leaf #3ee0c8` | `--leaf #2d6b4e` | Synced, positive, linked |
-| Quiet text | `--text-3 #8e8389` | `--ink-3 #8e8389` | `--ink-3 #7a837a` | Metadata and data labels |
+| Desk | `#08090a` | `--forest #050409` | `--forest #112a20` | Page and rail ground |
+| Bone | `#f3efe6` | `--paper #0a0810` | `--paper #f1ede2` | Record panel / working surface |
+| Ink | `#0b0c0d` | `--ink #f4ede4` | `--ink #142019` | Reading text |
+| Ember | `#ff7a45` | `--signal #ff7a45` | `--signal #c2410c` | Signal and primary action |
+| Ember ink | `--ember-ink #9c3308` | `--signal-ink #1b0b05` | `--signal-ink #fff8f0` | Text on the bone panel |
+| Rose | `#ff5c6c` | `--stamp #ff5c6c` | `--stamp #c94c2c` | Blocked, private, unresolved |
+| Rose ink | `--rose-ink #961c32` | — | — | Text on the bone panel |
+| Iris | `#9b6bff` | `--blue #9b6bff` | `--blue #315c8a` | Agent lane and map |
+| Iris ink | `--iris-ink #382ba8` | — | — | Text on the bone panel |
+| Cyan | `#3ee0c8` | `--leaf #3ee0c8` | `--leaf #2d6b4e` | Synced and linked |
+| Cyan ink | `--cyan-ink #0a5b54` | — | — | Text on the bone panel |
+| Quiet | `--light-3 #87857f` | `--ink-3 #8e8389` | `--ink-3 #7a837a` | Metadata |
+| Quiet ink | `--ink-3 #55595b` | — | — | Metadata on the bone panel |
 
 The site is dark only. The app default is dark; light is a deliberate day-ledger
-alternate with a burnt-orange signal. Chartreuse is gone from both. The dark rail
-keeps ember, `--rail-signal #ff7a45`, in both modes so the light-mode signal can
-stay readable on paper. The site's gradients are in the hero field, the against
-band, and the map; the app uses gradient only for the brand mark.
+alternate with a burnt-orange signal. The site's on-bone accents are darker than
+the dark-mode accents so the small labels pass contrast. The brand mark is the
+only gradient.
 
 ## Type
 
-Self-hosted families with local fallbacks:
-
 | Role | Family | Weight | Notes |
 | --- | --- | --- | --- |
-| Display | Libre Caslon Display | 400 | Page theses, word forms, large statements |
-| Interface | Public Sans | 400–700 | Navigation, labels, buttons, tables, prose |
-| Data | Azeret Mono | 400–600 | Timestamps, event ids, code, evidence |
-| Fallback | Georgia / Segoe UI / Consolas | — | Always present locally |
+| Page voice | Public Sans | 400-700 | Site headings, claims, buttons, reading |
+| Data | Azeret Mono | 400-600 | Agents, events, timestamps, 409, labels |
+| Accent | Libre Caslon Display | 400 | `safe`, the wordmark, the brand |
+| Fallback | Segoe UI / Consolas / Georgia | — | Always present locally |
 
-- Site display is fluid with `clamp()`; the hero is 0.9 line-height and -0.045em
-  tracking. Section theses are 0.92 line-height.
-- App display is fixed in rem per breakpoint; body/UI line-height is 1.45–1.6.
-- Mono is not decoration. It is used for data, timestamps, event ids, and code.
-- Use tabular numerals for counts, scores, and dates.
-- No gradient text. Color is carried by solid roles, rules, and surfaces.
+- The site's H1 is Public Sans 700 with `Twice.` in Public Sans 400 italic. No
+  serif display headline.
+- The app keeps Libre Caslon for its overview and word forms; the instrument has
+  its own voice.
+- Mono is for data, timestamps, event ids, the 409, and code. It is not costume.
+- No gradient text. On the site, no functional text below 11px and body is
+  14-16px. The app keeps its existing dense 9-11px instrument labels; both
+  themes pass axe and the UI smoke.
+- Counts, timestamps, and event ids use tabular numerals.
 
 ## Layout
 
-- **Site:** content maximum 1440 px, gutter `clamp(20px, 4.4vw, 68px)`. Sections
-  are a scroll of argument and evidence, not a grid of equal cards. Panels are
-  24 px radius, matte, with a 1 px border and real shadow. The hero is a 1.04 /
-  0.96 split; the mesh is a full-width interactive stage.
+- **Site:** content maximum 1280px, gutter `clamp(20px, 4vw, 48px)`. A 140px
+  side rail runs beside the hero and each section on desktop. The hero's two
+  panels use a 1:1 grid; the record's two panels use a 1:1 grid. The record band
+  is bone; the hero, handoff, install, and footer are dark. On mobile the side
+  rail is hidden and the panels stack.
 - **App:** fixed 252 px rail, 32 px main gutter, content maximum 1480 px. Below
-  760 px the rail becomes a bottom tab bar. Panels are sheets: square corners,
-  1 px rules, 12–18 px padding, no nested cards. The primary content is an
-  asymmetric spread.
-- **Mobile:** the site collapses to one column and uses a menu panel. The app
-  keeps the owner and view selectors in the top row, with the tab bar at the
-  bottom.
+  760 px the rail becomes a bottom tab bar. Panels are sheets; no nested cards.
+- **No eyebrow above a heading.** The side rails sit to the left of the heading
+  and are hidden on mobile. The panels' `without` / `with ATWINtology` labels are
+  part of the panel chrome, not section eyebrows.
 
 ## Components
 
-- **Site buttons:** 48 px minimum height, capsule, cream fill on ink. Primary
-  text is sentence case. Secondary actions are text links with a mono arrow.
-- **Site panels:** matte dark surface, fine border, 24 px radius, no glass.
-  Data labels are 11 px mono uppercase; functional text never below 11 px and
-  body text never below 12 px.
-- **Site motion control:** a visible icon button in the header, `aria-pressed`
-  reflects motion-on. The same control is the pause/skip mechanism for all
-  looping canvas and sequence motion.
-- **Site mobile menu:** the header action toggles a fixed panel; Escape closes it,
+- **Site buttons:** 44 px minimum height, 6 px radius, bone fill on ink. Secondary
+  is a 1px outline. Sentence case.
+- **Site panels:** bone, 1px border, 12px radius, no shadow. The header bar is
+  mono 11px; the body uses 15px Public Sans. The `safe` word is the only large
+  serif in the panel.
+- **Two runs:** the left panel has three definition rows and a dashed private
+  path ending at `no shared event`; the right has the ordered event list ending
+  at `current · reversible and no data loss`. The 409 row is a soft rose field.
+  The live step is a row background, not a side border.
+- **Record band:** bone; the word ledger and the map are dark 1px panels. The
+  ledger keeps its revisions and 30-day use bars; the map is the canvas grid.
+- **Install:** a dark terminal with the two install lines and a Copy action.
+- **Motion control:** a header icon button, `aria-pressed` reflects motion-on.
+  The same control pauses the two-run step and the map growth.
+- **App:** 42 px controls, 4 px radius, fine rules; the brand glyph is the shared
+  gradient ring. The light theme is the day ledger.
+- **Mobile menu:** the header action toggles a fixed panel; Escape closes it,
   links close it, and the body does not scroll behind it.
-- **App buttons:** 42 px minimum height, 4 px radius, 1 px border. Primary is
-  solid signal on ink; secondary is a paper sheet; danger is outlined stamp.
-- **App inputs:** 44 px height, 1 px rule, 4 px radius, paper-2 fill. Focus is a
-  2 px ember ring offset by 2 px. Errors are actionable below the field.
-- **App table rows:** 52 px minimum, hairline dividers, hover tint only. Terms
-  are display serif; definitions are body text; tokens and scores are mono.
-- **App tabs:** underline on paper, no pill containers.
-- **Empty states:** a short statement, one direct action, and a second path using
-  the CLI. Never a decorative illustration in place of the feature.
-- **Loading:** skeleton rows matching the final table rhythm.
-- **Dialogs:** native `<dialog>` for capture, owner creation, token reveal, and
-  destructive confirmation.
 
 ## Motion
 
-- **Site:** one authored focal interaction, the mesh's private/recorded
-  comparison, plus ambient halftone motion in the hero, the meaning highlight,
-  the revision cycle, and the map growth. Each loop is paused offscreen, by
-  `prefers-reduced-motion`, and by the visible Motion control.
-- **App:** the semantic grid reflow is the authored moment: cells translate from
-  their previous positions as the new lines settle. Other motion is state
-  feedback at 150–220 ms.
-- No entrance choreography. No GIF is a state carrier; the site draws DOM,
-  canvas, and CSS directly.
+- **Site:** one authored moment, the two-run sequence. The live step advances
+  through the left definition rows and the right event rows, then rests on the
+  current definition. The map grows as its own product mechanism. Both pause
+  offscreen, by `prefers-reduced-motion`, and by the Motion control.
+- **App:** the semantic grid reflow is the authored moment.
+- No entrance choreography. No GIF is a state carrier.
 
 ## Signature interactions
 
-- **Site, the mesh:** toggle between private context and recorded. Private shows
-  the same word split across three lanes with no shared event. Recorded shows the
-  event, the cursor, the `409` gate, the sync, and the typed challenge/confirm.
-- **App, the grid:** the semantic grid grows in the sequence
-  `1x1 → 1x2 → 2x2 → 3x2 → 3x3 → 4x3 → 4x4 → …` and slides words to their new
-  semantic positions. Selecting a cell opens the word ledger; the timestamp token
-  expands into a 30-day use line.
+- **Site, the two runs:** the left panel keeps three private meanings with no
+  shared event; the right keeps #412, the 409, the sync, the challenge, the
+  confirm, and the current definition. The live step moves through both.
 - **Site, the record:** every use is stamped and every definition revision is
-  kept, so the current meaning can be read against the one it replaced.
+  kept. The word ledger and the expanding map sit side by side.
+- **App, the grid:** the semantic grid grows through
+  `1x1 → 1x2 → 2x2 → 3x2 → 3x3 → 4x3 → 4x4 → …` and moves words to their new
+  semantic positions.
 
 ## Accessibility
 
-- Site axe check at 1280, 390, and 360: zero WCAG A/AA violations after the
-  redesign. Both app themes also return zero axe violations.
-- Impeccable detector on `site/index.html`: zero primary findings. Four narrow
-  inline waivers cover the hero stage's absolute inset, the illustrated
-  stage/definition layering, and the display leading in the pull quote and the
-  against band. The remaining advisory is the gradient brand glyph, where the A
-  sits on the dark center of the ring, not on the bright gradient.
-- All moving content has a visible pause/play control and a reduced-motion path.
-- Canvas art is `aria-hidden`; the same word, definitions, map, and feed content
-  is in the DOM. The map canvas has an accessible label; the feed is an ordered
-  list.
-- Status is never carried by color alone: text labels accompany ember, rose,
-  iris, and cyan.
-- Buttons, links, the menu, and the logo have visible focus states. The site
-  remains usable at 360 px with no horizontal overflow.
-- The app map has a parallel, keyboard-navigable list of its cells. Tables use
-  proper headers. The timestamp token is selectable text.
+- Site axe at 1280, 390, and 360: zero WCAG A/AA violations. Both app themes:
+  zero.
+- Impeccable detector on `site/index.html`: zero primary findings. The single
+  advisory is the gradient brand mark, where the A sits on the dark center of
+  the ring.
+- The two-run highlight never hides content; the panels are readable at any step.
+  The mobile panels stack and remain complete.
+- Canvas art is `aria-hidden`; the map has an accessible label. The timestamp
+  token is selectable text.
+- Status is never carried by color alone: the labels say `no shared event`,
+  `current`, `409`, `sync`, `challenge`, and `confirm`.
+- All controls have visible labels and focus states. The site remains usable at
+  360px with no horizontal overflow.
 - Target contrast: body 4.5:1, large 3:1; focus ring 3:1 against the surface.
-- The app remains usable with 200% zoom and at 360 px width.
