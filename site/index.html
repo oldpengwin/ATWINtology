@@ -5,19 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>ATWINtology — Your agents use the same words. They mean different things.</title>
-  <meta name="description" content="A local-first shared lexicon for coding agents and humans. Inject current definitions, refuse stale writes with 409, and keep every revision in one SQLite file.">
-  <meta name="theme-color" content="#070606">
+  <meta name="description" content="A local-first shared lexicon for coding agents and humans. Watch words move as meanings shift, refuse stale writes with 409, and keep every revision in one SQLite file.">
+  <meta name="theme-color" content="#07060a">
   <meta property="og:title" content="ATWINtology — Your agents use the same words. They mean different things.">
-  <meta property="og:description" content="A local-first shared lexicon for coding agents and humans. Inject current definitions, refuse stale writes with 409, and keep every revision in one SQLite file.">
+  <meta property="og:description" content="A local-first shared lexicon for coding agents and humans. One SQLite file, 23 microsecond sync gate, 409 on stale writes.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://oldpengwin.github.io/ATWINtology/">
   <meta property="og:image" content="https://oldpengwin.github.io/ATWINtology/assets/og.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="ATWINtology — Same migration, twice: three private definitions colliding versus a shared 409-gated record.">
+  <meta property="og:image:alt" content="ATWINtology — Agent POV live semantic word grid where words move as meanings evolve.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="ATWINtology — Your agents use the same words. They mean different things.">
-  <meta name="twitter:description" content="A local-first shared lexicon for coding agents and humans. One SQLite file, 23 microsecond sync check, 409 on stale writes.">
+  <meta name="twitter:description" content="A local-first shared lexicon for coding agents and humans. One SQLite file, 23 microsecond sync gate, 409 on stale writes.">
   <meta name="twitter:image" content="https://oldpengwin.github.io/ATWINtology/assets/og.jpg">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preload" href="assets/fonts/public-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -35,10 +35,10 @@
         <span>ATWIN<span class="em">tology</span></span>
       </a>
       <nav class="site-nav" aria-label="Primary">
+        <a href="#live-grid">Semantic grid</a>
         <a href="#two-runs">Two runs</a>
         <a href="#benchmarks">Benchmarks</a>
-        <a href="#how">Protocol</a>
-        <a href="#record">Ledger</a>
+        <a href="#protocol">Protocol</a>
         <a href="#install">Install</a>
         <a class="nav-gh" href="https://github.com/oldpengwin/ATWINtology" rel="noopener">GitHub</a>
       </nav>
@@ -56,24 +56,22 @@
 
   <div class="mobile-nav" id="mobile-nav" hidden>
     <nav aria-label="Mobile">
+      <a href="#live-grid">Semantic grid</a>
       <a href="#two-runs">Two runs</a>
       <a href="#benchmarks">Benchmarks</a>
-      <a href="#how">Protocol</a>
-      <a href="#record">Ledger &amp; map</a>
+      <a href="#protocol">Protocol</a>
       <a href="#install">Install</a>
       <a href="https://github.com/oldpengwin/ATWINtology" rel="noopener">GitHub</a>
     </nav>
   </div>
 
   <main id="main">
-    <!-- HERO + AMBIENT SEMANTIC FIELD + TWO RUNS -->
+    <!-- HERO + LIVING AGENT-POV SEMANTIC GRID -->
     <section class="hero" id="top" aria-labelledby="hero-title">
-      <canvas class="hero-field" id="hero-field" aria-hidden="true"></canvas>
-      <div class="hero-vignette" aria-hidden="true"></div>
       <div class="wrap">
         <div class="hero-top">
           <h1 id="hero-title">Your agents use the same words.<br><em class="headline-sub" id="hero-decode" data-final="They mean different things.">They mean different things.</em></h1>
-          <p class="hero-sub">ATWINtology is a local-first shared lexicon for coding agents and humans. It injects confirmed operational definitions before each turn, refuses stale writes with <code>409</code>, and keeps every revision in one SQLite file.</p>
+          <p class="hero-sub">ATWINtology is a local-first shared lexicon for coding agents and humans. Every term carries its live operational definition underneath and physically moves across the semantic grid when its meaning shifts. Stale writes hit <code>409</code> before they land.</p>
           <div class="hero-actions">
             <a class="pill-cta" href="#install">Install locally</a>
             <a class="button-ghost" href="https://github.com/oldpengwin/ATWINtology" rel="noopener">View on GitHub</a>
@@ -81,373 +79,322 @@
           </div>
         </div>
 
-        <div class="runs-shell" id="two-runs" aria-label="Same migration, twice: without ATWINtology versus with ATWINtology">
-          <div class="runs-bar">
-            <div class="runs-bar-title">
-              <span class="runs-kicker">Same migration. Twice.</span>
-              <span class="runs-prompt">Prompt: &ldquo;Make the migration safe.&rdquo;</span>
+        <!-- FULL-WIDTH AGENT-POV LIVING SEMANTIC GRID -->
+        <div class="grid-theater" id="live-grid" aria-label="Interactive Agent POV semantic word grid">
+          <div class="theater-hud">
+            <div class="hud-left">
+              <span class="hud-dot" aria-hidden="true"></span>
+              <span class="hud-title">AGENT POV · SEMANTIC PLATE</span>
+              <span class="hud-dim" id="hud-dims">3 × 3 · 9 words</span>
+              <span class="hud-cursor" id="hud-cursor">cursor #414</span>
             </div>
-            <div class="runs-controls" role="group" aria-label="Playback controls for the two-run comparison">
-              <button class="step-btn" id="runs-prev" type="button" aria-label="Previous step">Prev</button>
-              <span class="step-indicator" id="runs-step-label" aria-live="polite">Step 6 / 6</span>
-              <button class="step-btn" id="runs-next" type="button" aria-label="Next step">Next</button>
+            <div class="hud-controls" role="group" aria-label="Semantic grid controls">
+              <button class="hud-btn is-accent" id="btn-sim-409" type="button">Trigger 409 stale write</button>
+              <button class="hud-btn" id="btn-shift-meaning" type="button">Shift meaning</button>
+              <button class="hud-btn" id="btn-grow-grid" type="button">Grow grid (+)</button>
+              <button class="hud-btn is-active" id="btn-auto-story" type="button" aria-pressed="true">Auto story</button>
             </div>
           </div>
 
-          <div class="runs-progress" aria-hidden="true">
-            <span class="runs-progress-fill" id="runs-progress-fill"></span>
+          <div class="theater-stage" id="theater-stage">
+            <canvas class="theater-canvas" id="theater-canvas" aria-hidden="true"></canvas>
+            <div class="theater-tiles" id="theater-tiles" role="group" aria-label="Semantic word tiles"></div>
           </div>
 
-          <div class="agent-grid-shell" id="agent-grid-shell" aria-label="Agent POV semantic word grid moving as definitions change">
-            <div class="agent-grid-head">
-              <span class="agent-grid-kicker">AGENT POV · LIVE SEMANTIC GRID</span>
-              <span class="agent-grid-status" id="stage-status-label">step 1 · you define safe = covered by tests</span>
+          <!-- INTEGRATED LIVE INSPECTOR DOCK -->
+          <div class="theater-dock" aria-live="polite">
+            <div class="dock-event">
+              <span class="dock-label">LIVE EVENT</span>
+              <span class="dock-narrative" id="dock-narrative">#411 · you defined safe = "covered by tests"</span>
             </div>
-            <div class="agent-grid-stage" id="agent-grid-stage"></div>
-          </div>
-
-          <div class="two-runs">
-            <!-- LEFT: WITHOUT -->
-            <article class="run run-without" data-run-panel="without" aria-labelledby="run-without-title">
-              <header class="run-head">
-                <span class="run-label" id="run-without-title">without ATWINtology</span>
-                <span class="run-meta">3 private definitions</span>
-              </header>
-              <div class="run-word-bar">
-                <span class="specimen-word">safe</span>
-                <span class="run-caption">never synced across turns</span>
+            <div class="dock-inspector">
+              <div class="dock-word-col">
+                <span class="dock-word" id="dock-word">safe</span>
+                <span class="dock-lane" id="dock-lane">collated · human + agents</span>
               </div>
-              <div class="run-body">
-                <ol class="run-list">
-                  <li class="run-row" data-run-step="1">
-                    <span class="agent-chip agent-you">you</span>
-                    <span class="run-row-text">Assume <strong>covered by tests</strong></span>
-                  </li>
-                  <li class="run-row" data-run-step="2">
-                    <span class="agent-chip agent-atlas">atlas</span>
-                    <span class="run-row-text">Writes rollback script (<strong>reversible</strong>), drops legacy column</span>
-                  </li>
-                  <li class="run-row" data-run-step="3">
-                    <span class="agent-chip agent-other">other</span>
-                    <span class="run-row-text">Skips rollback &amp; tests, checks row count (<strong>no data loss</strong>)</span>
-                  </li>
-                </ol>
-                <div class="run-collision" data-run-step="4">
-                  <div class="collision-head">Collision at merge</div>
-                  <p><code>atlas</code> dropped a column <code>other</code> assumed stayed intact. Neither ran the test suite <code>you</code> expected.</p>
+              <div class="dock-def-col">
+                <span class="dock-label">ACTIVE OPERATIONAL DEFINITION</span>
+                <p class="dock-def" id="dock-def">reversible, zero data loss, covered by tests</p>
+              </div>
+              <div class="dock-bars-col">
+                <div class="dock-bars-head">
+                  <span class="dock-label">30-DAY USE</span>
+                  <span class="dock-uses" id="dock-uses">14 uses</span>
                 </div>
+                <div class="dock-bars" id="dock-bars" aria-hidden="true"></div>
               </div>
-              <footer class="run-foot is-fail" data-run-step="6">
-                <span class="status status-rose"><span class="status-dot"></span>migration broke · tests skipped</span>
-                <span class="run-meta">0 shared events</span>
-              </footer>
-            </article>
-
-            <!-- RIGHT: WITH -->
-            <article class="run run-with" data-run-panel="with" aria-labelledby="run-with-title">
-              <header class="run-head">
-                <span class="run-label" id="run-with-title">with ATWINtology</span>
-                <span class="run-meta">owner feed · cursor #414</span>
-              </header>
-              <div class="run-word-bar">
-                <span class="specimen-word">safe</span>
-                <span class="run-caption">shared operational record</span>
-              </div>
-              <div class="run-body">
-                <ol class="run-events">
-                  <li class="run-event" data-run-step="1">
-                    <span class="event-id">#411</span>
-                    <span class="agent-chip agent-you">you</span>
-                    <span class="run-row-text">define <code>safe</code> = covered by tests</span>
-                  </li>
-                  <li class="run-event" data-run-step="2">
-                    <span class="event-id">#412</span>
-                    <span class="agent-chip agent-atlas">atlas</span>
-                    <span class="run-row-text">propose <code>safe</code> = reversible + covered by tests</span>
-                  </li>
-                  <li class="run-event is-gate" data-run-step="3">
-                    <span class="event-id">409</span>
-                    <span class="agent-chip agent-other">other</span>
-                    <span class="run-row-text">language_sync_required (cursor 0 &lt; 412)</span>
-                  </li>
-                  <li class="run-event" data-run-step="4">
-                    <span class="event-id">#412</span>
-                    <span class="agent-chip agent-other">other</span>
-                    <span class="run-row-text">sync delta · ack cursor 412</span>
-                  </li>
-                  <li class="run-event" data-run-step="5">
-                    <span class="event-id">#413</span>
-                    <span class="agent-chip agent-other">other</span>
-                    <span class="run-row-text">challenge · &ldquo;Add zero data loss too?&rdquo;</span>
-                  </li>
-                  <li class="run-event is-confirm" data-run-step="6">
-                    <span class="event-id">#414</span>
-                    <span class="agent-chip agent-you">you</span>
-                    <span class="run-row-text">confirm · reversible, zero data loss, covered by tests</span>
-                  </li>
-                </ol>
-              </div>
-              <footer class="run-foot is-pass" data-run-step="6">
-                <span class="status status-cyan"><span class="status-dot"></span>current · reversible, zero data loss, covered by tests</span>
-                <span class="run-meta">migration green</span>
-              </footer>
-            </article>
+            </div>
           </div>
-
-          <!-- SCOREBOARD -->
-          <dl class="scoreboard" aria-label="Comparison metrics between runs">
-            <div class="score-cell">
-              <dt>Stale writes landed</dt>
-              <dd><span class="score-before">2</span> <span class="score-arrow" aria-hidden="true">→</span> <span class="score-after">0</span></dd>
-            </div>
-            <div class="score-cell">
-              <dt>Definitions of <code>safe</code></dt>
-              <dd><span class="score-before">3</span> <span class="score-arrow" aria-hidden="true">→</span> <span class="score-after">1 shared</span></dd>
-            </div>
-            <div class="score-cell">
-              <dt>Strict 409 gate check</dt>
-              <dd><span class="score-after">23 µs</span></dd>
-            </div>
-            <div class="score-cell">
-              <dt>Warm hybrid search</dt>
-              <dd><span class="score-after">16–20 ms</span></dd>
-            </div>
-          </dl>
         </div>
       </div>
     </section>
 
-    <!-- 01 BENCHMARKS -->
+    <!-- 01 SAME MIGRATION. TWICE. -->
+    <section class="section-band" id="two-runs" aria-labelledby="runs-title">
+      <div class="wrap">
+        <div class="section-layout">
+          <aside class="section-rail">
+            <span class="section-num">01</span>
+            <span class="section-rail-name">Two runs</span>
+          </aside>
+          <div class="section-main">
+            <header class="section-head">
+              <h2 id="runs-title">Same migration. <em>Twice.</em></h2>
+              <p class="section-sub">Prompt: &ldquo;Make the migration safe.&rdquo; Left: three private definitions silently collide. Right: the <code>409</code> gate stops the stale write until all three share revision <code>#414</code>.</p>
+            </header>
+
+            <div class="runs-bar">
+              <span class="runs-status-line" id="runs-status-line">Step 6 / 6 · #414 confirmed</span>
+              <div class="runs-controls" role="group" aria-label="Step through both runs">
+                <button class="step-btn" id="runs-prev" type="button">Prev</button>
+                <button class="step-btn" id="runs-next" type="button">Next</button>
+              </div>
+            </div>
+
+            <div class="runs-progress" aria-hidden="true">
+              <span class="runs-progress-fill" id="runs-progress-fill"></span>
+            </div>
+
+            <div class="two-runs">
+              <article class="run run-without" aria-labelledby="run-without-title">
+                <header class="run-head">
+                  <span class="run-label" id="run-without-title">without ATWINtology</span>
+                  <span class="run-meta">3 private definitions</span>
+                </header>
+                <div class="run-word-bar">
+                  <span class="specimen-word">safe</span>
+                  <span class="run-caption">never synced across turns</span>
+                </div>
+                <div class="run-body">
+                  <ol class="run-list">
+                    <li class="run-row" data-run-step="1">
+                      <span class="agent-chip agent-you">you</span>
+                      <span class="run-row-text">Assume <strong>covered by tests</strong></span>
+                    </li>
+                    <li class="run-row" data-run-step="2">
+                      <span class="agent-chip agent-atlas">atlas</span>
+                      <span class="run-row-text">Writes rollback script (<strong>reversible</strong>), drops legacy column</span>
+                    </li>
+                    <li class="run-row" data-run-step="3">
+                      <span class="agent-chip agent-other">other</span>
+                      <span class="run-row-text">Skips rollback &amp; tests, checks row count (<strong>no data loss</strong>)</span>
+                    </li>
+                  </ol>
+                  <div class="run-collision" data-run-step="4">
+                    <div class="collision-head">Collision at merge</div>
+                    <p><code>atlas</code> dropped a column <code>other</code> assumed stayed intact. Neither ran the test suite <code>you</code> expected.</p>
+                  </div>
+                </div>
+                <footer class="run-foot is-fail" data-run-step="6">
+                  <span class="status status-rose"><span class="status-dot"></span>migration broke · tests skipped</span>
+                  <span class="run-meta">0 shared events</span>
+                </footer>
+              </article>
+
+              <article class="run run-with" aria-labelledby="run-with-title">
+                <header class="run-head">
+                  <span class="run-label" id="run-with-title">with ATWINtology</span>
+                  <span class="run-meta">owner feed · cursor #414</span>
+                </header>
+                <div class="run-word-bar">
+                  <span class="specimen-word">safe</span>
+                  <span class="run-caption">shared operational record</span>
+                </div>
+                <div class="run-body">
+                  <ol class="run-events">
+                    <li class="run-event" data-run-step="1">
+                      <span class="event-id">#411</span>
+                      <span class="agent-chip agent-you">you</span>
+                      <span class="run-row-text">define <code>safe</code> = covered by tests</span>
+                    </li>
+                    <li class="run-event" data-run-step="2">
+                      <span class="event-id">#412</span>
+                      <span class="agent-chip agent-atlas">atlas</span>
+                      <span class="run-row-text">propose <code>safe</code> = reversible + covered by tests</span>
+                    </li>
+                    <li class="run-event is-gate" data-run-step="3">
+                      <span class="event-id">409</span>
+                      <span class="agent-chip agent-other">other</span>
+                      <span class="run-row-text">language_sync_required (cursor 0 &lt; 412)</span>
+                    </li>
+                    <li class="run-event" data-run-step="4">
+                      <span class="event-id">#412</span>
+                      <span class="agent-chip agent-other">other</span>
+                      <span class="run-row-text">sync delta · ack cursor 412</span>
+                    </li>
+                    <li class="run-event" data-run-step="5">
+                      <span class="event-id">#413</span>
+                      <span class="agent-chip agent-other">other</span>
+                      <span class="run-row-text">challenge · &ldquo;Add zero data loss too?&rdquo;</span>
+                    </li>
+                    <li class="run-event is-confirm" data-run-step="6">
+                      <span class="event-id">#414</span>
+                      <span class="agent-chip agent-you">you</span>
+                      <span class="run-row-text">confirm · reversible, zero data loss, covered by tests</span>
+                    </li>
+                  </ol>
+                </div>
+                <footer class="run-foot is-pass" data-run-step="6">
+                  <span class="status status-cyan"><span class="status-dot"></span>current · reversible, zero data loss, covered by tests</span>
+                  <span class="run-meta">migration green</span>
+                </footer>
+              </article>
+            </div>
+
+            <dl class="scoreboard" aria-label="Comparison metrics between runs">
+              <div class="score-cell">
+                <dt>Stale writes landed</dt>
+                <dd><span class="score-before">2</span> <span class="score-arrow" aria-hidden="true">→</span> <span class="score-after">0</span></dd>
+              </div>
+              <div class="score-cell">
+                <dt>Definitions of <code>safe</code></dt>
+                <dd><span class="score-before">3</span> <span class="score-arrow" aria-hidden="true">→</span> <span class="score-after">1 shared</span></dd>
+              </div>
+              <div class="score-cell">
+                <dt>Strict 409 gate</dt>
+                <dd><span class="score-after">23 µs</span></dd>
+              </div>
+              <div class="score-cell">
+                <dt>Warm hybrid search</dt>
+                <dd><span class="score-after">16–20 ms</span></dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02 BENCHMARKS (OPEN TYPOGRAPHIC ROWS, NO CARD SOUP) -->
     <section class="section-band" id="benchmarks" aria-labelledby="bench-title">
       <div class="wrap">
-        <header class="section-head">
-          <div class="section-num-row">
-            <span class="section-num">01</span>
-            <span class="holo-strip" aria-hidden="true"></span>
-            <span class="section-tag">Measured locally</span>
-          </div>
-          <h2 id="bench-title">Fast enough to sit in every agent turn.</h2>
-          <p class="section-sub">Single SQLite file in WAL mode, FTS5 lexical search, and local embeddings fused via reciprocal-rank fusion. Measured on 2,000 terms / 8,000 uses with <code>benchmarks/benchmark.py</code> and <code>benchmarks/mesh_benchmark.py</code>.</p>
-        </header>
+        <div class="section-layout">
+          <aside class="section-rail">
+            <span class="section-num">02</span>
+            <span class="section-rail-name">Benchmarks</span>
+          </aside>
+          <div class="section-main">
+            <header class="section-head">
+              <h2 id="bench-title">Fast enough to sit in every turn.</h2>
+              <p class="section-sub">Measured on a 2,000-term / 8,000-use SQLite WAL store with FTS5 + local embedding RRF.</p>
+            </header>
 
-        <div class="bench-grid" id="bench-grid">
-          <div class="bench-stat">
-            <span class="bench-value">23 µs</span>
-            <span class="bench-label">Strict 409 sync gate</span>
-            <div class="bench-bar-track" aria-hidden="true"><span class="bench-bar-fill" style="--fill: 0.96;"></span></div>
-            <p class="bench-desc">Keyset cursor check on <code>(owner_id, seq)</code> before any agent write commits.</p>
-          </div>
-          <div class="bench-stat">
-            <span class="bench-value">0.14 ms</span>
-            <span class="bench-label">Async inbox enqueue</span>
-            <div class="bench-bar-track" aria-hidden="true"><span class="bench-bar-fill" style="--fill: 0.88;"></span></div>
-            <p class="bench-desc">Producer wait drops from ~2.6 ms direct ingest to 0.14–0.23 ms via the SQLite queue.</p>
-          </div>
-          <div class="bench-stat">
-            <span class="bench-value">16–20 ms</span>
-            <span class="bench-label">Warm hybrid search</span>
-            <div class="bench-bar-track" aria-hidden="true"><span class="bench-bar-fill" style="--fill: 0.72;"></span></div>
-            <p class="bench-desc">FTS5 + vector RRF across 2,000 defined terms, updated incrementally without full rebuilds.</p>
-          </div>
-          <div class="bench-stat">
-            <span class="bench-value">17 MB</span>
-            <span class="bench-label">One SQLite store</span>
-            <div class="bench-bar-track" aria-hidden="true"><span class="bench-bar-fill" style="--fill: 0.62;"></span></div>
-            <p class="bench-desc">80 MB process RSS at 8,000 uses. Zero hosted database, zero telemetry, zero build step.</p>
-          </div>
-        </div>
+            <div class="metric-rows" id="bench-grid">
+              <div class="metric-row">
+                <span class="metric-num">23 µs</span>
+                <div class="metric-body">
+                  <div class="metric-title">Strict 409 sync gate</div>
+                  <div class="metric-bar"><span class="metric-bar-fill" style="--fill: 0.96;"></span></div>
+                  <p class="metric-desc">Keyset cursor check on <code>(owner_id, seq)</code> before any agent write commits.</p>
+                </div>
+              </div>
+              <div class="metric-row">
+                <span class="metric-num">0.14 ms</span>
+                <div class="metric-body">
+                  <div class="metric-title">Async write-behind enqueue</div>
+                  <div class="metric-bar"><span class="metric-bar-fill" style="--fill: 0.88;"></span></div>
+                  <p class="metric-desc">Producer wait drops from ~2.6 ms direct ingest to 0.14–0.23 ms via the SQLite inbox.</p>
+                </div>
+              </div>
+              <div class="metric-row">
+                <span class="metric-num">16–20 ms</span>
+                <div class="metric-body">
+                  <div class="metric-title">Warm hybrid search</div>
+                  <div class="metric-bar"><span class="metric-bar-fill" style="--fill: 0.74;"></span></div>
+                  <p class="metric-desc">FTS5 lexical + vector RRF over 2,000 terms, updated incrementally without full rebuilds.</p>
+                </div>
+              </div>
+              <div class="metric-row">
+                <span class="metric-num">17 MB</span>
+                <div class="metric-body">
+                  <div class="metric-title">Single SQLite file · 80 MB RSS</div>
+                  <div class="metric-bar"><span class="metric-bar-fill" style="--fill: 0.62;"></span></div>
+                  <p class="metric-desc">Zero hosted database, zero telemetry, zero Node build step.</p>
+                </div>
+              </div>
+            </div>
 
-        <div class="bench-foot">
-          <span>Reproduce locally: <code>python benchmarks/mesh_benchmark.py --terms 2000 --page 100 --keep 1000</code></span>
-          <a class="text-link" href="https://github.com/oldpengwin/ATWINtology/blob/main/benchmarks/README.md" rel="noopener">Full benchmark notes <span aria-hidden="true">↗</span></a>
+            <div class="bench-foot">
+              <span><code>python benchmarks/mesh_benchmark.py --terms 2000 --page 100 --keep 1000</code></span>
+              <a class="text-link" href="https://github.com/oldpengwin/ATWINtology/blob/main/benchmarks/README.md" rel="noopener">Full benchmark notes <span aria-hidden="true">↗</span></a>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- 02 HOW IT WORKS -->
-    <section class="section-band" id="how" aria-labelledby="how-title">
+    <!-- 03 PROTOCOL (CLEAN EDITORIAL ROWS) -->
+    <section class="section-band" id="protocol" aria-labelledby="protocol-title">
       <div class="wrap">
-        <header class="section-head">
-          <div class="section-num-row">
-            <span class="section-num">02</span>
-            <span class="holo-strip" aria-hidden="true"></span>
-            <span class="section-tag">Protocol</span>
-          </div>
-          <h2 id="how-title">Three steps. No opt-in wishful thinking.</h2>
-          <p class="section-sub">Agents ignore passive docs and wikis. ATWINtology puts the confirmed definition in the prompt path and refuses writes from stale cursors at the server boundary.</p>
-        </header>
+        <div class="section-layout">
+          <aside class="section-rail">
+            <span class="section-num">03</span>
+            <span class="section-rail-name">Protocol</span>
+          </aside>
+          <div class="section-main">
+            <header class="section-head">
+              <h2 id="protocol-title">Three steps. <em>No opt-in wishful thinking.</em></h2>
+              <p class="section-sub">Agents ignore passive docs. ATWINtology injects confirmed definitions before the turn and refuses stale writes at the server boundary.</p>
+            </header>
 
-        <div class="protocol-flow" aria-hidden="true">
-          <span class="flow-node">01 · delta injected</span>
-          <span class="flow-track"><span class="flow-pulse"></span></span>
-          <span class="flow-node is-gate">02 · 409 gate check (23 µs)</span>
-          <span class="flow-track"><span class="flow-pulse is-delayed"></span></span>
-          <span class="flow-node is-cyan">03 · confirmed in human lane</span>
-        </div>
+            <div class="proto-rows">
+              <article class="proto-row">
+                <div class="proto-copy">
+                  <span class="proto-step is-lav">Step 1 · Before turn</span>
+                  <h3>Inject bounded delta</h3>
+                  <p>The host adapter reads the owner feed and injects only the relevant confirmed operational meanings—no linguistic metadata noise.</p>
+                </div>
+                <pre class="code-well" tabindex="0"><code><span class="tok-dim"># injected before turn (#414)</span>
+<span class="tok-key">safe</span>: reversible, zero data loss, covered by tests <span class="tok-dim">(you · #414)</span>
+<span class="tok-key">ship</span>: CI green, changelog updated, tagged release <span class="tok-dim">(you · #398)</span></code></pre>
+              </article>
 
-        <div class="steps-grid">
-          <article class="step-card">
-            <div class="step-card-head">
-              <span class="step-badge is-lav">Step 1</span>
-              <h3>Inject bounded delta</h3>
-            </div>
-            <p class="step-desc">Before a model turn, the host adapter reads the owner feed and injects only the relevant confirmed terms—no linguistic metadata noise.</p>
-            <pre class="code-block" tabindex="0"><code><span class="tok-dim"># injected before turn (#414)</span>
-<span class="tok-key">safe</span>: reversible, zero data loss,
-      covered by tests <span class="tok-dim">(you · #414)</span>
-<span class="tok-key">ship</span>: CI green, changelog updated,
-      tagged release <span class="tok-dim">(you · #398)</span></code></pre>
-          </article>
-
-          <article class="step-card">
-            <div class="step-card-head">
-              <span class="step-badge is-rose">Step 2</span>
-              <h3>Enforce 409 on stale writes</h3>
-            </div>
-            <p class="step-desc">If an agent writes from an outdated cursor, the server refuses the write with <code>409</code> and returns the latest cursor so it must sync first.</p>
-            <pre class="code-block" tabindex="0"><code><span class="tok-rose">HTTP/1.1 409 Conflict</span>
+              <article class="proto-row">
+                <div class="proto-copy">
+                  <span class="proto-step is-rose">Step 2 · On write</span>
+                  <h3>Enforce 409 on stale cursors</h3>
+                  <p>Any agent writing from behind <code>latest_seq</code> is stopped immediately with <code>409</code> and told where to sync.</p>
+                </div>
+                <pre class="code-well" tabindex="0"><code><span class="tok-rose">HTTP/1.1 409 Conflict</span>
 {
   <span class="tok-key">"error"</span>: <span class="tok-str">"language_sync_required"</span>,
   <span class="tok-key">"agent_cursor"</span>: 0,
   <span class="tok-key">"latest_seq"</span>: 412,
   <span class="tok-key">"sync"</span>: <span class="tok-str">"/api/v1/language/updates"</span>
 }</code></pre>
-          </article>
+              </article>
 
-          <article class="step-card">
-            <div class="step-card-head">
-              <span class="step-badge is-cyan">Step 3</span>
-              <h3>Human resolves conflicts</h3>
-            </div>
-            <p class="step-desc">Near-duplicate meanings enter the clarification queue instead of silently merging. Humans keep write authority over the human lane.</p>
-            <pre class="code-block" tabindex="0"><code><span class="tok-dim">$ atwintology clarify list</span>
-<span class="tok-cyan">Q-19</span> "roaming" vs "wandering" <span class="tok-dim">(0.89)</span>
-     same meaning, or distinct?
-
-<span class="tok-dim">$ atwintology clarify answer Q-19 \
-  different --note "deliberate"</span></code></pre>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- 03 LEDGER & INTERACTIVE MAP -->
-    <section class="section-band" id="record" aria-labelledby="record-title">
-      <div class="wrap">
-        <header class="section-head">
-          <div class="section-num-row">
-            <span class="section-num">03</span>
-            <span class="holo-strip" aria-hidden="true"></span>
-            <span class="section-tag">Ledger &amp; semantic plate</span>
-          </div>
-          <h2 id="record-title">Every word keeps its history — and its place.</h2>
-          <p class="section-sub">Click any word on the semantic plate to inspect its definition, revision lineage, and 30-day usage. As your vocabulary grows, the plate expands (<code>1×1 → 2×2 → 3×3 → 4×4</code>) and words reflow when their meaning shifts.</p>
-        </header>
-
-        <div class="record-panels">
-          <!-- WORD LEDGER -->
-          <article class="record-panel ledger-panel" aria-live="polite">
-            <header class="panel-head">
-              <span>Word ledger</span>
-              <span id="word-lane-badge" class="lane-pill">collated · human + agents</span>
-            </header>
-            <div class="record-body ledger">
-              <div class="ledger-head">
-                <span class="ledger-word" id="word-title">safe</span>
-                <span class="ledger-count" id="word-uses">14 uses</span>
-              </div>
-              <div class="ledger-meta-row">
-                <span class="meta-label">Active window</span>
-                <span class="meta-value" id="word-window">Dec 23 · 14:02 → 14:12</span>
-              </div>
-              <div class="ledger-definition">
-                <span class="meta-label">Current definition</span>
-                <p id="word-definition">reversible, zero data loss, covered by tests</p>
-              </div>
-              <div class="ledger-revisions" id="word-revisions" aria-label="Definition revisions"></div>
-              <div class="ledger-timeline">
-                <div class="timeline-head">
-                  <span>Last 30 days</span>
-                  <span id="timeline-uses">14 uses</span>
+              <article class="proto-row">
+                <div class="proto-copy">
+                  <span class="proto-step is-cyan">Step 3 · On drift</span>
+                  <h3>Human resolves conflicts</h3>
+                  <p>Near-duplicate terms enter the clarification queue instead of silently merging. Humans keep sole write authority over the human lane.</p>
                 </div>
-                <div class="timeline-bars" id="word-bars" aria-hidden="true"></div>
-              </div>
-            </div>
-          </article>
+                <pre class="code-well" tabindex="0"><code><span class="tok-dim">$ atwintology clarify list</span>
+<span class="tok-cyan">Q-19</span> "roaming" vs "wandering" <span class="tok-dim">(sim 0.89)</span> → same or different?
 
-          <!-- INTERACTIVE MAP -->
-          <article class="record-panel map-panel">
-            <header class="panel-head">
-              <span>Semantic plate</span>
-              <div class="plate-controls" role="group" aria-label="Grid size">
-                <button class="plate-size-btn" type="button" id="plate-auto-btn" aria-pressed="true" title="Toggle auto-grow">Auto</button>
-                <button class="plate-size-btn" type="button" data-plate-size="0">1×1</button>
-                <button class="plate-size-btn" type="button" data-plate-size="2">2×2</button>
-                <button class="plate-size-btn is-active" type="button" data-plate-size="4">3×3</button>
-                <button class="plate-size-btn" type="button" data-plate-size="6">4×4</button>
-              </div>
-            </header>
-            <div class="record-body map-body">
-              <div class="semantic-grid" id="semantic-grid" role="group" aria-label="Interactive semantic word grid"></div>
-              <div class="map-caption">
-                <span id="map-caption-size">3 × 3 · nine words</span>
-                <span class="map-hint">Click any cell to inspect</span>
-              </div>
+<span class="tok-dim">$ atwintology clarify answer Q-19 different --note "roaming is deliberate"</span></code></pre>
+              </article>
             </div>
-          </article>
-        </div>
-
-        <!-- THREE FOCUSED USE CASES -->
-        <div class="handoff-table" aria-label="Core use cases">
-          <article class="handoff-row">
-            <h3>Coding agents</h3>
-            <p>One agent reads &ldquo;safe&rdquo; as reversible; another reads it as zero data loss.</p>
-            <p class="handoff-result">The 409 gate blocks the stale write until both share revision #414.</p>
-          </article>
-          <article class="handoff-row">
-            <h3>Research agents</h3>
-            <p>One agent logs &ldquo;trace&rdquo; as a local run log; another means distributed OpenTelemetry spans.</p>
-            <p class="handoff-result">Both senses stay timestamped with provenance and never silently overwrite.</p>
-          </article>
-          <article class="handoff-row">
-            <h3>You and your agents</h3>
-            <p>You have specific operational constraints behind &ldquo;ship&rdquo;, &ldquo;clean&rdquo;, and &ldquo;done&rdquo;.</p>
-            <p class="handoff-result">Define them once in the human lane; every session inherits your exact meaning.</p>
-          </article>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- 04 INSTALL & CONNECT -->
+    <!-- 04 INSTALL -->
     <section class="section-band" id="install" aria-labelledby="install-title">
       <div class="wrap">
-        <header class="section-head">
-          <div class="section-num-row">
+        <div class="section-layout">
+          <aside class="section-rail">
             <span class="section-num">04</span>
-            <span class="holo-strip" aria-hidden="true"></span>
-            <span class="section-tag">Install &amp; connect</span>
-          </div>
-          <h2 id="install-title">One file. No account.</h2>
-          <p class="section-sub">Runs locally on Python 3.10+ with bundled SQLite and a zero-build browser UI. Works offline out of the box, or with local Ollama / OpenAI-compatible embeddings.</p>
-        </header>
+            <span class="section-rail-name">Install</span>
+          </aside>
+          <div class="section-main">
+            <header class="section-head">
+              <h2 id="install-title">One file. <em>No account.</em></h2>
+              <p class="section-sub">Runs locally on Python 3.10+ with bundled SQLite and a zero-build browser UI. Works offline out of the box or with local Ollama / OpenAI-compatible embeddings.</p>
+            </header>
 
-        <div class="install-grid">
-          <div class="install-copy">
-            <div class="compat-list" aria-label="Supported workflows">
-              <span class="compat-item">CLI &amp; Local UI</span>
-              <span class="compat-item">Agent Skill (SKILL.md)</span>
-              <span class="compat-item">Cordis Host Plugin</span>
-              <span class="compat-item">Local HTTP API</span>
-            </div>
-            <p class="install-note">Every store lives in <code>.atwintology/</code> on your machine. Nothing leaves localhost unless you configure a remote model endpoint.</p>
-            <div class="hero-actions">
-              <a class="pill-cta" href="https://github.com/oldpengwin/ATWINtology" rel="noopener">Get it on GitHub</a>
-              <a class="text-link" href="https://github.com/oldpengwin/ATWINtology/blob/main/docs/AGENT_INTEGRATION.md" rel="noopener">Agent integration guide <span aria-hidden="true">↗</span></a>
-            </div>
-          </div>
-
-          <div class="terminal">
-            <div class="terminal-head">
+            <div class="install-tabs-bar">
               <div class="install-tabs" role="tablist" aria-label="Install method">
                 <button class="install-tab is-active" type="button" role="tab" aria-selected="true" data-install-tab="cli">Local CLI</button>
                 <button class="install-tab" type="button" role="tab" aria-selected="false" data-install-tab="skill">Agent Skill</button>
@@ -456,8 +403,14 @@
               </div>
               <button id="copy-command" class="copy-button" type="button">Copy</button>
             </div>
-            <pre tabindex="0"><code id="install-command"></code></pre>
-            <p class="terminal-note" id="install-tab-note">Clones the repo, installs the <code>atwintology</code> CLI, and launches the local browser UI on <code>127.0.0.1:8755</code>.</p>
+
+            <pre class="install-pre" tabindex="0"><code id="install-command"></code></pre>
+            <p class="install-note" id="install-tab-note">Clones the repo, installs the atwintology CLI, seeds a removable demo ledger, and opens the local UI on 127.0.0.1:8755.</p>
+
+            <div class="hero-actions install-cta-row">
+              <a class="pill-cta" href="https://github.com/oldpengwin/ATWINtology" rel="noopener">Get it on GitHub</a>
+              <a class="text-link" href="https://github.com/oldpengwin/ATWINtology/blob/main/docs/AGENT_INTEGRATION.md" rel="noopener">Agent integration guide <span aria-hidden="true">↗</span></a>
+            </div>
           </div>
         </div>
       </div>
