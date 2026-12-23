@@ -254,7 +254,10 @@ fail-to-pass accuracy probes, plus a browser smoke over the main flows, includin
 layout), the timeline/pragmatics/morphology sheet, and the grid-growth/reflow
 path. The suite exercises the engine through its public services and the running
 HTTP service, with direct database assertions where the invariant is the
-persisted state.
+persisted state. Two explicit probes remain expected failures under
+`tests/test_probes.py`: the worker still embeds one item per ingest, and the
+similarity thresholds are not calibrated per embedding space. `pytest -rxX`
+shows them; a pass means the limit moved.
 
 ## Project layout
 

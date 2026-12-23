@@ -63,6 +63,10 @@ and its oldest-pending age is visible.
 - **Read paths do not write the embedding table.** Query embeddings use an
   in-process bounded cache; only ingest/define write the durable embedding
   cache. This removes the write after every search.
+- **Search candidates scale with the page request.** A limit-1 lookup asks the
+  vector and lexical candidate paths for 64 candidates instead of a fixed 500;
+  a larger page asks for proportionally more, capped at 500. The old probe for
+  this moved from expected-fail to a normal invariant test.
 - **The worker is durable and supervised by `serve`.** `serve` starts a worker by
   default (`--no-worker` opts out). Claims carry a lease token; stale claims are
   recovered; transient provider/storage failures retry with exponential backoff

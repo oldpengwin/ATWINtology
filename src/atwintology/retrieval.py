@@ -289,14 +289,15 @@ class RetrievalService:
         except ValueError:
             exact = None
         query_vector = self.models.embed([text], kind="query", write_cache=False)[0]
+        candidate_limit = min(CANDIDATE_LIMIT, max(64, (offset + limit) * 8))
         vector_hits = self.index.search(
             query_vector,
             view.ids,
             view.weights,
-            limit=CANDIDATE_LIMIT,
+            limit=candidate_limit,
             min_score=self.config.retrieval_min,
         )
-        lexical_hits = self._fts_hits(conn, text, view.ids, limit=CANDIDATE_LIMIT)
+        lexical_hits = self._fts_hits(conn, text, view.ids, limit=candidate_limit)
         fused: dict[int, float] = {}
         for rank, hit in enumerate(vector_hits, start=1):
             fused[int(hit["sense_id"])] = fused.get(int(hit["sense_id"]), 0.0) + 1.0 / (
