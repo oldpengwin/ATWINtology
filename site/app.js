@@ -253,8 +253,17 @@ function setupHeroDecode() {
 }
 
 /* --------------------------------------------------------------------------
-   3. Two-Runs Interactive Step-Through + Progress Rail
+   3. Two-Runs Interactive Step-Through + Live Dual-World Narrative Canvas
    -------------------------------------------------------------------------- */
+
+const STEP_CAPTIONS = {
+  1: "step 1 · you define safe = covered by tests",
+  2: "step 2 · atlas proposes reversible (#412)",
+  3: "step 3 · 409 blocks stale write from cursor 0",
+  4: "step 4 · other syncs delta to cursor 412",
+  5: "step 5 · other challenges: add zero data loss?",
+  6: "step 6 · you confirm #414 · all 3 agents aligned",
+};
 
 function setupTwoRuns() {
   const root = document.getElementById("two-runs");
@@ -262,6 +271,8 @@ function setupTwoRuns() {
   const nextBtn = document.getElementById("runs-next");
   const label = document.getElementById("runs-step-label");
   const progressFill = document.getElementById("runs-progress-fill");
+  const stageStatus = document.getElementById("stage-status-label");
+  const stageCanvas = document.getElementById("narrative-stage");
   if (!root) return;
 
   const rows = Array.from(root.querySelectorAll("[data-run-step]"));
@@ -271,12 +282,14 @@ function setupTwoRuns() {
   let step = motion.paused ? MAX_STEP : 1;
   let visible = true;
   let manualOverride = false;
+  let stepChangedAt = performance.now();
 
   trackVisibility(root, (value) => {
     visible = value;
   });
 
   const apply = () => {
+    stepChangedAt = performance.now();
     rows.forEach((row) => {
       const rowStep = Number(row.dataset.runStep);
       row.classList.toggle("is-live", rowStep === step);
@@ -286,6 +299,9 @@ function setupTwoRuns() {
     }
     if (progressFill) {
       progressFill.style.transform = `scaleX(${(step / MAX_STEP).toFixed(4)})`;
+    }
+    if (stageStatus) {
+      stageStatus.textContent = STEP_CAPTIONS[step] || "";
     }
   };
 
@@ -311,6 +327,220 @@ function setupTwoRuns() {
       }
     });
   });
+
+  // Live 60fps Dual-World Narrative Canvas
+  if (stageCanvas) {
+    const ctx = stageCanvas.getContext("2d");
+    let w = 0;
+    let h = 0;
+    let raf = 0;
+
+    const resizeStage = () => {
+      const rect = stageCanvas.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.8);
+      w = rect.width;
+      h = rect.height;
+      stageCanvas.width = Math.round(w * dpr);
+      stageCanvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+
+    const drawNode = (x, y, tag, color, active) => {
+      ctx.save();
+      if (active) {
+        ctx.beginPath();
+        ctx.arc(x, y, 16, 0, Math.PI * 2);
+        ctx.fillStyle = color.replace("1)", "0.18)");
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0, Math.PI * 2);
+      ctx.fillStyle = "#0e0c14";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+
+      ctx.font = '600 10px "Azeret Mono", Consolas, monospace';
+      ctx.fillStyle = "#efe9dd";
+      ctx.textAlign = "center";
+      ctx.fillText(tag, x, y + 21);
+      ctx.restore();
+    };
+
+    const drawPacket = (x1, y1, x2, y2, t, color) => {
+      const px = x1 + (x2 - x1) * t;
+      const py = y1 + (y2 - y1) * t;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const renderStage = (now) => {
+      if (!w || !h || !ctx) return;
+      ctx.clearRect(0, 0, w, h);
+
+      const midX = w / 2;
+      const cy = h * 0.5;
+      const phase = ((now - stepChangedAt) % 2400) / 2400;
+      const drift = Math.min(1, (step - 1) / 4);
+
+      // Center split line
+      ctx.strokeStyle = "rgba(167, 139, 250, 0.16)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(midX + 0.5, 14);
+      ctx.lineTo(midX + 0.5, h - 14);
+      ctx.stroke();
+
+      // --- LEFT WORLD: PRIVATE DRIFT & COLLISION ---
+      const lx = midX * 0.5;
+      const spread = 38 + drift * 34;
+      const lyYou = { x: lx - spread * 0.85, y: cy - 34 - drift * 8 };
+      const lyAtlas = { x: lx - spread * 0.15, y: cy + 36 + drift * 6 };
+      const lyOther = { x: lx + spread * 0.88, y: cy - 12 };
+
+      // Dashed fracture lines
+      ctx.save();
+      ctx.setLineDash([4, 5]);
+      ctx.strokeStyle = step >= 4 ? "rgba(251, 113, 133, 0.55)" : "rgba(239, 233, 221, 0.14)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(lyYou.x, lyYou.y);
+      ctx.lineTo(lyAtlas.x, lyAtlas.y);
+      ctx.lineTo(lyOther.x, lyOther.y);
+      ctx.stroke();
+      ctx.restore();
+
+      // Collision shockwave at steps 4-6
+      if (step >= 4) {
+        const shockR = 10 + phase * 34;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(lx + 12, cy + 4, shockR, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(251, 113, 133, ${(0.75 * (1 - phase)).toFixed(2)})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.font = '600 10px "Azeret Mono", Consolas, monospace';
+        ctx.fillStyle = "#fb7185";
+        ctx.textAlign = "center";
+        ctx.fillText("COLLISION", lx + 12, cy + 8);
+        ctx.restore();
+      }
+
+      drawNode(lyYou.x, lyYou.y, "YOU", "rgba(232, 121, 249, 1)", step === 1);
+      drawNode(lyAtlas.x, lyAtlas.y, "ATLAS", "rgba(167, 139, 250, 1)", step === 2);
+      drawNode(lyOther.x, lyOther.y, "OTHER", "rgba(127, 227, 245, 1)", step === 3);
+
+      // --- RIGHT WORLD: 409 GATE + #414 SHARED CONSENSUS ---
+      const rx = midX + midX * 0.5;
+      const hub = { x: rx, y: cy };
+      const rYou = { x: rx - Math.min(130, midX * 0.34), y: cy - 38 };
+      const rAtlas = { x: rx - Math.min(130, midX * 0.34), y: cy + 38 };
+      const rOther = { x: rx + Math.min(132, midX * 0.35), y: cy };
+
+      // Connection lines to hub
+      [
+        [rYou, "rgba(232, 121, 249, 0.32)"],
+        [rAtlas, "rgba(167, 139, 250, 0.32)"],
+        [rOther, step === 3 ? "rgba(251, 113, 133, 0.45)" : "rgba(127, 227, 245, 0.34)"],
+      ].forEach(([pt, col]) => {
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y);
+        ctx.lineTo(hub.x, hub.y);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      });
+
+      // Hub consensus ring
+      const pulseR = 26 + ((now * 0.014) % 18);
+      ctx.beginPath();
+      ctx.arc(hub.x, hub.y, pulseR, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(167, 139, 250, ${(0.45 * (1 - (pulseR - 26) / 18)).toFixed(2)})`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(hub.x, hub.y, 24, 0, Math.PI * 2);
+      ctx.fillStyle = "#120e1e";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = step === 6 ? "#7fe3f5" : "#a78bfa";
+      ctx.stroke();
+
+      ctx.font = '600 10px "Azeret Mono", Consolas, monospace';
+      ctx.fillStyle = "#efe9dd";
+      ctx.textAlign = "center";
+      ctx.fillText(step >= 6 ? "#414" : step >= 2 ? "#412" : "#411", hub.x, hub.y + 3);
+
+      // Step-specific animated packets
+      if (step === 1) {
+        drawPacket(rYou.x, rYou.y, hub.x, hub.y, phase, "#e879f9");
+      } else if (step === 2) {
+        drawPacket(rAtlas.x, rAtlas.y, hub.x, hub.y, phase, "#a78bfa");
+      } else if (step === 3) {
+        // 409 shield bounce
+        const bounceT = phase < 0.5 ? phase * 1.1 : (1 - phase) * 1.1;
+        drawPacket(rOther.x, rOther.y, hub.x + 32, hub.y, bounceT, "#fb7185");
+        ctx.beginPath();
+        ctx.arc(hub.x, hub.y, 33, -0.6, 0.6);
+        ctx.strokeStyle = "#fb7185";
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+        ctx.font = '600 10px "Azeret Mono", Consolas, monospace';
+        ctx.fillStyle = "#fb7185";
+        ctx.fillText("409", hub.x + 48, hub.y - 16);
+      } else if (step === 4) {
+        // Sync wave outward to OTHER
+        drawPacket(hub.x, hub.y, rOther.x, rOther.y, phase, "#7fe3f5");
+      } else if (step === 5) {
+        drawPacket(rOther.x, rOther.y, hub.x, hub.y, phase, "#7fe3f5");
+      } else if (step === 6) {
+        drawPacket(rYou.x, rYou.y, hub.x, hub.y, phase, "#e879f9");
+        drawPacket(rAtlas.x, rAtlas.y, hub.x, hub.y, (phase + 0.33) % 1, "#a78bfa");
+        drawPacket(rOther.x, rOther.y, hub.x, hub.y, (phase + 0.66) % 1, "#7fe3f5");
+      }
+
+      drawNode(rYou.x, rYou.y, "YOU", "rgba(232, 121, 249, 1)", step === 1 || step === 6);
+      drawNode(rAtlas.x, rAtlas.y, "ATLAS", "rgba(167, 139, 250, 1)", step === 2 || step === 6);
+      drawNode(rOther.x, rOther.y, "OTHER", "rgba(127, 227, 245, 1)", step >= 3);
+    };
+
+    const tickStage = (now) => {
+      renderStage(now);
+      if (!motion.paused && visible) {
+        raf = window.requestAnimationFrame(tickStage);
+      } else {
+        raf = 0;
+      }
+    };
+
+    const syncStage = () => {
+      if (!motion.paused && visible) {
+        if (!raf) raf = window.requestAnimationFrame(tickStage);
+      } else {
+        if (raf) {
+          window.cancelAnimationFrame(raf);
+          raf = 0;
+        }
+        renderStage(performance.now());
+      }
+    };
+
+    resizeStage();
+    renderStage(performance.now());
+    window.addEventListener("resize", () => {
+      resizeStage();
+      renderStage(performance.now());
+    });
+    motion.listeners.add(syncStage);
+    syncStage();
+  }
 
   apply();
   window.setInterval(() => {
@@ -653,14 +883,45 @@ function setupLedgerAndMap() {
     renderLedger(currentEntry);
   };
 
+  const autoBtn = document.getElementById("plate-auto-btn");
+  let autoGrow = !motion.paused;
+  let gridVisible = false;
+  const sizeOrder = [0, 2, 4, 6];
+
+  trackVisibility(grid, (vis) => {
+    gridVisible = vis;
+  });
+
+  const syncAutoBtn = () => {
+    if (!autoBtn) return;
+    autoBtn.setAttribute("aria-pressed", String(autoGrow));
+    autoBtn.classList.toggle("is-active", autoGrow);
+  };
+
+  autoBtn?.addEventListener("click", () => {
+    autoGrow = !autoGrow;
+    syncAutoBtn();
+  });
+
   sizeButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
+      autoGrow = false;
+      syncAutoBtn();
       activeSizeKey = Number(btn.dataset.plateSize);
       sizeButtons.forEach((b) => b.classList.toggle("is-active", b === btn));
       renderGrid(true);
     });
   });
 
+  window.setInterval(() => {
+    if (!autoGrow || motion.paused || !gridVisible) return;
+    const nextIdx = (sizeOrder.indexOf(activeSizeKey) + 1) % sizeOrder.length;
+    activeSizeKey = sizeOrder[nextIdx];
+    sizeButtons.forEach((b) => b.classList.toggle("is-active", Number(b.dataset.plateSize) === activeSizeKey));
+    renderGrid(true);
+  }, 3400);
+
+  syncAutoBtn();
   renderGrid(false);
 }
 
