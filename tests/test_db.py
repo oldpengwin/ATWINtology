@@ -73,3 +73,36 @@ def test_unknown_schema_version_is_refused(tmp_path):
     db.close()
     with pytest.raises(StorageError):
         Database(path).initialize()
+
+
+def test_v1_to_v2_migrates_the_inbox_and_idempotency_column(tmp_path):
+    path = tmp_path / "migrate.db"
+    db = Database(path)
+    db.initialize()
+    connection = db.connection()
+    connection.execute("DROP TABLE inbox")
+    connection.execute("DROP TABLE sense_vector_log")
+    connection.execute("DROP INDEX idx_observations_inbox")
+    connection.execute("ALTER TABLE observations DROP COLUMN inbox_id")
+    connection.execute("PRAGMA user_version = 1")
+    db.close()
+    migrated = Database(path)
+    migrated.initialize()
+    connection = migrated.connection()
+    assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+    tables = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    assert "inbox" in tables
+    columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(observations)").fetchall()
+    }
+    assert "inbox_id" in columns
+    request_columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(inbox)").fetchall()
+    }
+    assert "request_key" in request_columns
+    migrated.close()

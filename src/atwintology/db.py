@@ -12,7 +12,7 @@ from typing import Iterator
 
 from .errors import StorageBusy, StorageError
 
-CURRENT_SCHEMA = 1
+CURRENT_SCHEMA = 2
 BEGIN_RETRIES = 3
 BEGIN_BACKOFF_SECONDS = 0.05
 
@@ -140,6 +140,8 @@ class Database:
                     conn.execute(
                         "INSERT OR IGNORE INTO meta (key, value) VALUES ('mutation_epoch', '0')"
                     )
+                elif version == 1:
+                    self._migrate_v1_to_v2(conn)
                 elif version != CURRENT_SCHEMA:
                     raise StorageError(
                         f"Database schema {version} is not supported by this build",
@@ -148,6 +150,40 @@ class Database:
         except sqlite3.Error as exc:
             raise StorageError("Could not initialize the lexicon database") from exc
         conn.execute("PRAGMA foreign_keys=ON")
+
+    def _migrate_v1_to_v2(self, conn: sqlite3.Connection) -> None:
+        conn.execute("ALTER TABLE observations ADD COLUMN inbox_id TEXT")
+        conn.execute(
+            "CREATE UNIQUE INDEX idx_observations_inbox "
+            "ON observations (inbox_id) WHERE inbox_id IS NOT NULL"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS sense_vector_log ("
+            "seq INTEGER PRIMARY KEY AUTOINCREMENT, sense_id INTEGER NOT NULL)"
+        )
+        conn.execute(
+            "CREATE TABLE inbox ("
+            "id TEXT PRIMARY KEY, "
+            "owner_id TEXT NOT NULL, "
+            "lexicon_id TEXT NOT NULL, "
+            "request_key TEXT, "
+            "request_hash TEXT, "
+            "payload TEXT NOT NULL, "
+            "status TEXT NOT NULL DEFAULT 'pending' "
+            "CHECK (status IN ('pending', 'processing', 'done', 'error')), "
+            "created_at INTEGER NOT NULL, "
+            "started_at INTEGER, "
+            "finished_at INTEGER, "
+            "attempts INTEGER NOT NULL DEFAULT 0, "
+            "error TEXT)"
+        )
+        conn.execute("CREATE INDEX idx_inbox_status ON inbox (status, created_at)")
+        conn.execute("CREATE INDEX idx_inbox_owner ON inbox (owner_id, created_at DESC)")
+        conn.execute(
+            "CREATE UNIQUE INDEX idx_inbox_request "
+            "ON inbox (owner_id, request_key) WHERE request_key IS NOT NULL"
+        )
+        conn.execute("PRAGMA user_version = 2")
 
     # -- small metadata helpers -------------------------------------------------
 

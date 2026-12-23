@@ -5,6 +5,7 @@ from atwintology.trends import (
     all_time_totals,
     sparkline,
     stamp_token,
+    term_activities,
     term_activity,
     term_timeline,
     trending,
@@ -94,6 +95,26 @@ def test_trending_aggregates_and_ignores_one_off_noise(fake_runtime):
     assert [row["norm"] for row in rows] == ["rigorous"]
     assert rows[0]["recent"] == 6
     assert rows[0]["prior"] == 0
+
+
+def test_batch_activity_matches_single_activity(fake_runtime):
+    base = 1_800_000_000_000
+    now = base + 20 * 86_400_000
+    service = fake_runtime.service
+    for index in range(4):
+        service.ingest(
+            owner="alice",
+            text="rigorous review",
+            observed_at=now - (index + 1) * 86_400_000,
+            definitions=[{"term": "rigorous", "definition": "thorough"}],
+        )
+    connection = service.db.connection()
+    term_id = _term_id(fake_runtime, "alice", "rigorous")
+    single = term_activity(connection, term_id, now_ms=now, window_days=14, spark_days=14)
+    batch = term_activities(
+        connection, [term_id], now_ms=now, window_days=14, spark_days=14
+    )[term_id]
+    assert batch == single
 
 
 def test_all_time_totals(fake_runtime):

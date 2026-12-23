@@ -190,6 +190,8 @@ async function main() {
 
     await page.getByRole("link", { name: "Bridge", exact: true }).click();
     await page.locator("#credential-form").waitFor();
+    assert.ok(await page.getByRole("heading", { name: "Background bot" }).isVisible());
+    assert.ok(await page.getByText(/durable SQLite inbox/).isVisible());
     await page.locator("#credential-model").fill("qa-model");
     await page.locator("#credential-label").fill("UI smoke");
     await page.locator("#credential-submit").click();

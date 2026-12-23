@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import pytest
 
 from atwintology.api import ApiServer
+from atwintology.worker import LexiconWorker
 from conftest import FakeChat, FakeEmbedder, make_runtime
 
 
@@ -115,6 +116,74 @@ def test_health_static_and_basic_flow(fake_runtime):
         )
         assert status == 200
         assert payload["count"] >= 3
+
+
+def test_async_ingest_queue_and_idempotency(fake_runtime):
+    with serve(fake_runtime) as port:
+        body = {
+            "owner": "alice",
+            "text": "The rigorous review is useful.",
+            "async": True,
+            "definitions": [{"term": "rigorous", "definition": "thorough"}],
+        }
+        status, _, payload, _ = request(
+            port, "POST", "/api/v1/ingest", body=body, headers={"Idempotency-Key": "turn-1"}
+        )
+        assert status == 202, payload
+        first = payload["queued"]
+        assert first["status"] == "pending"
+        status, _, payload, _ = request(
+            port,
+            "POST",
+            "/api/v1/ingest",
+            body=body,
+            headers={"Idempotency-Key": "turn-1"},
+        )
+        assert status == 202
+        assert payload["queued"]["id"] == first["id"]
+        assert payload["queued"]["deduplicated"] is True
+        status, _, payload, _ = request(port, "GET", "/api/v1/queue?owner=alice")
+        assert status == 200
+        assert payload["counts"]["pending"] == 1
+
+        batch = {
+            "async": True,
+            "observations": [
+                {"owner": "alice", "text": "The backlog is growing."},
+                {"owner": "alice", "text": "The trace is short."},
+            ],
+        }
+        status, _, payload, _ = request(
+            port,
+            "POST",
+            "/api/v1/ingest",
+            body=batch,
+            headers={"Idempotency-Key": "batch-1"},
+        )
+        assert status == 202
+        assert [item["ok"] for item in payload["results"]] == [True, True]
+        status, _, payload, _ = request(
+            port,
+            "POST",
+            "/api/v1/ingest",
+            body=batch,
+            headers={"Idempotency-Key": "batch-1"},
+        )
+        assert status == 202
+        status, _, payload, _ = request(port, "GET", "/api/v1/queue?owner=alice")
+        assert payload["counts"]["pending"] == 3
+
+        worker = LexiconWorker(fake_runtime.service)
+        summary = worker.run_once()
+        assert summary["done"] == 3
+        status, _, payload, _ = request(port, "GET", "/api/v1/queue?owner=alice")
+        assert payload["counts"]["done"] == 3
+        status, _, payload, _ = request(port, "GET", "/api/v1/status")
+        assert payload["queue"]["counts"]["done"] == 3
+        status, _, payload, _ = request(
+            port, "GET", "/api/v1/term?owner=alice&scope=human&term=rigorous"
+        )
+        assert payload["senses"][0]["definition"] == "thorough"
 
 
 def test_batch_reports_per_item_errors(fake_runtime):

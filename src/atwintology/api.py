@@ -7,6 +7,7 @@ their own model lane. Browser writes are same-origin or allowlisted.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import mimetypes
@@ -364,6 +365,18 @@ class ApiHandler(BaseHTTPRequestHandler):
                 data = runtime.service.status()
             self._send_json(200, data)
             return 200
+        if path == f"{API_PREFIX}/queue":
+            owner = _optional(query, "owner")
+            if principal is not None and not principal.is_master:
+                if owner and owner.strip().lower() != principal.owner_id:
+                    raise ForbiddenError("This credential can only read its own owner's queue")
+                owner_id = principal.owner_id
+            else:
+                owner_id = owner
+            if owner_id:
+                _require_owner_read(principal, owner_id)
+            self._send_json(200, runtime.service.queue_status(owner_id=owner_id))
+            return 200
         if path == f"{API_PREFIX}/owners":
             owners = runtime.service.list_owners()
             if principal is not None and not principal.is_master:
@@ -554,6 +567,52 @@ class ApiHandler(BaseHTTPRequestHandler):
 
     def _ingest(self, body: dict[str, Any], principal: Principal | None) -> int:
         runtime = self._runtime()
+        if body.get("async") is True:
+            if "observations" in body:
+                observations = body["observations"]
+                if not isinstance(observations, list) or not observations:
+                    raise ValidationError("observations must be a non-empty list")
+                if len(observations) > BATCH_LIMIT:
+                    raise ValidationError(
+                        f"a batch may contain at most {BATCH_LIMIT} observations"
+                    )
+                queued = []
+                batch_key = self.headers.get("Idempotency-Key")
+                for index, item in enumerate(observations):
+                    if not isinstance(item, dict):
+                        queued.append(
+                            {
+                                "index": index,
+                                "ok": False,
+                                "error": {
+                                    "code": "invalid_request",
+                                    "message": "each observation must be an object",
+                                },
+                            }
+                        )
+                        continue
+                    try:
+                        prepared = _prepare_ingest(item, principal)
+                        request_key = item.get("request_id")
+                        if not request_key and batch_key:
+                            request_key = "batch:" + hashlib.sha256(
+                                f"{batch_key}:{index}".encode("utf-8")
+                            ).hexdigest()[:40]
+                        result = runtime.service.enqueue_ingest(
+                            **prepared,
+                            request_key=request_key,
+                        )
+                    except AtwintologyError as error:
+                        queued.append({"index": index, "ok": False, "error": error.public()})
+                    else:
+                        queued.append({"index": index, "ok": True, "queued": result})
+                self._send_json(202, {"results": queued})
+                return 202
+            request_key = self.headers.get("Idempotency-Key") or body.get("request_id")
+            prepared = _prepare_ingest(body, principal)
+            result = runtime.service.enqueue_ingest(**prepared, request_key=request_key)
+            self._send_json(202, {"queued": result})
+            return 202
         if "observations" in body:
             observations = body["observations"]
             if not isinstance(observations, list) or not observations:

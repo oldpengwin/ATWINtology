@@ -1,4 +1,4 @@
--- ATWINtology local store, schema version 1.
+-- ATWINtology local store, schema version 2.
 -- All timestamps are UTC epoch milliseconds unless a column is explicitly a
 -- compact YYYYMMDDHHMM minute string.
 
@@ -6,6 +6,32 @@ CREATE TABLE meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- Durable write-behind queue. The payload contains validated owner/lane
+-- fields and (when present) the principal descriptor. The worker processes
+-- rows in batches and records one terminal state on each row.
+CREATE TABLE inbox (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    lexicon_id TEXT NOT NULL,
+    request_key TEXT,
+    request_hash TEXT,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'processing', 'done', 'error')),
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    error TEXT
+);
+
+CREATE INDEX idx_inbox_status
+    ON inbox (status, created_at);
+CREATE INDEX idx_inbox_owner
+    ON inbox (owner_id, created_at DESC);
+CREATE UNIQUE INDEX idx_inbox_request
+    ON inbox (owner_id, request_key) WHERE request_key IS NOT NULL;
 
 CREATE TABLE owners (
     id TEXT PRIMARY KEY,
@@ -105,6 +131,7 @@ CREATE TABLE observations (
     observed_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
     timestamp_token TEXT NOT NULL,
+    inbox_id TEXT,
     context_vector BLOB,
     dim INTEGER,
     metadata TEXT NOT NULL DEFAULT '{}'
@@ -114,6 +141,13 @@ CREATE INDEX idx_observations_lexicon_time
     ON observations (lexicon_id, observed_at DESC);
 CREATE INDEX idx_observations_owner_time
     ON observations (owner_id, observed_at DESC);
+CREATE UNIQUE INDEX idx_observations_inbox
+    ON observations (inbox_id) WHERE inbox_id IS NOT NULL;
+
+CREATE TABLE sense_vector_log (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    sense_id INTEGER NOT NULL
+);
 
 CREATE TABLE occurrences (
     id INTEGER PRIMARY KEY,

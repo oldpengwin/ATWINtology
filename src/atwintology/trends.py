@@ -98,6 +98,10 @@ def term_timeline(
     return [{"bucket": key, "count": grouped[key]} for key in sorted(grouped)]
 
 
+def _minute_day(minute: str) -> str:
+    return f"{minute[0:4]}-{minute[4:6]}-{minute[6:8]}"
+
+
 def sparkline(
     conn: sqlite3.Connection,
     term_id: int,
@@ -116,7 +120,7 @@ def sparkline(
     ).fetchall()
     grouped: dict[str, int] = {}
     for row in rows:
-        key = _bucket_key(_minute_to_epoch(str(row["minute"])), "day")
+        key = _minute_day(str(row["minute"]))
         grouped[key] = grouped.get(key, 0) + int(row["count"])
     result = []
     for offset in range(days):
@@ -135,16 +139,97 @@ def recent_window_counts(
         "SELECT minute, count FROM term_minutes WHERE term_id = ? AND minute >= ?",
         (term_id, first_minute_for(window_start)),
     ).fetchall()
+    recent_start_minute = first_minute_for(recent_start)
     recent = 0
     prior = 0
     for row in rows:
-        at = _minute_to_epoch(str(row["minute"]))
+        minute = str(row["minute"])
         count = int(row["count"])
-        if at >= recent_start:
+        if minute >= recent_start_minute:
             recent += count
         else:
             prior += count
     return recent, prior
+
+
+def term_activities(
+    conn: sqlite3.Connection,
+    term_ids: Iterable[int],
+    *,
+    now_ms: int,
+    window_days: int = 14,
+    spark_days: int = 14,
+) -> dict[int, dict[str, Any]]:
+    """Activity for many terms with two SQL queries instead of 3 per term."""
+    ids = list(dict.fromkeys(int(term_id) for term_id in term_ids))
+    if not ids:
+        return {}
+    window = max(1, min(int(window_days), 365))
+    spark = max(1, min(int(spark_days), 365))
+    day_start = datetime.fromtimestamp(now_ms / 1000, tz=UTC).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    spark_start = day_start - timedelta(days=spark - 1)
+    window_start = now_ms - window * DAY_MS
+    query_start = min(spark_start, datetime.fromtimestamp(window_start / 1000, tz=UTC))
+    query_start_minute = query_start.strftime("%Y%m%d%H%M")
+    spark_start_minute = spark_start.strftime("%Y%m%d%H%M")
+    half = max(1, window // 2)
+    recent_start_minute = first_minute_for(now_ms - half * DAY_MS)
+    stats: dict[int, sqlite3.Row] = {}
+    for start in range(0, len(ids), 400):
+        chunk = ids[start:start + 400]
+        marks = ",".join("?" for _ in chunk)
+        for row in conn.execute(
+            f"SELECT term_id, count, first_seen, last_seen FROM term_stats "
+            f"WHERE term_id IN ({marks})",
+            chunk,
+        ).fetchall():
+            stats[int(row["term_id"])] = row
+    spark_counts: dict[int, dict[str, int]] = {}
+    recent: dict[int, int] = {}
+    prior: dict[int, int] = {}
+    for start in range(0, len(ids), 400):
+        chunk = ids[start:start + 400]
+        marks = ",".join("?" for _ in chunk)
+        for row in conn.execute(
+            f"SELECT term_id, minute, count FROM term_minutes "
+            f"WHERE term_id IN ({marks}) AND minute >= ?",
+            (*chunk, query_start_minute),
+        ).fetchall():
+            term_id = int(row["term_id"])
+            minute = str(row["minute"])
+            count = int(row["count"])
+            if minute >= spark_start_minute:
+                day = _minute_day(minute)
+                bucket = spark_counts.setdefault(term_id, {})
+                bucket[day] = bucket.get(day, 0) + count
+            if minute >= recent_start_minute:
+                recent[term_id] = recent.get(term_id, 0) + count
+            else:
+                prior[term_id] = prior.get(term_id, 0) + count
+    result: dict[int, dict[str, Any]] = {}
+    day_keys = [
+        (spark_start + timedelta(days=offset)).strftime("%Y-%m-%d")
+        for offset in range(spark)
+    ]
+    for term_id in ids:
+        row = stats.get(term_id)
+        spark_points = spark_counts.get(term_id, {})
+        recent_count = int(recent.get(term_id, 0))
+        prior_count = int(prior.get(term_id, 0))
+        result[term_id] = {
+            "total": int(row["count"]) if row is not None else 0,
+            "first_seen": int(row["first_seen"]) if row is not None and row["first_seen"] else None,
+            "last_seen": int(row["last_seen"]) if row is not None and row["last_seen"] else None,
+            "recent": recent_count,
+            "prior": prior_count,
+            "velocity": round((recent_count + 1) / (prior_count + 1), 3),
+            "spark": [
+                {"day": day, "count": spark_points.get(day, 0)} for day in day_keys
+            ],
+        }
+    return result
 
 
 def term_activity(

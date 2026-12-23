@@ -136,6 +136,15 @@ function numeric(value) {
   return new Intl.NumberFormat().format(Number(value || 0));
 }
 
+function formatAge(ms) {
+  if (!ms) return "—";
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h`;
+}
+
 function sourceLabel(source) {
   return (
     {
@@ -3189,6 +3198,7 @@ ATWINTOLOGY_EMBED_MODEL=<embedding-model>
 ATWINTOLOGY_LLM_PROVIDER=ollama
 ATWINTOLOGY_CHAT_MODEL=<chat-model>
 atwintology doctor`;
+  const queue = state.status?.queue || { counts: {} };
   const tokenCode = `atwintology token create --owner ${owner} --model <model-id> --label "agent"`;
   const skillCode = `atwintology install-skill --target .
 atwintology skill`;
@@ -3316,6 +3326,48 @@ atwintology skill`;
   const right = h(
     "div",
     { class: "bridge-stack" },
+    h(
+      "section",
+      { class: "panel bridge-card" },
+      h("h2", { text: "Background bot" }),
+      h("p", {
+        text: "Agent writes sent with `async: true` land in a durable SQLite inbox. A separate worker drains it in the background and applies the same lane checks.",
+      }),
+      h(
+        "div",
+        { class: "provider-row" },
+        h("span", { class: "provider-name", text: "Pending" }),
+        h("span", { class: "provider-value", text: numeric(queue.counts?.pending || 0) })
+      ),
+      h(
+        "div",
+        { class: "provider-row" },
+        h("span", { class: "provider-name", text: "Processing" }),
+        h("span", { class: "provider-value", text: numeric(queue.counts?.processing || 0) })
+      ),
+      h(
+        "div",
+        { class: "provider-row" },
+        h("span", { class: "provider-name", text: "Done" }),
+        h("span", { class: "provider-value", text: numeric(queue.counts?.done || 0) })
+      ),
+      h(
+        "div",
+        { class: "provider-row" },
+        h("span", { class: "provider-name", text: "Errors" }),
+        h("span", { class: "provider-value", text: numeric(queue.counts?.error || 0) })
+      ),
+      h(
+        "div",
+        { class: "provider-row" },
+        h("span", { class: "provider-name", text: "Oldest pending" }),
+        h("span", { class: "provider-value", text: formatAge(queue.oldest_pending_age_ms) })
+      ),
+      h("p", {
+        class: "bridge-note",
+        text: "Run `atwintology worker`, or start the service with `atwintology serve --worker`. Failed items stay in the error column and can be retried with `atwintology worker --retry-errors`.",
+      })
+    ),
     h(
       "section",
       { class: "panel bridge-card" },

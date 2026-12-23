@@ -15,7 +15,7 @@ from .grid import build_grid
 from .lexicon import LexiconService, LexiconView, _unpack
 from .timeutil import now_ms
 from .tokenize import content_tokens, normalize_term, tokenize
-from .trends import stamp_token, term_activity, trending
+from .trends import stamp_token, term_activities, term_activity, trending
 
 RRF_K = 60
 CANDIDATE_LIMIT = 500
@@ -43,36 +43,133 @@ class VectorIndex:
         self._lexicons: list[str] = []
         self._vectors = np.zeros((0, 0), dtype=np.float32)
         self._sources: list[str] = []
+        self._positions: dict[int, int] = {}
+        self._log_seq = 0
+        self._full_rebuilds = 0
+
+    def _full_refresh(self, epoch: int, log_seq: int) -> None:
+        self._full_rebuilds += 1
+        rows = self.db.connection().execute(
+            "SELECT s.id, s.term_id, t.lexicon_id, s.definition_vector, s.source "
+            "FROM senses s JOIN terms t ON t.id = s.term_id ORDER BY s.id"
+        ).fetchall()
+        if not rows:
+            self._sense_ids = np.zeros(0, dtype=np.int64)
+            self._term_ids = np.zeros(0, dtype=np.int64)
+            self._lexicons = []
+            self._vectors = np.zeros((0, 0), dtype=np.float32)
+            self._sources = []
+            self._positions = {}
+            self._log_seq = log_seq
+            self._epoch = epoch
+            return
+        dims = {len(row["definition_vector"] or b"") // 4 for row in rows}
+        if len(dims) != 1:
+            raise StorageError("Stored sense vectors have inconsistent dimensions")
+        self._sense_ids = np.asarray([int(row["id"]) for row in rows], dtype=np.int64)
+        self._term_ids = np.asarray([int(row["term_id"]) for row in rows], dtype=np.int64)
+        self._lexicons = [str(row["lexicon_id"]) for row in rows]
+        self._sources = [str(row["source"]) for row in rows]
+        self._vectors = np.vstack(
+            [np.frombuffer(row["definition_vector"], dtype=np.float32) for row in rows]
+        )
+        self._positions = {
+            int(sense_id): index for index, sense_id in enumerate(self._sense_ids)
+        }
+        self._log_seq = log_seq
+        self._epoch = epoch
+
+    def _apply_vector_log(self, sense_ids: Sequence[int], epoch: int, log_seq: int) -> bool:
+        if not sense_ids:
+            self._log_seq = log_seq
+            self._epoch = epoch
+            return True
+        dim = self._vectors.shape[1]
+        rows: list[dict[str, Any]] = []
+        for start in range(0, len(sense_ids), 300):
+            chunk = list(sense_ids[start:start + 300])
+            marks = ",".join("?" for _ in chunk)
+            found = self.db.connection().execute(
+                "SELECT s.id, s.term_id, t.lexicon_id, s.definition_vector, s.source "
+                "FROM senses s JOIN terms t ON t.id = s.term_id "
+                f"WHERE s.id IN ({marks})",
+                chunk,
+            ).fetchall()
+            rows.extend(dict(row) for row in found)
+        if len(rows) != len(sense_ids):
+            return False
+        for row in rows:
+            vector = np.frombuffer(row["definition_vector"], dtype=np.float32)
+            if vector.size != dim:
+                return False
+            row["vector"] = vector
+        new_sense_ids: list[int] = []
+        new_term_ids: list[int] = []
+        new_lexicons: list[str] = []
+        new_sources: list[str] = []
+        new_vectors: list[np.ndarray] = []
+        for row in rows:
+            sense_id = int(row["id"])
+            position = self._positions.get(sense_id)
+            if position is not None:
+                self._sense_ids[position] = sense_id
+                self._term_ids[position] = int(row["term_id"])
+                self._lexicons[position] = str(row["lexicon_id"])
+                self._sources[position] = str(row["source"])
+                self._vectors[position] = row["vector"]
+            else:
+                new_sense_ids.append(sense_id)
+                new_term_ids.append(int(row["term_id"]))
+                new_lexicons.append(str(row["lexicon_id"]))
+                new_sources.append(str(row["source"]))
+                new_vectors.append(row["vector"])
+        if new_sense_ids:
+            start = len(self._sense_ids)
+            self._sense_ids = np.concatenate(
+                [self._sense_ids, np.asarray(new_sense_ids, dtype=np.int64)]
+            )
+            self._term_ids = np.concatenate(
+                [self._term_ids, np.asarray(new_term_ids, dtype=np.int64)]
+            )
+            self._lexicons.extend(new_lexicons)
+            self._sources.extend(new_sources)
+            self._vectors = np.vstack([self._vectors, np.stack(new_vectors)])
+            for offset, sense_id in enumerate(new_sense_ids):
+                self._positions[sense_id] = start + offset
+        self._log_seq = log_seq
+        self._epoch = epoch
+        return True
 
     def refresh(self) -> None:
         with self._lock:
             epoch = self.db.mutation_epoch()
             if epoch == self._epoch:
                 return
-            rows = self.db.connection().execute(
-                "SELECT s.id, s.term_id, t.lexicon_id, s.definition_vector, s.source "
-                "FROM senses s JOIN terms t ON t.id = s.term_id ORDER BY s.id"
-            ).fetchall()
-            if not rows:
-                self._sense_ids = np.zeros(0, dtype=np.int64)
-                self._term_ids = np.zeros(0, dtype=np.int64)
-                self._lexicons = []
-                self._vectors = np.zeros((0, 0), dtype=np.float32)
-                self._sources = []
-                self._epoch = epoch
-                return
-            dims = {len(row["definition_vector"] or b"") // 4 for row in rows}
-            if len(dims) != 1:
-                raise StorageError("Stored sense vectors have inconsistent dimensions")
-            dim = next(iter(dims))
-            self._sense_ids = np.asarray([int(row["id"]) for row in rows], dtype=np.int64)
-            self._term_ids = np.asarray([int(row["term_id"]) for row in rows], dtype=np.int64)
-            self._lexicons = [str(row["lexicon_id"]) for row in rows]
-            self._sources = [str(row["source"]) for row in rows]
-            self._vectors = np.vstack(
-                [np.frombuffer(row["definition_vector"], dtype=np.float32) for row in rows]
+            conn = self.db.connection()
+            max_seq = int(
+                conn.execute("SELECT COALESCE(MAX(seq), 0) FROM sense_vector_log").fetchone()[0]
             )
-            self._epoch = epoch
+            if self._sense_ids.size and max_seq >= self._log_seq:
+                if max_seq == self._log_seq:
+                    count = int(conn.execute("SELECT COUNT(*) FROM senses").fetchone()[0])
+                    if count == len(self._sense_ids):
+                        self._epoch = epoch
+                        return
+                else:
+                    changes = conn.execute(
+                        "SELECT sense_id FROM sense_vector_log WHERE seq > ? ORDER BY seq",
+                        (self._log_seq,),
+                    ).fetchall()
+                    changed_ids = list(
+                        dict.fromkeys(int(row["sense_id"]) for row in changes)
+                    )
+                    if self._apply_vector_log(changed_ids, epoch, max_seq):
+                        count = int(
+                            conn.execute("SELECT COUNT(*) FROM senses").fetchone()[0]
+                        )
+                        if count == len(self._sense_ids):
+                            return
+            self._full_refresh(epoch, max_seq)
 
     def search(
         self,
@@ -387,7 +484,9 @@ class RetrievalService:
             sense_by_term.setdefault(int(row["term_id"]), []).append(row)
         lanes_by_norm: dict[str, list[dict[str, Any]]] = {}
         now = now_ms()
-        activity_cache: dict[int, dict[str, Any]] = {}
+        activity_cache = term_activities(
+            conn, term_ids, now_ms=now, window_days=14, spark_days=14
+        )
         for row in rows:
             term_id = int(row["id"])
             lanes_by_norm.setdefault(str(row["norm"]), []).append(

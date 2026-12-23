@@ -1,0 +1,171 @@
+"""Durable write-behind worker for the local inbox."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import threading
+from typing import Any
+
+from .errors import AtwintologyError, ForbiddenError
+from .lexicon import LexiconService, Principal
+from .timeutil import now_ms
+
+LOG = logging.getLogger(__name__)
+
+
+class LexiconWorker:
+    """Claim inbox rows, ingest them, and record a terminal state.
+
+    The queue is in the same SQLite file as the lexicon. Claims are committed
+    before model calls, so a slow embedding or extraction never holds a write
+    transaction. Stale ``processing`` rows are returned to ``pending`` after a
+    lease; the observation's unique ``inbox_id`` makes the replay idempotent.
+    """
+
+    def __init__(
+        self,
+        service: LexiconService,
+        *,
+        batch_size: int = 64,
+        poll_seconds: float = 0.25,
+        lease_seconds: int = 300,
+    ) -> None:
+        self.service = service
+        self.batch_size = max(1, min(int(batch_size), 500))
+        self.poll_seconds = max(0.05, min(float(poll_seconds), 60.0))
+        self.lease_seconds = max(30, min(int(lease_seconds), 3600))
+
+    def _claim(self) -> list[sqlite3.Row]:
+        now = now_ms()
+        stale_before = now - self.lease_seconds * 1000
+        with self.service.db.transaction():
+            conn = self.service.db.connection()
+            conn.execute(
+                "UPDATE inbox SET status = 'pending' "
+                "WHERE status = 'processing' AND started_at IS NOT NULL AND started_at < ?",
+                (stale_before,),
+            )
+            rows = conn.execute(
+                "SELECT id, payload FROM inbox WHERE status = 'pending' "
+                "ORDER BY created_at, id LIMIT ?",
+                (self.batch_size,),
+            ).fetchall()
+            if rows:
+                conn.executemany(
+                    "UPDATE inbox SET status = 'processing', started_at = ?, "
+                    "attempts = attempts + 1 WHERE id = ?",
+                    [(now, str(row["id"])) for row in rows],
+                )
+        return list(rows)
+
+    def _finish(self, inbox_id: str) -> None:
+        now = now_ms()
+        with self.service.db.transaction():
+            self.service.db.connection().execute(
+                "UPDATE inbox SET status = 'done', finished_at = ?, error = NULL WHERE id = ?",
+                (now, inbox_id),
+            )
+
+    def _fail(self, inbox_id: str, error: Any) -> None:
+        now = now_ms()
+        payload = error.public() if isinstance(error, AtwintologyError) else {
+            "code": "internal_error",
+            "message": "The background item failed.",
+            "hint": "Inspect the worker log and retry the item.",
+        }
+        with self.service.db.transaction():
+            self.service.db.connection().execute(
+                "UPDATE inbox SET status = 'error', finished_at = ?, error = ? WHERE id = ?",
+                (now, json.dumps(payload, ensure_ascii=False), inbox_id),
+            )
+
+    def requeue_errors(self, *, limit: int = 200) -> int:
+        with self.service.db.transaction():
+            conn = self.service.db.connection()
+            rows = conn.execute(
+                "SELECT id FROM inbox WHERE status = 'error' ORDER BY created_at, id LIMIT ?",
+                (max(1, min(int(limit), 1000)),),
+            ).fetchall()
+            ids = [str(row["id"]) for row in rows]
+            if ids:
+                marks = ",".join("?" for _ in ids)
+                conn.execute(
+                    f"UPDATE inbox SET status = 'pending', started_at = NULL, "
+                    f"finished_at = NULL, error = NULL WHERE id IN ({marks})",
+                    ids,
+                )
+            return len(ids)
+
+    def run_once(self) -> dict[str, Any]:
+        rows = self._claim()
+        summary = {"claimed": len(rows), "done": 0, "errors": 0, "duplicates": 0}
+        for row in rows:
+            inbox_id = str(row["id"])
+            try:
+                payload = json.loads(str(row["payload"]))
+                if not isinstance(payload, dict):
+                    raise ValueError("inbox payload is not an object")
+                principal_data = payload.pop("principal", None)
+                principal = None
+                if principal_data is not None:
+                    principal = Principal(
+                        kind=str(principal_data.get("kind") or "human"),
+                        owner_id=principal_data.get("owner_id"),
+                        model=principal_data.get("model"),
+                        credential_id=principal_data.get("credential_id"),
+                    )
+                if principal is not None and principal.credential_id and not principal.is_master:
+                    credential = self.service.db.connection().execute(
+                        "SELECT revoked_at FROM credentials WHERE id = ?",
+                        (principal.credential_id,),
+                    ).fetchone()
+                    if credential is None or credential["revoked_at"] is not None:
+                        raise ForbiddenError(
+                            "The credential for this queued item was revoked before processing"
+                        )
+                result = self.service.ingest(
+                    **payload,
+                    inbox_id=inbox_id,
+                    principal=principal,
+                )
+            except AtwintologyError as error:
+                self._fail(inbox_id, error)
+                summary["errors"] += 1
+            except Exception:
+                LOG.exception("inbox item %s failed", inbox_id)
+                self._fail(inbox_id, None)
+                summary["errors"] += 1
+            else:
+                duplicate = bool(result.get("duplicate"))
+                self._finish(inbox_id)
+                summary["done"] += 1
+                if duplicate:
+                    summary["duplicates"] += 1
+        return summary
+
+    def run_forever(self, stop_event: threading.Event | None = None) -> None:
+        stop = stop_event or threading.Event()
+        while not stop.is_set():
+            try:
+                result = self.run_once()
+            except Exception:
+                LOG.exception("worker poll failed")
+                stop.wait(self.poll_seconds)
+                continue
+            if result["claimed"] == 0:
+                stop.wait(self.poll_seconds)
+
+
+def process_inbox_once(
+    service: LexiconService,
+    *,
+    batch_size: int = 64,
+    lease_seconds: int = 300,
+) -> dict[str, Any]:
+    return LexiconWorker(
+        service,
+        batch_size=batch_size,
+        lease_seconds=lease_seconds,
+    ).run_once()

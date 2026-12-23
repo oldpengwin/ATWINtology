@@ -135,6 +135,32 @@ def test_grid_has_every_term_and_expands(fake_runtime):
     assert empty["count"] == 0
 
 
+def test_vector_index_refreshes_incrementally(fake_runtime):
+    service = fake_runtime.service
+    index = fake_runtime.retrieval.index
+    service.define(owner="alice", term="alpha", definition="a first meaning")
+    fake_runtime.retrieval.search("alice", query="first", limit=5)
+    assert index._full_rebuilds == 1
+    size = index._sense_ids.size
+    service.ingest(owner="alice", text="alpha", observed_at=1_800_000_000_000)
+    fake_runtime.retrieval.search("alice", query="first", limit=5)
+    assert index._full_rebuilds == 1
+    assert index._sense_ids.size == size
+    service.define(owner="alice", term="beta", definition="a second meaning")
+    fake_runtime.retrieval.search("alice", query="second", limit=5)
+    assert index._sense_ids.size == size + 1
+    assert index._full_rebuilds == 1
+    service.define(
+        owner="alice",
+        term="alpha",
+        definition="a revised first meaning",
+        mode="update",
+    )
+    fake_runtime.retrieval.search("alice", query="revised", limit=5)
+    assert index._sense_ids.size == size + 1
+    assert index._full_rebuilds == 1
+
+
 def test_overview_has_counts_and_recent_evidence(fake_runtime):
     _seed(fake_runtime)
     overview = fake_runtime.retrieval.overview("alice", scope="collated")

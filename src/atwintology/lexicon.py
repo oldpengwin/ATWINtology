@@ -498,6 +498,44 @@ class LexiconService:
             for row in rows
         ]
 
+    def queue_status(self, *, owner_id: str | None = None) -> dict[str, Any]:
+        conn = self.db.connection()
+        clauses: list[str] = []
+        params: list[Any] = []
+        if owner_id is not None:
+            owner_value = _validate_owner(owner_id)
+            clauses.append("owner_id = ?")
+            params.append(owner_value)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        counts = {"pending": 0, "processing": 0, "done": 0, "error": 0}
+        for row in conn.execute(
+            f"SELECT status, COUNT(*) AS n FROM inbox{where} GROUP BY status", params
+        ).fetchall():
+            key = str(row["status"])
+            if key in counts:
+                counts[key] = int(row["n"])
+        oldest = conn.execute(
+            f"SELECT MIN(created_at) AS at FROM inbox{where}"
+            + (" AND" if where else " WHERE")
+            + " status = 'pending'",
+            params,
+        ).fetchone()
+        last_done = conn.execute(
+            f"SELECT MAX(finished_at) AS at FROM inbox{where}"
+            + (" AND" if where else " WHERE")
+            + " status = 'done'",
+            params,
+        ).fetchone()
+        now = self._clock()
+        oldest_at = int(oldest["at"]) if oldest and oldest["at"] is not None else None
+        return {
+            "counts": counts,
+            "total": sum(counts.values()),
+            "oldest_pending_at": oldest_at,
+            "oldest_pending_age_ms": max(0, now - oldest_at) if oldest_at else 0,
+            "last_finished_at": int(last_done["at"]) if last_done and last_done["at"] else None,
+        }
+
     def status(
         self, *, probe: bool = False, owner_id: str | None = None
     ) -> dict[str, Any]:
@@ -555,6 +593,7 @@ class LexiconService:
                 "scope": "owner",
                 "counts": counts,
                 "models": self.models.status(probe=probe),
+                "queue": self.queue_status(owner_id=owner_value),
             }
 
         def count(table: str) -> int:
@@ -578,6 +617,7 @@ class LexiconService:
                 "credentials": count("credentials"),
             },
             "models": self.models.status(probe=probe),
+            "queue": self.queue_status(),
             "config": self.config.public(),
         }
 
@@ -614,6 +654,8 @@ class LexiconService:
                     "UPDATE senses SET definition_vector = ?, dim = ? WHERE id = ?",
                     [(_pack(vector), dim, int(row["id"])) for row, vector in zip(batch, vectors)],
                 )
+            conn.execute("DELETE FROM sense_vector_log")
+            conn.execute("INSERT INTO sense_vector_log (sense_id) SELECT id FROM senses")
             for start in range(0, len(revisions), 64):
                 batch = revisions[start:start + 64]
                 vectors = self.models.embed(
@@ -821,22 +863,21 @@ class LexiconService:
 
     # -- ingestion --------------------------------------------------------------
 
-    def ingest(
+    def _ingest_preflight(
         self,
         *,
         owner: Any,
         text: Any,
-        author_kind: str = "human",
-        author_name: str = "",
-        model: Any = None,
-        role: str = "user",
-        source: str = "chat",
-        conversation_id: Any = None,
-        observed_at: Any = None,
-        definitions: Any = None,
-        extract: bool = False,
-        metadata: Any = None,
-        principal: Principal | None = None,
+        author_kind: str,
+        author_name: Any,
+        model: Any,
+        role: str,
+        source: str,
+        conversation_id: Any,
+        observed_at: Any,
+        definitions: Any,
+        metadata: Any,
+        principal: Principal | None,
     ) -> dict[str, Any]:
         owner_id = _validate_owner(owner)
         kind = str(author_kind or "human").lower()
@@ -880,8 +921,227 @@ class LexiconService:
             max_chars=80,
         )
         metadata_value = _metadata(metadata)
-        now = self._clock()
         prepared = self._prepare_definitions(definitions, default_source, model_value)
+        return {
+            "owner_id": owner_id,
+            "kind": kind,
+            "model_value": model_value,
+            "lexicon_id": lexicon_id,
+            "text_value": text_value,
+            "source_value": source_value,
+            "role_value": role_value,
+            "conversation_value": conversation_value,
+            "observed_at_value": observed_at_value,
+            "author_value": author_value,
+            "metadata_value": metadata_value,
+            "prepared": prepared,
+        }
+
+    def enqueue_ingest(
+        self,
+        *,
+        owner: Any,
+        text: Any,
+        author_kind: str = "human",
+        author_name: str = "",
+        model: Any = None,
+        role: str = "user",
+        source: str = "chat",
+        conversation_id: Any = None,
+        observed_at: Any = None,
+        definitions: Any = None,
+        extract: bool = False,
+        metadata: Any = None,
+        request_key: Any = None,
+        principal: Principal | None = None,
+    ) -> dict[str, Any]:
+        inputs = self._ingest_preflight(
+            owner=owner,
+            text=text,
+            author_kind=author_kind,
+            author_name=author_name,
+            model=model,
+            role=role,
+            source=source,
+            conversation_id=conversation_id,
+            observed_at=observed_at,
+            definitions=definitions,
+            metadata=metadata,
+            principal=principal,
+        )
+        request_value = _text_field(request_key, "request_key", "", max_chars=128) or None
+        payload = {
+            "owner": inputs["owner_id"],
+            "text": inputs["text_value"],
+            "author_kind": inputs["kind"],
+            "author_name": inputs["author_value"],
+            "model": inputs["model_value"],
+            "role": inputs["role_value"],
+            "source": inputs["source_value"],
+            "conversation_id": inputs["conversation_value"],
+            "observed_at": inputs["observed_at_value"],
+            "definitions": [
+                {
+                    "term": item.term_display,
+                    "definition": item.definition,
+                    "source": item.source,
+                    "model": item.model,
+                    "confidence": item.confidence,
+                    "note": item.note,
+                }
+                for item in inputs["prepared"]
+            ],
+            "extract": bool(extract),
+            "metadata": inputs["metadata_value"],
+            "principal": (
+                {
+                    "kind": principal.kind,
+                    "owner_id": principal.owner_id,
+                    "model": principal.model,
+                    "credential_id": principal.credential_id,
+                }
+                if principal is not None
+                else None
+            ),
+        }
+        inbox_id = f"inb_{secrets.token_hex(8)}"
+        now = self._clock()
+        serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        identity_payload = dict(payload)
+        identity_payload["observed_at"] = (
+            inputs["observed_at_value"] if observed_at is not None else None
+        )
+        request_hash = hashlib.sha256(
+            json.dumps(
+                identity_payload, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+        ).hexdigest()
+        if request_value is not None:
+            existing = self.db.connection().execute(
+                "SELECT id, owner_id, lexicon_id, status, request_hash FROM inbox "
+                "WHERE owner_id = ? AND request_key = ?",
+                (inputs["owner_id"], request_value),
+            ).fetchone()
+            if existing is not None:
+                if str(existing["request_hash"] or "") != request_hash:
+                    raise ConflictError(
+                        "This request_key was already used with a different payload"
+                    )
+                return {
+                    "id": str(existing["id"]),
+                    "status": str(existing["status"]),
+                    "owner_id": str(existing["owner_id"]),
+                    "lexicon_id": str(existing["lexicon_id"]),
+                    "deduplicated": True,
+                }
+        try:
+            with self.db.transaction():
+                self.db.connection().execute(
+                    "INSERT INTO inbox "
+                    "(id, owner_id, lexicon_id, request_key, request_hash, payload, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        inbox_id,
+                        inputs["owner_id"],
+                        inputs["lexicon_id"],
+                        request_value,
+                        request_hash,
+                        serialized,
+                        now,
+                    ),
+                )
+        except sqlite3.IntegrityError:
+            existing = self.db.connection().execute(
+                "SELECT id, owner_id, lexicon_id, status, request_hash FROM inbox "
+                "WHERE owner_id = ? AND request_key = ?",
+                (inputs["owner_id"], request_value),
+            ).fetchone()
+            if existing is None:
+                raise
+            if str(existing["request_hash"] or "") != request_hash:
+                raise ConflictError(
+                    "This request_key was already used with a different payload"
+                )
+            return {
+                "id": str(existing["id"]),
+                "status": str(existing["status"]),
+                "owner_id": str(existing["owner_id"]),
+                "lexicon_id": str(existing["lexicon_id"]),
+                "deduplicated": True,
+            }
+        return {
+            "id": inbox_id,
+            "status": "pending",
+            "owner_id": inputs["owner_id"],
+            "lexicon_id": inputs["lexicon_id"],
+            "deduplicated": False,
+        }
+
+    def ingest(
+        self,
+        *,
+        owner: Any,
+        text: Any,
+        author_kind: str = "human",
+        author_name: str = "",
+        model: Any = None,
+        role: str = "user",
+        source: str = "chat",
+        conversation_id: Any = None,
+        observed_at: Any = None,
+        definitions: Any = None,
+        extract: bool = False,
+        metadata: Any = None,
+        inbox_id: Any = None,
+        principal: Principal | None = None,
+    ) -> dict[str, Any]:
+        inputs = self._ingest_preflight(
+            owner=owner,
+            text=text,
+            author_kind=author_kind,
+            author_name=author_name,
+            model=model,
+            role=role,
+            source=source,
+            conversation_id=conversation_id,
+            observed_at=observed_at,
+            definitions=definitions,
+            metadata=metadata,
+            principal=principal,
+        )
+        owner_id = inputs["owner_id"]
+        kind = inputs["kind"]
+        model_value = inputs["model_value"]
+        lexicon_id = inputs["lexicon_id"]
+        text_value = inputs["text_value"]
+        source_value = inputs["source_value"]
+        role_value = inputs["role_value"]
+        conversation_value = inputs["conversation_value"]
+        observed_at_value = inputs["observed_at_value"]
+        author_value = inputs["author_value"]
+        metadata_value = inputs["metadata_value"]
+        prepared = inputs["prepared"]
+        inbox_value = _text_field(inbox_id, "inbox_id", "", max_chars=64) or None
+        if inbox_value is not None:
+            existing = self.db.connection().execute(
+                "SELECT id, owner_id, lexicon_id, timestamp_token FROM observations "
+                "WHERE inbox_id = ?",
+                (inbox_value,),
+            ).fetchone()
+            if existing is not None:
+                return {
+                    "observation_id": int(existing["id"]),
+                    "owner_id": str(existing["owner_id"]),
+                    "lexicon_id": str(existing["lexicon_id"]),
+                    "timestamp_token": str(existing["timestamp_token"]),
+                    "terms": [],
+                    "definitions": 0,
+                    "changed_senses": 0,
+                    "warnings": ["This inbox item was already processed."],
+                    "degraded": False,
+                    "duplicate": True,
+                }
+        now = self._clock()
         warnings: list[str] = []
         degraded = False
         raw_tokens = content_tokens(text_value)
@@ -980,6 +1240,7 @@ class LexiconService:
                 created_at=now,
                 context_vector=context_vector,
                 metadata=stored_metadata,
+                inbox_id=inbox_value,
             )
             term_ids: dict[str, int] = {}
             for norm, item in occurrence_items.items():
@@ -1078,6 +1339,7 @@ class LexiconService:
             "changed_senses": len(changed_senses),
             "warnings": warnings,
             "degraded": degraded,
+            "duplicate": False,
         }
 
     def _prepare_definitions(
@@ -1300,12 +1562,14 @@ class LexiconService:
         created_at: int,
         context_vector: Sequence[float],
         metadata: dict[str, Any],
+        inbox_id: str | None = None,
     ) -> int:
         cursor = conn.execute(
             "INSERT INTO observations "
             "(owner_id, lexicon_id, author_kind, author_name, model, role, text, source, "
-            " conversation_id, observed_at, created_at, timestamp_token, context_vector, dim, metadata) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " conversation_id, observed_at, created_at, timestamp_token, inbox_id, "
+            " context_vector, dim, metadata) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 owner_id,
                 lexicon_id,
@@ -1319,6 +1583,7 @@ class LexiconService:
                 observed_at,
                 created_at,
                 minute_token(observed_at),
+                inbox_id,
                 _pack(context_vector),
                 len(context_vector),
                 json.dumps(metadata, ensure_ascii=False),
@@ -1565,6 +1830,9 @@ class LexiconService:
             "INSERT INTO sense_fts (rowid, term, definition, lexicon_id, term_id) "
             "VALUES (?, ?, ?, ?, ?)",
             (sense_id, str(row["display"]), str(row["definition"]), lexicon_id, int(row["term_id"])),
+        )
+        conn.execute(
+            "INSERT INTO sense_vector_log (sense_id) VALUES (?)", (sense_id,)
         )
 
     def _choose_sense(

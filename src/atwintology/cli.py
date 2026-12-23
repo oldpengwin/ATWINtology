@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import webbrowser
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -21,6 +22,7 @@ from .db import Database
 from .errors import AtwintologyError, ConfigError, ValidationError
 from .lexicon import LexiconService
 from .timeutil import iso_utc
+from .worker import LexiconWorker
 
 LOG = logging.getLogger(__name__)
 
@@ -156,17 +158,23 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
             for index, item in enumerate(items):
                 kwargs = _observation_kwargs(item, defaults)
                 kwargs.pop("file", None)
-                results.append(runtime.service.ingest(**kwargs))
+                if args.async_mode:
+                    results.append(runtime.service.enqueue_ingest(**kwargs))
+                else:
+                    results.append(runtime.service.ingest(**kwargs))
             if args.json:
                 _emit_json({"results": results})
             else:
                 for index, result in enumerate(results):
-                    print(
-                        f"[{index}] stored observation {result['observation_id']} "
-                        f"in {result['lexicon_id']} ({result['terms'] and len(result['terms']) or 0} terms)"
-                    )
-                    for warning in result.get("warnings") or []:
-                        print(f"  warning: {warning}")
+                    if args.async_mode:
+                        print(f"[{index}] queued {result['id']} in {result['lexicon_id']}")
+                    else:
+                        print(
+                            f"[{index}] stored observation {result['observation_id']} "
+                            f"in {result['lexicon_id']} ({result['terms'] and len(result['terms']) or 0} terms)"
+                        )
+                        for warning in result.get("warnings") or []:
+                            print(f"  warning: {warning}")
             return 0
         if not isinstance(args.text, str) or not args.text.strip():
             raise ValidationError("provide --text or --file")
@@ -174,19 +182,29 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
         extract = args.extract
         if extract is None:
             extract = bool(not definitions and runtime.service.models.has_chat)
-        result = runtime.service.ingest(
-            owner=args.owner,
-            text=args.text,
-            author_kind=args.author,
-            author_name=args.name or "",
-            model=args.model,
-            role=args.role,
-            source=args.source,
-            conversation_id=args.conversation,
-            observed_at=args.at,
-            definitions=definitions or None,
-            extract=extract,
-        )
+        kwargs = {
+            "owner": args.owner,
+            "text": args.text,
+            "author_kind": args.author,
+            "author_name": args.name or "",
+            "model": args.model,
+            "role": args.role,
+            "source": args.source,
+            "conversation_id": args.conversation,
+            "observed_at": args.at,
+            "definitions": definitions or None,
+            "extract": extract,
+        }
+        if args.async_mode:
+            result = runtime.service.enqueue_ingest(
+                **kwargs, request_key=args.request_key
+            )
+            if args.json:
+                _emit_json(result)
+            else:
+                print(f"queued {result['id']} in {result['lexicon_id']}")
+            return 0
+        result = runtime.service.ingest(**kwargs)
         if args.json:
             _emit_json(result)
         else:
@@ -448,9 +466,22 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     config = replace(config, host=host, port=port)
     runtime = build_runtime(config)
     server = make_server(runtime)
+    worker_thread = None
+    worker_stop = threading.Event()
+    if getattr(args, "worker", False):
+        worker = LexiconWorker(runtime.service)
+        worker_thread = threading.Thread(
+            target=worker.run_forever,
+            args=(worker_stop,),
+            daemon=True,
+            name="atwintology-worker",
+        )
+        worker_thread.start()
     host_display = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
     url = f"http://{host_display}:{server.server_address[1]}"
     print(f"ATWINtology is running at {url}")
+    if worker_thread is not None:
+        print("background worker: on")
     print("Press Ctrl+C to stop.")
     if args.open:
         webbrowser.open(url)
@@ -459,7 +490,49 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         print("\nstopping")
     finally:
+        worker_stop.set()
+        if worker_thread is not None:
+            worker_thread.join(timeout=5)
         server.server_close()
+        runtime.close()
+    return 0
+
+
+def _cmd_worker(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    worker = LexiconWorker(
+        runtime.service,
+        batch_size=args.batch,
+        poll_seconds=args.poll,
+        lease_seconds=args.lease,
+    )
+    stop = threading.Event()
+    try:
+        if args.retry_errors:
+            count = worker.requeue_errors(limit=args.batch)
+            if args.json:
+                _emit_json({"requeued": count})
+            else:
+                print(f"requeued {count} error item(s)")
+            if args.once:
+                return 0
+        if args.once:
+            result = worker.run_once()
+            if args.json:
+                _emit_json(result)
+            else:
+                print(
+                    "claimed={claimed} done={done} errors={errors} duplicates={duplicates}".format(
+                        **result
+                    )
+                )
+            return 0
+        print("worker: watching the inbox (Ctrl+C to stop)")
+        worker.run_forever(stop)
+    except KeyboardInterrupt:
+        print("\nworker stopping")
+    finally:
+        stop.set()
         runtime.close()
     return 0
 
@@ -627,6 +700,17 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--definition", action="append", default=None, metavar="TERM=MEANING")
     ingest.add_argument("--extract", dest="extract", action="store_true", default=None)
     ingest.add_argument("--no-extract", dest="extract", action="store_false")
+    ingest.add_argument(
+        "--async",
+        dest="async_mode",
+        action="store_true",
+        help="queue for the background worker and return a receipt",
+    )
+    ingest.add_argument(
+        "--request-key",
+        default=None,
+        help="client idempotency key for an async ingest",
+    )
     ingest.add_argument("--json", action="store_true")
     ingest.set_defaults(func=_cmd_ingest)
 
@@ -721,7 +805,20 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default=None)
     serve.add_argument("--port", type=int, default=None)
     serve.add_argument("--open", action="store_true", help="open the browser after binding")
+    serve.add_argument("--worker", action="store_true", help="also run the inbox worker in this process")
     serve.set_defaults(func=_cmd_serve)
+
+    worker = sub.add_parser(
+        "worker",
+        help="process queued observations in the background",
+    )
+    worker.add_argument("--batch", type=int, default=64)
+    worker.add_argument("--poll", type=float, default=0.25)
+    worker.add_argument("--lease", type=int, default=300)
+    worker.add_argument("--retry-errors", action="store_true")
+    worker.add_argument("--once", action="store_true")
+    worker.add_argument("--json", action="store_true")
+    worker.set_defaults(func=_cmd_worker)
 
     doctor = sub.add_parser("doctor", help="check storage, UI assets, and model endpoints")
     doctor.add_argument("--json", action="store_true")

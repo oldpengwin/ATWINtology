@@ -115,6 +115,49 @@ def test_demo_and_translation(tmp_path):
     assert translated["output"].lower().startswith("use blorp")
 
 
+def test_async_cli_ingest_is_drained_by_worker_once(tmp_path):
+    assert run_cli(tmp_path, "init", "--owner", "alice").returncode == 0
+    result = run_cli(
+        tmp_path,
+        "ingest",
+        "--owner",
+        "alice",
+        "--text",
+        "The rigorous review is useful.",
+        "--definition",
+        "rigorous=thorough",
+        "--async",
+        "--request-key",
+        "cli-turn-1",
+        "--json",
+    )
+    assert result.returncode == 0, result.stderr
+    queued = json.loads(result.stdout)
+    assert queued["status"] == "pending"
+    result = run_cli(tmp_path, "worker", "--once", "--json")
+    assert result.returncode == 0, result.stderr
+    summary = json.loads(result.stdout)
+    assert summary["done"] == 1
+    result = run_cli(tmp_path, "look", "rigorous", "--owner", "alice", "--json")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["senses"][0]["definition"] == "thorough"
+    result = run_cli(
+        tmp_path,
+        "ingest",
+        "--owner",
+        "alice",
+        "--text",
+        "The rigorous review is useful.",
+        "--definition",
+        "rigorous=thorough",
+        "--async",
+        "--request-key",
+        "cli-turn-1",
+        "--json",
+    )
+    assert json.loads(result.stdout)["deduplicated"] is True
+
+
 def test_doctor_is_honest_about_providers(tmp_path):
     result = run_cli(tmp_path, "doctor", "--json")
     assert result.returncode == 0, result.stderr
