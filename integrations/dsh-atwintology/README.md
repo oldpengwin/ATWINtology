@@ -33,12 +33,13 @@ The plugin holds the two credentials because one agent credential cannot and
 must not write the human lane. The server still enforces the strict
 read-before-write cursor gate on the agent's writes.
 
-## Install in the DSH web profile
+## Install in a DSH profile
 
-The plugin is a local package. Link it and add it to the profile's bundles:
+Use the profile your Harness runs (`web` or `desktop`). The plugin is a local
+package. Link it and add it to that profile's bundles:
 
 ```json
-// ~/.dsh/profiles/web/package.json
+// ~/.dsh/profiles/<profile>/package.json
 "dependencies": {
   "@local/atwintology-mesh": "link:C:/Users/you/.../ATWINtology/integrations/dsh-atwintology"
 },
