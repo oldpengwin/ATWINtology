@@ -33,7 +33,7 @@ lexicon's concepts into another lexicon's nearest senses.
 ## Layers
 
 ```text
-CLI / HTTP API / browser
+CLI / HTTP API / browser / MCP stdio
             |                         |
             |                    durable inbox
             |                         |
@@ -65,6 +65,7 @@ CLI / HTTP API / browser
 | `worker.py` | durable inbox claim, retry, lease, and ingest |
 | `api.py` | local HTTP contract, auth, CSRF, static UI |
 | `web/` | zero-build browser client |
+| `mcp/` | read-only stdio MCP attachment: one owner/lane, per-call auth, shared services, no writes |
 
 ## Core data model
 

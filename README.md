@@ -18,6 +18,8 @@
   <a href="skill/SKILL.md">Agent Skill</a>
   &nbsp;&middot;&nbsp;
   <a href="docs/LANGUAGE_MESH.md">Language Mesh</a>
+  &nbsp;&middot;&nbsp;
+  <a href="docs/MCP.md">MCP</a>
 </p>
 
 <p align="center">
@@ -124,6 +126,12 @@ python -m pip install -e .
 atwintology demo --owner demo && atwintology serve --open
 ```
 
+Or with the uv project manager:
+```sh
+uv sync
+uv run atwintology demo --owner demo && uv run atwintology serve --open
+```
+
 `serve` starts the local HTTP API, bundled browser UI, and background inbox worker on `http://127.0.0.1:8755`. Remove the synthetic demo ledger anytime with `atwintology demo --owner demo --reset`.
 
 <details>
@@ -148,7 +156,7 @@ atwintology serve --open
 
 ## Agent integration
 
-An API and a skill file are **opt-in**—an agent can ignore both. ATWINtology pairs a portable contract with a first-party host adapter:
+An API, a skill file, and a read-only MCP attachment are **opt-in**—an agent can ignore all three. ATWINtology pairs a portable contract with a first-party host adapter:
 
 1. **First-party host adapter (Cordis):** [`integrations/dsh-atwintology`](integrations/dsh-atwintology/README.md) hooks into the turn lifecycle—injecting the bounded delta before each model call, queueing both human and agent turns after completion, and registering 5 tools (`atwintology_look`, `atwintology_search`, `atwintology_sync`, `atwintology_define`, `atwintology_act`). Fails open if the service is down; the server still enforces `409` on writes.
 2. **Portable agent skill:** Install [skill/SKILL.md](skill/SKILL.md) into any workspace for Claude Code, Cursor, Codex, or custom harnesses:
@@ -157,8 +165,9 @@ An API and a skill file are **opt-in**—an agent can ignore both. ATWINtology p
    atwintology token create --owner alex --model <model-id> --label "coding agent"
    ```
 3. **Loopback HTTP API + durable async inbox:** Send `X-Atwin-Agent-Id`, sync via `GET /api/v1/language/updates`, acknowledge via `POST /api/v1/language/ack`, and enqueue high-rate turns with `"async": true` (`202` receipt with `Idempotency-Key` protection).
+4. **Read-only MCP attachment (stdio):** `uv run --extra mcp atwintology-mcp --owner <owner>` serves lookup, search, suggest, stats, and the read-only `atwin_validate` language-grammar check. The process is bound to one owner and default lane, re-authenticates on every call, and never writes. The HTTP API and host adapter remain the write path and enforcement point. See [docs/MCP.md](docs/MCP.md).
 
-See [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md) and [docs/LANGUAGE_MESH.md](docs/LANGUAGE_MESH.md) for the full wire protocol.
+See [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md), [docs/LANGUAGE_MESH.md](docs/LANGUAGE_MESH.md), and [docs/MCP.md](docs/MCP.md) for the full wire protocol and MCP trust boundaries.
 
 ---
 
@@ -193,6 +202,7 @@ OpenAI-compatible local endpoints (`ATWINTOLOGY_EMBED_PROVIDER=openai`, `ATWINTO
 | `serve` / `worker` | Run the local API + UI + inbox worker, or drain the inbox separately |
 | `doctor` / `backup` / `reindex` | Check health, snapshot SQLite, or rebuild vectors in a new embedding space |
 | `skill` / `install-skill` | Print or write `SKILL.md` for agent harnesses |
+| `atwintology-mcp` | Read-only stdio MCP attachment (optional `mcp` extra; see [docs/MCP.md](docs/MCP.md)) |
 
 Run `atwintology <command> --help` for flags (`--json` is supported across data commands).
 
@@ -202,6 +212,7 @@ Run `atwintology <command> --help` for flags (`--json` is supported across data 
 
 - **Local by default:** Data stays in `.atwintology/` on your machine. Nothing leaves localhost unless you configure a remote model endpoint.
 - **Scoped credentials:** With `ATWINTOLOGY_TOKEN` set, tokens are stored as SHA-256 hashes (shown once). Agent tokens can only write `agent:<owner>:<model>` and cannot write `human:<owner>` or resolve clarifications.
+- **Read-only MCP:** The stdio MCP attachment is bound to one owner and lane, re-authenticates every call, has no write tools, and does not fall back to the HTTP master token. It is a compatibility surface, not an enforcement point. See [docs/MCP.md](docs/MCP.md).
 - **Language record, not an execution sandbox:** ATWINtology tracks who defined what, when, and blocks stale semantic writes. It does not replace tool permissions or execution sandboxes. See [docs/SECURITY.md](docs/SECURITY.md).
 
 ---
@@ -210,17 +221,18 @@ Run `atwintology <command> --help` for flags (`--json` is supported across data 
 
 ```sh
 python -m pytest -q
+uv run --extra mcp --extra dev pytest -q
 python tests/ui/run_smoke.py
 ```
 
 The test suite covers tokenization, Unicode, timestamp timelines, revision lineage, lanes, scoped auth, CSRF/origin checks, hostile inputs, concurrent writers, async inbox receipts/idempotency/crash replay, and a Playwright + axe-core browser smoke suite across `360px`, `390px`, `720px`, and `1440px` viewports.
 
 ```text
-src/atwintology/   Engine, HTTP API, CLI, bundled web UI, and agent skill
+src/atwintology/   Engine, HTTP API, CLI, bundled web UI, agent skill, and read-only MCP adapter
 integrations/      First-party Cordis host adapter (dsh-atwintology)
 site/              Public GitHub Pages site (zero-build static HTML/CSS/JS)
 skill/             Vendor-neutral agent instruction (SKILL.md)
-docs/              Architecture, API, data model, language mesh, security, limits
+docs/              Architecture, API, data model, language mesh, MCP, security, limits
 benchmarks/        Reproducible local storage, worker, and mesh benchmarks
 tests/             Unit, integration, hostile-input, concurrency, and UI smoke tests
 ```

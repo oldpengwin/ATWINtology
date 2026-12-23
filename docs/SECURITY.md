@@ -188,6 +188,47 @@ the same durability trade-off as the lexicon store, not a power-loss guarantee.
 - `GET /api/v1/health` is public and reports only name, version, and whether auth
   is required. It does not return tokens, paths, or model credentials.
 
+## MCP attachment
+
+The stdio MCP server (`atwintology.mcp.server`) is a **read-only** adapter over
+the same `LexiconService` and `RetrievalService` as the HTTP API. It does not
+add domain rules and has no ingest, define, record, or act tools.
+
+- **Owner binding:** one owner is fixed at startup. No tool accepts an `owner`
+  parameter, so a model cannot point the process at another owner's lexicon.
+- **Principal:** the credential comes from `ATWINTOLOGY_MCP_TOKEN`, never from a
+  tool argument. It is re-authenticated on every call, so revocation takes
+  effect on the next call. When the HTTP master token (`ATWINTOLOGY_TOKEN`) is
+  set, the MCP server refuses to start without its own token; it does not fall
+  back to the HTTP master credential.
+- **Read lanes:** scope/model selection goes through the same `resolve_view` and
+  owner checks as HTTP. An agent credential can read its owner's human lane;
+  write separation is not read secrecy inside one owner. The default lane is
+  fixed at startup; a tool may request another lane within the same owner.
+- **Grammar:** `atwin_validate` runs the language-mesh act validation through a
+  private no-write mode of `language_act`. It shares the act kind, term/sense,
+  reply target, addressed-owner, actor-lane, and sync-gate rules with the HTTP
+  act. It emits no event or act, does not create the actor's lane, and does not
+  reserve an id, request key, or cursor. A valid result is advisory; the HTTP
+  path rechecks inside its write transaction and remains the authority.
+- **Enforcement:** MCP tools are model-controlled and cannot see the transcript.
+  The host adapter's pre-turn injection and the HTTP `409` gate remain the
+  enforcement points. The MCP is compatibility, not enforcement.
+- **Local process boundary:** the stdio process has the local account's direct
+  SQLite access. The owner binding is not an OS/container sandbox. Do not give a
+  master token to an untrusted caller or expose the stdio process's credentials.
+- **Transport and errors:** stdio owns stdout; logs go to stderr. Domain failures
+  become fixed `code: message — hint` tool errors. Unexpected exceptions are
+  reported generically to the client and logged server-side; the client gets no
+  Python traceback. The token is never logged or placed in process arguments.
+- **Read lanes and statistics:** `atwin_stats` is owner-scoped and returns the
+  selected view plus the owner's language-feed status, never global totals.
+
+The tests for this surface are in `tests/test_mcp.py` (tool surface, owner
+binding, per-call auth, revocation, read-lane parity, structured grammar issues,
+no-write validation, and HTTP act parity) and `tests/test_mcp_stdio.py` (real
+stdio initialize/list/call handshake). See [MCP.md](MCP.md).
+
 ## Data handling
 
 - The store is a single SQLite file under the configured home. The default home
@@ -223,6 +264,10 @@ vector migration, not a semantic reset.
 - Set a long random master token; do not commit it. Issue per-agent credentials.
 - Do not paste the master token into an agent prompt. The agent should hold its
   own scoped credential.
+- For the MCP attachment, put the token in `ATWINTOLOGY_MCP_TOKEN`; do not put it
+  in process arguments. Use an agent credential when the process should be
+  limited by lane. The MCP owner binding is not a sandbox for other local
+  processes that can read the database.
 - Revoke a credential when a model or agent installation goes away.
 - Stop the service before `reindex`. Keep the automatic backup.
 - Treat the database and its backups as private data.

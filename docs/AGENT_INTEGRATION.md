@@ -228,6 +228,35 @@ recorded as dismissed. The system never silently merges two terms.
    fixed error label. Transient queue failures retry with backoff; a terminal
    queue error is visible at its receipt.
 
+## 7. Read-only MCP attachment
+
+An MCP client can read the same lexicon and language grammar over stdio without
+opening a write path:
+
+```sh
+uv sync --extra mcp
+uv run --extra mcp atwintology-mcp --owner alex
+```
+
+The server is bound to one owner and default lane. It exposes `atwin_lookup`,
+`atwin_search`, `atwin_suggest`, `atwin_stats`, and `atwin_validate`. The last is
+a read-only grammar check for a language-mesh act: it runs the same act kind,
+term/sense, addressed-owner, actor-lane, and sync-cursor validation as the HTTP
+act, but it emits no event or act and does not create an agent lane. A valid
+result is advisory; the host still writes through the HTTP API or the Cordis
+adapter, which rechecks the cursor inside its transaction.
+
+The MCP process authenticates `ATWINTOLOGY_MCP_TOKEN` on every call and refuses
+to fall back to `ATWINTOLOGY_TOKEN` (the HTTP master). Use an agent credential
+when the lane matters; the credential's owner and model are the principal, not
+the tool arguments. The token belongs in the environment, not `args`. Even a
+master token is bound to the process's startup owner, but the process still has
+the local account's file access; it is not an OS sandbox.
+
+The tools are model-controlled and cannot force recall or act. They are
+compatibility, not enforcement. Full detail, the tool table, and the trust
+boundary summary are in [MCP.md](MCP.md).
+
 ## Boundaries
 
 - The language mesh is a shared update record, not authentication of a model.
