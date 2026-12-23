@@ -14,14 +14,21 @@ from atwintology.tokenize import (
 
 
 def test_content_tokens_keep_slang_and_code_identifiers():
-    tokens = content_tokens("Use gabagoo, then call timestamp_token and don't wander.")
+    tokens = content_tokens(
+        "Use gabagoo, then call timestamp_token. I don't think that works. "
+        "It's 3D printing, GPT-4, C++."
+    )
     assert [token.norm for token in tokens] == [
         "use",
         "gabagoo",
         "call",
         "timestamp_token",
-        "don't",
-        "wander",
+        "think",
+        "works",
+        "3d",
+        "printing",
+        "gpt-4",
+        "c++",
     ]
 
 
@@ -47,6 +54,10 @@ def test_normalize_term_is_strict_and_preserves_unicode():
     assert normalize_term("Café") == "café"
     assert normalize_term("snake_case") == "snake_case"
     assert normalize_term("two\nwords") == "two words"
+    assert normalize_term("C++") == "c++"
+    assert normalize_term("C#") == "c#"
+    assert normalize_term("3D") == "3d"
+    assert normalize_term("v2.1") == "v2.1"
     for bad in ("", "!!!", "a" * 81, "with/slash", "😀"):
         with pytest.raises(ValueError):
             normalize_term(bad)

@@ -11,9 +11,11 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-TOKEN_RE = re.compile(r"[^\W\d_][\w'’\-]*", re.UNICODE)
+TOKEN_RE = re.compile(
+    r"[^\W_](?:[\w'’\-+#]|\.[\w'’\-+#])*", re.UNICODE
+)
 SENTENCE_END_RE = re.compile(r"[.!?]+(?:\s+|$)", re.UNICODE)
-ALLOWED_TERM_RE = re.compile(r"^[\w'’\- ]+$", re.UNICODE)
+ALLOWED_TERM_RE = re.compile(r"^[\w'’\-+#. ]+$", re.UNICODE)
 LETTER_RE = re.compile(r"[^\W\d_]", re.UNICODE)
 WHITESPACE_RE = re.compile(r"\s+", re.UNICODE)
 
@@ -167,8 +169,102 @@ STOPWORDS = frozenset(
         "couldnt",
         "shouldnt",
         "wouldnt",
+        "don't",
+        "can't",
+        "won't",
+        "didn't",
+        "doesn't",
+        "isn't",
+        "wasn't",
+        "aren't",
+        "weren't",
+        "haven't",
+        "hasn't",
+        "hadn't",
+        "couldn't",
+        "shouldn't",
+        "wouldn't",
+        "i'm",
+        "i've",
+        "i'll",
+        "i'd",
+        "you're",
+        "you've",
+        "you'll",
+        "you'd",
+        "we're",
+        "we've",
+        "we'll",
+        "we'd",
+        "they're",
+        "they've",
+        "they'll",
+        "they'd",
+        "he's",
+        "she's",
+        "it's",
+        "that's",
+        "there's",
+        "what's",
+        "who's",
+        "let's",
     }
 )
+
+
+NEGATIONS = frozenset(
+    {
+        "not",
+        "no",
+        "never",
+        "neither",
+        "nor",
+        "without",
+        "none",
+        "nobody",
+        "nothing",
+        "nowhere",
+        "cannot",
+        "can't",
+        "won't",
+        "don't",
+        "doesn't",
+        "didn't",
+        "isn't",
+        "aren't",
+        "wasn't",
+        "weren't",
+        "haven't",
+        "hasn't",
+        "hadn't",
+        "couldn't",
+        "shouldn't",
+        "wouldn't",
+        "cant",
+        "wont",
+        "dont",
+        "doesnt",
+        "didnt",
+        "isnt",
+        "arent",
+        "wasnt",
+        "werent",
+        "havent",
+        "hasnt",
+        "hadnt",
+        "couldnt",
+        "shouldnt",
+        "wouldnt",
+        "non",
+    }
+)
+
+
+def is_negated(text: str) -> bool:
+    for token in tokenize(text):
+        if token.norm in NEGATIONS or token.norm.startswith("non-"):
+            return True
+    return False
 
 
 @dataclass(frozen=True)

@@ -80,6 +80,9 @@ class Config:
     max_text_chars: int = 20_000
     allowed_origins: tuple[str, ...] = ()
     sense_merge: float = 0.78
+    sense_assign_min: float = 0.22
+    sense_margin_min: float = 0.03
+    retrieval_min: float = 0.22
     translation_min: float = 0.70
     clarify_min: float = 0.93
     grid_label_limit: int = 80
@@ -106,6 +109,9 @@ class Config:
             "max_body_bytes": self.max_body_bytes,
             "max_text_chars": self.max_text_chars,
             "sense_merge": self.sense_merge,
+            "sense_assign_min": self.sense_assign_min,
+            "sense_margin_min": self.sense_margin_min,
+            "retrieval_min": self.retrieval_min,
             "translation_min": self.translation_min,
             "clarify_min": self.clarify_min,
         }
@@ -151,6 +157,13 @@ def load_config(home: str | Path | None = None, env: Mapping[str, str] | None = 
         max_text_chars=_bounded_int(source, "ATWINTOLOGY_MAX_TEXT", 20_000, 256, 200_000),
         allowed_origins=_origins(source),
         sense_merge=_bounded_float(source, "ATWINTOLOGY_SENSE_MERGE", 0.78, 0.0, 1.0),
+        sense_assign_min=_bounded_float(
+            source, "ATWINTOLOGY_SENSE_ASSIGN_MIN", 0.22, 0.0, 1.0
+        ),
+        sense_margin_min=_bounded_float(
+            source, "ATWINTOLOGY_SENSE_MARGIN_MIN", 0.03, 0.0, 1.0
+        ),
+        retrieval_min=_bounded_float(source, "ATWINTOLOGY_RETRIEVAL_MIN", 0.22, 0.0, 1.0),
         translation_min=_bounded_float(
             source, "ATWINTOLOGY_TRANSLATION_MIN", 0.70, 0.0, 1.0
         ),

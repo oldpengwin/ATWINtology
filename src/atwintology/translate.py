@@ -73,7 +73,7 @@ class TranslationService:
         mappings: list[dict[str, Any]] = []
         replacements: list[tuple[int, int, str]] = []
         for match in matches:
-            chosen = self._choose_target(match, target_view, target_exact)
+            chosen = self._choose_target(match, target_view, target_exact, context)
             source_span = text[match.start:match.end]
             if chosen is None:
                 mappings.append(
@@ -272,6 +272,7 @@ class TranslationService:
         rows: Sequence[sqlite3.Row],
         view: LexiconView,
         source_vector: np.ndarray,
+        context: Sequence[float],
     ) -> list[dict[str, Any]]:
         candidates = []
         for row in rows:
@@ -289,8 +290,9 @@ class TranslationService:
                     "confidence": float(row["confidence"]),
                     "usage_count": int(row["usage_count"]),
                     "weight": view.weights.get(str(row["lexicon_id"]), 1.0),
-                    "score": _cosine(
+                    "score": _translation_score(
                         source_vector,
+                        context,
                         np.frombuffer(row["definition_vector"], dtype=np.float32),
                     ),
                     "identity": True,
@@ -303,10 +305,18 @@ class TranslationService:
         match: _SourceMatch,
         target_view: LexiconView,
         exact: dict[str, Sequence[sqlite3.Row]],
+        context: Sequence[float],
     ) -> dict[str, Any] | None:
         source_vector = np.frombuffer(match.row["definition_vector"], dtype=np.float32)
+        context_array = np.asarray(context, dtype=np.float32)
+        if context_array.size != source_vector.size:
+            context_array = source_vector
+        query = 0.85 * source_vector + 0.15 * context_array
+        query_norm = float(np.linalg.norm(query))
+        if query_norm > 0:
+            query = query / query_norm
         raw_hits = self.index.search(
-            source_vector,
+            query,
             target_view.ids,
             target_view.weights,
             limit=32,
@@ -322,7 +332,11 @@ class TranslationService:
             seen_senses.add(sense_id)
             if str(row["source"]) == "surface" or not str(row["definition"]).strip():
                 continue
-            score = _cosine(source_vector, np.frombuffer(row["definition_vector"], dtype=np.float32))
+            score = _translation_score(
+                source_vector,
+                context_array,
+                np.frombuffer(row["definition_vector"], dtype=np.float32),
+            )
             candidates.append(
                 {
                     "id": sense_id,
@@ -341,7 +355,7 @@ class TranslationService:
             )
         exact_norms = exact.get(match.norm) or []
         exact_candidates = self._exact_target_candidates(
-            match.norm, exact_norms, target_view, source_vector
+            match.norm, exact_norms, target_view, source_vector, context_array
         )
         # The face value of a shared word has priority when its meaning is
         # compatible; otherwise the nearest distinct expression wins.
@@ -354,33 +368,32 @@ class TranslationService:
             candidate["identity"] = True
             candidates.append(candidate)
             seen_senses.add(candidate["id"])
+        accepted = [
+            candidate
+            for candidate in candidates
+            if candidate["score"] >= self.config.translation_min
+        ]
+        if not accepted:
+            return None
+        best = max(
+            accepted,
+            key=lambda item: (
+                item["score"],
+                item["weight"],
+                item["usage_count"],
+                -item["id"],
+            ),
+        )
         identity = next(
             (
                 candidate
-                for candidate in candidates
-                if candidate["identity"] and candidate["score"] >= self.config.translation_min
+                for candidate in accepted
+                if candidate["identity"]
+                and candidate["score"] >= best["score"] - 0.02
             ),
             None,
         )
-        if identity is not None:
-            chosen = identity
-        else:
-            accepted = [
-                candidate
-                for candidate in candidates
-                if candidate["score"] >= self.config.translation_min
-            ]
-            if not accepted:
-                return None
-            chosen = max(
-                accepted,
-                key=lambda item: (
-                    item["score"],
-                    item["weight"],
-                    item["usage_count"],
-                    -item["id"],
-                ),
-            )
+        chosen = identity or best
         chosen = dict(chosen)
         alternatives = sorted(
             (
@@ -419,6 +432,14 @@ def _cosine(a: np.ndarray, b: np.ndarray) -> float:
     if denominator == 0.0:
         return 0.0
     return float(np.dot(a, b) / denominator)
+
+
+def _translation_score(
+    source: np.ndarray, context: np.ndarray, target: np.ndarray
+) -> float:
+    definition_score = _cosine(source, target)
+    context_score = _cosine(context, target) if context.size == target.size else 0.0
+    return 0.85 * definition_score + 0.15 * context_score
 
 
 def _ngram_set(tokens: Sequence[Any], max_ngram: int) -> set[str]:

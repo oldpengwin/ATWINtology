@@ -12,7 +12,7 @@ import numpy as np
 
 from .errors import ConfigError, NotFoundError, StorageError, ValidationError
 from .grid import build_grid
-from .lexicon import LexiconService, LexiconView, _unpack
+from .lexicon import LexiconService, LexiconView, _cosine, _unpack
 from .timeutil import now_ms
 from .tokenize import content_tokens, normalize_term, tokenize
 from .trends import stamp_token, term_activities, term_activity, trending
@@ -178,6 +178,7 @@ class VectorIndex:
         weights: dict[str, float],
         *,
         limit: int = 200,
+        min_score: float | None = None,
     ) -> list[dict[str, Any]]:
         self.refresh()
         with self._lock:
@@ -199,6 +200,8 @@ class VectorIndex:
             scores = scores * factors
             take = min(len(scores), max(1, int(limit)))
             order = np.argsort(-scores)[:take]
+            if min_score is not None:
+                order = [position for position in order if scores[int(position)] >= min_score]
             return [
                 {
                     "sense_id": int(self._sense_ids[positions[int(position)]]),
@@ -287,7 +290,11 @@ class RetrievalService:
             exact = None
         query_vector = self.models.embed([text], kind="query")[0]
         vector_hits = self.index.search(
-            query_vector, view.ids, view.weights, limit=CANDIDATE_LIMIT
+            query_vector,
+            view.ids,
+            view.weights,
+            limit=CANDIDATE_LIMIT,
+            min_score=self.config.retrieval_min,
         )
         lexical_hits = self._fts_hits(conn, text, view.ids, limit=CANDIDATE_LIMIT)
         fused: dict[int, float] = {}
@@ -307,20 +314,28 @@ class RetrievalService:
         if not fused:
             return _page_result([], 0, limit, offset, view)
         sense_rows = self._sense_rows(conn, list(fused))
-        best_by_norm: dict[str, float] = {}
+        best_by_norm: dict[str, tuple[float, int]] = {}
+        term_by_sense = {int(row["id"]): int(row["term_id"]) for row in sense_rows}
         for row in sense_rows:
             sense_id = int(row["id"])
             norm = str(row["norm"])
             score = fused.get(sense_id, 0.0)
-            if score > best_by_norm.get(norm, -1.0):
-                best_by_norm[norm] = score
+            if score > best_by_norm.get(norm, (-1.0, sense_id))[0]:
+                best_by_norm[norm] = (score, sense_id)
         if exact is not None and exact in best_by_norm:
-            best_by_norm[exact] = max(best_by_norm[exact], 0.95)
-        ordered = sorted(best_by_norm, key=lambda norm: (-best_by_norm[norm], norm))
+            score, sense_id = best_by_norm[exact]
+            best_by_norm[exact] = (max(score, 0.95), sense_id)
+        ordered = sorted(best_by_norm, key=lambda norm: (-best_by_norm[norm][0], norm))
         sliced = ordered[offset:offset + limit]
-        items = self._summaries(conn, view, sliced)
+        preferred_by_term = {
+            term_by_sense[sense_id]: sense_id
+            for norm in sliced
+            for _, sense_id in [best_by_norm[norm]]
+            if sense_id in term_by_sense
+        }
+        items = self._summaries(conn, view, sliced, preferred_by_term)
         for item in items:
-            item["score"] = round(best_by_norm.get(item["norm"], 0.0), 6)
+            item["score"] = round(best_by_norm.get(item["norm"], (0.0, 0))[0], 6)
         total = len(ordered)
         payload = _page_result(items, total, limit, offset, view)
         payload["query"] = text
@@ -469,7 +484,11 @@ class RetrievalService:
     # -- summaries --------------------------------------------------------------
 
     def _summaries(
-        self, conn: sqlite3.Connection, view: LexiconView, norms: Sequence[str]
+        self,
+        conn: sqlite3.Connection,
+        view: LexiconView,
+        norms: Sequence[str],
+        preferred_senses: dict[int, int] | None = None,
     ) -> list[dict[str, Any]]:
         values = [norm for norm in norms if norm]
         if not values:
@@ -487,6 +506,7 @@ class RetrievalService:
         activity_cache = term_activities(
             conn, term_ids, now_ms=now, window_days=14, spark_days=14
         )
+        preferred = preferred_senses or {}
         for row in rows:
             term_id = int(row["id"])
             lanes_by_norm.setdefault(str(row["norm"]), []).append(
@@ -497,6 +517,7 @@ class RetrievalService:
                     view.weights.get(str(row["lexicon_id"]), 1.0),
                     now,
                     activity_cache,
+                    preferred_sense_id=preferred.get(term_id),
                 )
             )
         result: list[dict[str, Any]] = []
@@ -555,7 +576,8 @@ class RetrievalService:
             found = conn.execute(
                 "SELECT s.id, s.term_id, s.definition, s.definition_vector, s.source, "
                 "s.model, s.confidence, s.usage_count, s.first_seen, s.last_seen, "
-                "s.created_at, s.updated_at, s.current_revision_id "
+                "s.created_at, s.updated_at, s.current_revision_id, s.context_vector, "
+                "s.context_count, s.dim "
                 "FROM senses s WHERE s.term_id IN (" + placeholders + ")",
                 chunk,
             ).fetchall()
@@ -582,9 +604,18 @@ class RetrievalService:
         weight: float,
         now: int,
         activity_cache: dict[int, dict[str, Any]],
+        preferred_sense_id: int | None = None,
     ) -> dict[str, Any]:
         term_id = int(term_row["id"])
-        dominant = self._dominant_sense(senses)
+        selected = (
+            next(
+                (sense for sense in senses if int(sense["id"]) == int(preferred_sense_id)),
+                None,
+            )
+            if preferred_sense_id is not None
+            else None
+        )
+        dominant = selected or self._dominant_sense(senses)
         activity = activity_cache.get(term_id)
         if activity is None:
             activity = term_activity(conn, term_id, now_ms=now, window_days=14, spark_days=14)
@@ -597,9 +628,14 @@ class RetrievalService:
             "model": str(term_row["model"]) if term_row["model"] is not None else None,
             "weight": round(weight, 4),
             "term": str(term_row["display"]),
+            "matched": selected is not None,
+            "sense_id": int(dominant["id"]) if dominant is not None else None,
             "definition": str(dominant["definition"]) if dominant is not None else "",
             "source": str(dominant["source"]) if dominant is not None else "",
             "confidence": float(dominant["confidence"]) if dominant is not None else 0.0,
+            "measured_confidence": (
+                self._measured_confidence(dominant) if dominant is not None else 0.0
+            ),
             "provisional": bool(dominant is None or str(dominant["source"]) == "surface"),
             "sense_count": len(senses),
             "usage": int(term_row["usage"] or 0),
@@ -750,6 +786,30 @@ class RetrievalService:
                 result.setdefault(int(row["sense_id"]), []).append(row)
         return result
 
+    def _measured_confidence(self, sense: sqlite3.Row) -> float:
+        base = float(sense["confidence"])
+        uses = int(sense["usage_count"] or 0)
+        if uses <= 0:
+            return round(base, 4)
+        definition = sense["definition_vector"]
+        context = sense["context_vector"]
+        if definition is None or context is None or int(sense["context_count"] or 0) <= 0:
+            fit = 0.0
+        else:
+            fit = max(
+                0.0,
+                min(
+                    1.0,
+                    _cosine(
+                        _unpack(definition, int(sense["dim"])),
+                        _unpack(context, int(sense["dim"])),
+                    ),
+                ),
+            )
+        prior = 2.0
+        posterior = (base * prior + fit * uses) / (prior + uses)
+        return round(max(0.0, min(1.0, posterior)), 4)
+
     def _sense_payload(
         self, sense: sqlite3.Row, revisions: Sequence[sqlite3.Row]
     ) -> dict[str, Any]:
@@ -761,6 +821,7 @@ class RetrievalService:
             "source": str(sense["source"]),
             "model": str(sense["model"]) if sense["model"] is not None else None,
             "confidence": float(sense["confidence"]),
+            "measured_confidence": self._measured_confidence(sense),
             "usage_count": int(sense["usage_count"]),
             "first_seen": int(sense["first_seen"]) if sense["first_seen"] else None,
             "last_seen": int(sense["last_seen"]) if sense["last_seen"] else None,
@@ -1317,17 +1378,27 @@ def _merge_activities(activities: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _merge_lanes(norm: str, lanes: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    display = max(lanes, key=lambda lane: (lane["weight"], lane["usage"], lane["term"]))
+    matched = [lane for lane in lanes if lane.get("matched")]
+    display = (
+        matched[0]
+        if matched
+        else max(lanes, key=lambda lane: (lane["weight"], lane["usage"], lane["term"]))
+    )
     defined = [lane for lane in lanes if not lane["provisional"]]
-    meaning = max(defined, key=lambda lane: (lane["weight"], lane["usage"])) if defined else display
+    if matched and not matched[0]["provisional"]:
+        meaning = matched[0]
+    else:
+        meaning = max(defined, key=lambda lane: (lane["weight"], lane["usage"])) if defined else display
     return {
         "norm": norm,
         "term_id": display["term_id"],
         "lexicon_id": display["lexicon_id"],
         "term": display["term"],
+        "sense_id": meaning.get("sense_id"),
         "definition": meaning["definition"],
         "source": meaning["source"],
         "confidence": meaning["confidence"],
+        "measured_confidence": meaning.get("measured_confidence", meaning["confidence"]),
         "provisional": meaning["provisional"],
         "usage": sum(int(lane["usage"]) for lane in lanes),
         "sense_count": sum(int(lane["sense_count"]) for lane in lanes),

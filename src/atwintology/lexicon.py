@@ -30,6 +30,7 @@ from .timeutil import minute_token, now_ms, parse_timestamp
 from .tokenize import (
     STOPWORDS,
     content_tokens,
+    is_negated,
     normalize_surface,
     normalize_term,
     sentence_context,
@@ -1146,6 +1147,9 @@ class LexiconService:
         degraded = False
         raw_tokens = content_tokens(text_value)
         occurrence_items = self._occurrence_items(text_value, raw_tokens)
+        self._add_existing_phrase_occurrences(
+            self.db.connection(), lexicon_id, text_value, occurrence_items, raw_tokens
+        )
         explicit_norms = {item.term_norm for item in prepared}
         if extract:
             if not self.models.has_chat:
@@ -1512,6 +1516,35 @@ class LexiconService:
             items[norm].context = sentence_context(text, start, end)
         return items
 
+    def _add_existing_phrase_occurrences(
+        self,
+        conn: sqlite3.Connection,
+        lexicon_id: str,
+        text: str,
+        occurrence_items: dict[str, _Occurrence],
+        raw_tokens: Sequence[Any],
+    ) -> None:
+        rows = conn.execute(
+            "SELECT norm FROM terms WHERE lexicon_id = ? AND instr(norm, ' ') > 0",
+            (lexicon_id,),
+        ).fetchall()
+        if not rows:
+            return
+        token_norms = {str(token.norm) for token in raw_tokens}
+        by_first: dict[str, list[str]] = {}
+        for row in rows:
+            norm = str(row["norm"])
+            first = norm.split(" ", 1)[0]
+            if first in token_norms:
+                by_first.setdefault(first, []).append(norm)
+        for candidates in by_first.values():
+            for norm in candidates:
+                if norm in occurrence_items:
+                    continue
+                occurrence = self._phrase_occurrence(text, norm)
+                if occurrence is not None:
+                    occurrence_items[norm] = occurrence
+
     def _phrase_occurrence(self, text: str, norm: str) -> _Occurrence | None:
         matches = list(_phrase_pattern(norm).finditer(text))
         if not matches:
@@ -1643,7 +1676,8 @@ class LexiconService:
         if mode not in {"auto", "update", "new"}:
             raise ValidationError("definition mode must be auto, update, or new")
         rows = conn.execute(
-            "SELECT id, definition, definition_vector, source FROM senses "
+            "SELECT id, definition, definition_vector, source, model, confidence, "
+            "current_revision_id FROM senses "
             "WHERE term_id = ? ORDER BY usage_count DESC, id",
             (term_id,),
         ).fetchall()
@@ -1661,15 +1695,64 @@ class LexiconService:
         elif len(rows) == 1 and str(rows[0]["source"]) == "surface":
             row = rows[0]
         elif rows:
+            negated = is_negated(definition.definition)
             scored = [
-                (_cosine(_unpack(item["definition_vector"], vector_array.size), vector_array), item)
+                (
+                    _cosine(_unpack(item["definition_vector"], vector_array.size), vector_array),
+                    item,
+                )
                 for item in rows
+                if is_negated(str(item["definition"])) == negated
             ]
             scored.sort(key=lambda pair: pair[0], reverse=True)
-            if scored[0][0] >= self.config.sense_merge:
+            if scored and scored[0][0] >= self.config.sense_merge:
                 row = scored[0][1]
         if row is not None and str(row["definition"]).strip() == definition.definition:
-            return int(row["id"])
+            sense_id = int(row["id"])
+            same_provenance = (
+                float(row["confidence"]) == definition.confidence
+                and str(row["source"]) == definition.source
+                and (str(row["model"]) if row["model"] is not None else None)
+                == definition.model
+            )
+            if same_provenance and definition.note is not None:
+                current = conn.execute(
+                    "SELECT note FROM sense_revisions WHERE id = ?",
+                    (row["current_revision_id"],),
+                ).fetchone()
+                same_provenance = current is not None and current["note"] == definition.note
+            if same_provenance:
+                return sense_id
+            revision_id = self._insert_revision(
+                conn,
+                sense_id=sense_id,
+                definition=definition.definition,
+                vector=vector,
+                source=definition.source,
+                model=definition.model,
+                confidence=definition.confidence,
+                observation_id=observation_id,
+                observed_at=observed_at,
+                now=now,
+                note=definition.note,
+            )
+            conn.execute(
+                "UPDATE senses SET current_revision_id = ?, source = ?, model = ?, "
+                "confidence = ?, updated_at = ?, "
+                "last_seen = MAX(COALESCE(last_seen, 0), ?) WHERE id = ?",
+                (
+                    revision_id,
+                    definition.source,
+                    definition.model,
+                    definition.confidence,
+                    now,
+                    observed_at,
+                    sense_id,
+                ),
+            )
+            if changed is not None:
+                changed.add(sense_id)
+            return sense_id
         if row is None:
             return self._insert_sense(
                 conn,
@@ -1848,10 +1931,17 @@ class LexiconService:
         ).fetchall()
         if not rows:
             return None, None, "none"
-        if len(rows) == 1:
-            return int(rows[0]["id"]), 1.0, "single"
         context = np.asarray(context_vector, dtype=np.float32)
+        if len(rows) == 1:
+            row = rows[0]
+            score = _cosine(context, _unpack(row["definition_vector"], context.size))
+            if str(row["source"]) == "surface":
+                return int(row["id"]), round(score, 4), "single"
+            if score < self.config.sense_assign_min:
+                return None, round(score, 4), "abstain"
+            return int(row["id"]), round(score, 4), "single"
         best: tuple[float, int] | None = None
+        second = -1.0
         for row in rows:
             definition_vector = _unpack(row["definition_vector"], context.size)
             definition_score = _cosine(context, definition_vector)
@@ -1861,9 +1951,17 @@ class LexiconService:
             else:
                 score = definition_score
             if best is None or score > best[0]:
+                if best is not None:
+                    second = best[0]
                 best = (score, int(row["id"]))
+            elif score > second:
+                second = score
         if best is None:
             return None, None, "none"
+        if best[0] < self.config.sense_assign_min:
+            return None, round(best[0], 4), "abstain"
+        if second >= 0 and best[0] - second < self.config.sense_margin_min:
+            return None, round(best[0], 4), "ambiguous"
         return best[1], round(best[0], 4), "context"
 
     def _insert_occurrence(
@@ -1961,8 +2059,14 @@ class LexiconService:
     ) -> None:
         if not changed:
             return
+        owner_row = conn.execute(
+            "SELECT owner_id FROM lexicons WHERE id = ?", (lexicon_id,)
+        ).fetchone()
+        if owner_row is None:
+            return
         open_row = conn.execute(
-            "SELECT COUNT(*) AS n FROM clarifications WHERE status = 'open'"
+            "SELECT COUNT(*) AS n FROM clarifications WHERE status = 'open' AND owner_id = ?",
+            (str(owner_row["owner_id"]),),
         ).fetchone()
         open_count = int(open_row["n"])
         if open_count >= MAX_OPEN_CLARIFICATIONS:
