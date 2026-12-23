@@ -86,6 +86,8 @@ class Config:
     translation_min: float = 0.70
     clarify_min: float = 0.93
     grid_label_limit: int = 80
+    agent_sync_required: bool = True
+    agent_max_lag: int = 64
 
     def ensure_home(self) -> None:
         self.home.mkdir(parents=True, exist_ok=True)
@@ -114,6 +116,8 @@ class Config:
             "retrieval_min": self.retrieval_min,
             "translation_min": self.translation_min,
             "clarify_min": self.clarify_min,
+            "agent_sync_required": self.agent_sync_required,
+            "agent_max_lag": self.agent_max_lag,
         }
 
 
@@ -169,6 +173,13 @@ def load_config(home: str | Path | None = None, env: Mapping[str, str] | None = 
         ),
         clarify_min=_bounded_float(source, "ATWINTOLOGY_CLARIFY_MIN", 0.93, 0.0, 1.0),
         grid_label_limit=_bounded_int(source, "ATWINTOLOGY_GRID_LABELS", 80, 8, 500),
+        agent_sync_required=_choice(
+            source, "ATWINTOLOGY_AGENT_SYNC", "strict", ("strict", "off")
+        )
+        == "strict",
+        agent_max_lag=_bounded_int(
+            source, "ATWINTOLOGY_AGENT_MAX_LAG", 64, 0, 100_000
+        ),
     )
 
 

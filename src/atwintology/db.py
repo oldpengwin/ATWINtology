@@ -12,7 +12,7 @@ from typing import Iterator
 
 from .errors import StorageBusy, StorageError
 
-CURRENT_SCHEMA = 3
+CURRENT_SCHEMA = 4
 BEGIN_RETRIES = 3
 BEGIN_BACKOFF_SECONDS = 0.05
 
@@ -143,8 +143,12 @@ class Database:
                 elif version == 1:
                     self._migrate_v1_to_v2(conn)
                     self._migrate_v2_to_v3(conn)
+                    self._migrate_v3_to_v4(conn)
                 elif version == 2:
                     self._migrate_v2_to_v3(conn)
+                    self._migrate_v3_to_v4(conn)
+                elif version == 3:
+                    self._migrate_v3_to_v4(conn)
                 elif version != CURRENT_SCHEMA:
                     raise StorageError(
                         f"Database schema {version} is not supported by this build",
@@ -192,6 +196,54 @@ class Database:
         conn.execute("ALTER TABLE inbox ADD COLUMN available_at INTEGER NOT NULL DEFAULT 0")
         conn.execute("ALTER TABLE inbox ADD COLUMN lease_token TEXT")
         conn.execute("PRAGMA user_version = 3")
+
+    def _migrate_v3_to_v4(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
+            "CREATE TABLE language_events ("
+            "seq INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE, "
+            "lexicon_id TEXT NOT NULL REFERENCES lexicons(id) ON DELETE CASCADE, "
+            "kind TEXT NOT NULL, term_id INTEGER, sense_id INTEGER, revision_id INTEGER, "
+            "actor_kind TEXT, actor_model TEXT, actor_credential_id TEXT, "
+            "payload TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL)"
+        )
+        conn.execute(
+            "CREATE INDEX idx_language_events_owner ON language_events (owner_id, seq)"
+        )
+        conn.execute(
+            "CREATE TABLE language_acts ("
+            "id TEXT PRIMARY KEY, "
+            "owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE, "
+            "event_seq INTEGER NOT NULL, "
+            "from_lexicon_id TEXT NOT NULL REFERENCES lexicons(id) ON DELETE CASCADE, "
+            "from_credential_id TEXT, from_kind TEXT NOT NULL, from_model TEXT, "
+            "to_owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE, "
+            "to_model TEXT, to_client_id TEXT, term_id INTEGER NOT NULL, sense_id INTEGER, "
+            "kind TEXT NOT NULL CHECK (kind IN ('propose','challenge','confirm','defer','clarify')), "
+            "text TEXT, reply_to TEXT, request_key TEXT, created_at INTEGER NOT NULL)"
+        )
+        conn.execute(
+            "CREATE INDEX idx_language_acts_owner ON language_acts (owner_id, created_at DESC)"
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX idx_language_acts_request "
+            "ON language_acts (owner_id, from_credential_id, request_key) "
+            "WHERE request_key IS NOT NULL"
+        )
+        conn.execute(
+            "CREATE TABLE agent_cursors ("
+            "credential_id TEXT NOT NULL, client_id TEXT NOT NULL, "
+            "owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE, "
+            "cursor_seq INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL, "
+            "acked_at INTEGER, PRIMARY KEY (credential_id, client_id))"
+        )
+        conn.execute(
+            "CREATE INDEX idx_agent_cursors_owner ON agent_cursors (owner_id, last_seen_at DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX idx_agent_cursors_credential ON agent_cursors (credential_id)"
+        )
+        conn.execute("PRAGMA user_version = 4")
 
     # -- small metadata helpers -------------------------------------------------
 

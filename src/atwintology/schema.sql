@@ -1,4 +1,4 @@
--- ATWINtology local store, schema version 3.
+-- ATWINtology local store, schema version 4.
 -- All timestamps are UTC epoch milliseconds unless a column is explicitly a
 -- compact YYYYMMDDHHMM minute string.
 
@@ -254,3 +254,70 @@ CREATE TABLE credentials (
 );
 
 CREATE INDEX idx_credentials_owner ON credentials (owner_id, created_at);
+
+-- Append-only semantic delta for agents. A language event is written in the
+-- same transaction as the sense, clarification, relation, or act it describes.
+CREATE TABLE language_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    lexicon_id TEXT NOT NULL REFERENCES lexicons(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    term_id INTEGER,
+    sense_id INTEGER,
+    revision_id INTEGER,
+    actor_kind TEXT,
+    actor_model TEXT,
+    actor_credential_id TEXT,
+    payload TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_language_events_owner
+    ON language_events (owner_id, seq);
+
+-- Directed, typed language acts between agents. An act is grounded in a
+-- term/sense, recorded in the language feed, and never a free-form chat channel.
+CREATE TABLE language_acts (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    event_seq INTEGER NOT NULL,
+    from_lexicon_id TEXT NOT NULL REFERENCES lexicons(id) ON DELETE CASCADE,
+    from_credential_id TEXT,
+    from_kind TEXT NOT NULL,
+    from_model TEXT,
+    to_owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    to_model TEXT,
+    to_client_id TEXT,
+    term_id INTEGER NOT NULL,
+    sense_id INTEGER,
+    kind TEXT NOT NULL
+        CHECK (kind IN ('propose', 'challenge', 'confirm', 'defer', 'clarify')),
+    text TEXT,
+    reply_to TEXT,
+    request_key TEXT,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_language_acts_owner
+    ON language_acts (owner_id, created_at DESC);
+CREATE UNIQUE INDEX idx_language_acts_request
+    ON language_acts (owner_id, from_credential_id, request_key)
+    WHERE request_key IS NOT NULL;
+
+-- Last language cursor each agent instance has acknowledged. One credential may
+-- run several independent agents under different client ids.
+CREATE TABLE agent_cursors (
+    credential_id TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    cursor_seq INTEGER NOT NULL DEFAULT 0,
+    last_seen_at INTEGER NOT NULL,
+    acked_at INTEGER,
+    PRIMARY KEY (credential_id, client_id)
+);
+
+CREATE INDEX idx_agent_cursors_owner
+    ON agent_cursors (owner_id, last_seen_at DESC);
+
+CREATE INDEX idx_agent_cursors_credential
+    ON agent_cursors (credential_id);

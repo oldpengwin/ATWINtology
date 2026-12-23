@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 
 class AtwintologyError(Exception):
     code = "internal_error"
@@ -50,6 +52,43 @@ class ForbiddenError(AtwintologyError):
     code = "forbidden"
     status = 403
     hint = "Use the credential or lane that owns this resource."
+
+
+class LanguageSyncRequired(AtwintologyError):
+    code = "language_sync_required"
+    status = 409
+    hint = (
+        "Call GET /api/v1/language/updates for your agent id, acknowledge the "
+        "returned cursor, then retry the write."
+    )
+
+    def __init__(
+        self,
+        *,
+        cursor: int,
+        latest_cursor: int,
+        max_lag: int,
+        client_id: str,
+    ) -> None:
+        self.cursor = int(cursor)
+        self.latest_cursor = int(latest_cursor)
+        self.max_lag = int(max_lag)
+        self.client_id = str(client_id)
+        super().__init__(
+            "This agent is behind the shared language feed; sync before writing"
+        )
+
+    def public(self) -> dict[str, Any]:
+        payload: dict[str, Any] = super().public()
+        payload.update(
+            {
+                "cursor": self.cursor,
+                "latest_cursor": self.latest_cursor,
+                "max_lag": self.max_lag,
+                "client_id": self.client_id,
+            }
+        )
+        return payload
 
 
 class PayloadTooLarge(AtwintologyError):

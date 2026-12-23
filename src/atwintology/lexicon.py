@@ -20,6 +20,7 @@ from .errors import (
     AtwintologyError,
     ConflictError,
     ForbiddenError,
+    LanguageSyncRequired,
     ModelOutputError,
     NotFoundError,
     ProviderUnavailable,
@@ -48,6 +49,10 @@ MAX_DEFINITIONS = 64
 MAX_OPEN_CLARIFICATIONS = 250
 MAX_NOTE_CHARS = 500
 MAX_OCCURRENCE_TERMS = 512
+LANGUAGE_ACT_KINDS = frozenset({"propose", "challenge", "confirm", "defer", "clarify"})
+MAX_LANGUAGE_CLIENT = 128
+MAX_LANGUAGE_LIMIT = 500
+MAX_LANGUAGE_REQUEST_KEY = 128
 
 
 @dataclass(frozen=True)
@@ -730,6 +735,24 @@ class LexiconService:
                         (owner_value,),
                     ).fetchone()["n"]
                 ),
+                "language_events": int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM language_events WHERE owner_id = ?",
+                        (owner_value,),
+                    ).fetchone()["n"]
+                ),
+                "language_acts": int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM language_acts WHERE owner_id = ?",
+                        (owner_value,),
+                    ).fetchone()["n"]
+                ),
+                "agent_cursors": int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM agent_cursors WHERE owner_id = ?",
+                        (owner_value,),
+                    ).fetchone()["n"]
+                ),
             }
             return {
                 "name": "ATWINtology",
@@ -739,6 +762,7 @@ class LexiconService:
                 "models": self.models.status(probe=probe),
                 "queue": self.queue_status(owner_id=owner_value),
                 "calibration": self.calibration(),
+                "language": self.language_status(owner_id=owner_value),
             }
 
         def count(table: str) -> int:
@@ -760,12 +784,598 @@ class LexiconService:
                 "observations": count("observations"),
                 "open_clarifications": int(open_clarifications["n"]),
                 "credentials": count("credentials"),
+                "language_events": count("language_events"),
+                "language_acts": count("language_acts"),
+                "agent_cursors": count("agent_cursors"),
             },
             "models": self.models.status(probe=probe),
             "queue": self.queue_status(),
             "calibration": self.calibration(),
+            "language": self.language_status(),
             "config": self.config.public(),
         }
+
+    # -- agent language mesh ----------------------------------------------------
+
+    def language_updates(
+        self,
+        *,
+        owner: Any,
+        principal: Principal | None = None,
+        since: int | None = None,
+        client_id: Any = None,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        owner_id = _validate_owner(owner)
+        self._check_owner_read(principal, owner_id)
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise ValidationError("limit must be an integer")
+        if not 1 <= limit <= MAX_LANGUAGE_LIMIT:
+            raise ValidationError(f"limit must be between 1 and {MAX_LANGUAGE_LIMIT}")
+        client = self._language_client(principal, client_id)
+        credential = self._language_credential(principal)
+        conn = self.db.connection()
+        floor = self._language_floor(conn, owner_id)
+        if since is None:
+            row = conn.execute(
+                "SELECT cursor_seq FROM agent_cursors WHERE credential_id = ? AND client_id = ?",
+                (credential, client),
+            ).fetchone()
+            since_value = int(row["cursor_seq"]) if row is not None else 0
+        else:
+            if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+                raise ValidationError("since must be a non-negative integer sequence")
+            since_value = int(since)
+        latest = self._language_latest(conn, owner_id)
+        rows = conn.execute(
+            "SELECT seq, owner_id, lexicon_id, kind, term_id, sense_id, revision_id, "
+            "actor_kind, actor_model, actor_credential_id, payload, created_at "
+            "FROM language_events WHERE owner_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+            (owner_id, since_value, limit + 1),
+        ).fetchall()
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        events = [self._language_event(row) for row in rows]
+        return {
+            "owner_id": owner_id,
+            "client_id": client,
+            "since": since_value,
+            "cursor": events[-1]["seq"] if events else since_value,
+            "latest_cursor": latest,
+            "min_cursor": floor,
+            "has_more": has_more,
+            "resync_required": since_value < floor,
+            "events": events,
+        }
+
+    def language_ack(
+        self,
+        *,
+        owner: Any,
+        cursor: int,
+        principal: Principal | None = None,
+        client_id: Any = None,
+    ) -> dict[str, Any]:
+        owner_id = _validate_owner(owner)
+        self._check_owner_read(principal, owner_id)
+        if isinstance(cursor, bool) or not isinstance(cursor, int) or cursor < 0:
+            raise ValidationError("cursor must be a non-negative integer sequence")
+        latest = self._language_latest(self.db.connection(), owner_id)
+        if cursor > latest:
+            raise ValidationError(
+                "cursor is ahead of the latest language event",
+                hint="Read /api/v1/language/updates and use its latest_cursor.",
+            )
+        client = self._language_client(principal, client_id)
+        credential = self._language_credential(principal)
+        now = self._clock()
+        with self.db.transaction():
+            self.db.connection().execute(
+                "INSERT INTO agent_cursors "
+                "(credential_id, client_id, owner_id, cursor_seq, last_seen_at, acked_at) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(credential_id, client_id) DO UPDATE SET "
+                "cursor_seq = MAX(agent_cursors.cursor_seq, excluded.cursor_seq), "
+                "last_seen_at = excluded.last_seen_at, acked_at = excluded.acked_at, "
+                "owner_id = excluded.owner_id",
+                (credential, client, owner_id, cursor, now, now),
+            )
+        stored = self.db.connection().execute(
+            "SELECT cursor_seq FROM agent_cursors WHERE credential_id = ? AND client_id = ?",
+            (credential, client),
+        ).fetchone()
+        return {
+            "owner_id": owner_id,
+            "client_id": client,
+            "cursor": int(stored["cursor_seq"]) if stored is not None else cursor,
+            "latest_cursor": latest,
+        }
+
+    def language_agents(
+        self, *, owner: Any, principal: Principal | None = None
+    ) -> dict[str, Any]:
+        owner_id = _validate_owner(owner)
+        self._check_owner_read(principal, owner_id)
+        latest = self._language_latest(self.db.connection(), owner_id)
+        rows = self.db.connection().execute(
+            "SELECT ac.credential_id, ac.client_id, ac.cursor_seq, ac.last_seen_at, "
+            "ac.acked_at, c.kind, c.model, c.label, c.revoked_at "
+            "FROM agent_cursors ac LEFT JOIN credentials c ON c.id = ac.credential_id "
+            "WHERE ac.owner_id = ? ORDER BY ac.last_seen_at DESC, ac.client_id",
+            (owner_id,),
+        ).fetchall()
+        agents = []
+        for row in rows:
+            cursor = int(row["cursor_seq"])
+            agents.append(
+                {
+                    "credential_id": str(row["credential_id"]),
+                    "client_id": str(row["client_id"]),
+                    "kind": str(row["kind"]) if row["kind"] is not None else None,
+                    "model": str(row["model"]) if row["model"] is not None else None,
+                    "label": str(row["label"]) if row["label"] is not None else None,
+                    "cursor": cursor,
+                    "latest_cursor": latest,
+                    "lag": max(0, latest - cursor),
+                    "last_seen_at": int(row["last_seen_at"]),
+                    "acked_at": int(row["acked_at"]) if row["acked_at"] is not None else None,
+                    "revoked_at": int(row["revoked_at"]) if row["revoked_at"] is not None else None,
+                }
+            )
+        return {"owner_id": owner_id, "latest_cursor": latest, "agents": agents}
+
+    def language_act(
+        self,
+        *,
+        owner: Any,
+        term: Any,
+        act: str,
+        principal: Principal | None = None,
+        sense_id: Any = None,
+        text: Any = None,
+        to: Any = None,
+        reply_to: Any = None,
+        request_key: Any = None,
+        client_id: Any = None,
+    ) -> dict[str, Any]:
+        owner_id = _validate_owner(owner)
+        self._check_owner_read(principal, owner_id)
+        kind = str(act or "").lower()
+        if kind not in LANGUAGE_ACT_KINDS:
+            raise ValidationError(
+                "act must be one of: " + ", ".join(sorted(LANGUAGE_ACT_KINDS))
+            )
+        if not isinstance(term, str) or not term.strip():
+            raise ValidationError("term must be a string")
+        try:
+            norm = normalize_term(term)
+        except ValueError as exc:
+            raise ValidationError(f"invalid term: {exc}") from exc
+        text_value = _clean_note(text) if text is not None else None
+        request_value = _text_field(
+            request_key, "request_key", "", max_chars=MAX_LANGUAGE_REQUEST_KEY
+        ) or None
+        reply_value = _text_field(reply_to, "reply_to", "", max_chars=64) or None
+        if to is not None and not isinstance(to, dict):
+            raise ValidationError("to must be an object with owner, model, or client_id")
+        to_value = to if isinstance(to, dict) else {}
+        to_owner = _validate_owner(to_value.get("owner") or owner_id)
+        if to_owner != owner_id and (principal is None or not principal.is_master):
+            raise ForbiddenError("An agent may only address agents of its own owner")
+        to_model = _validate_model(to_value.get("model")) if to_value.get("model") else None
+        to_client = _text_field(
+            to_value.get("client_id"),
+            "to.client_id",
+            "",
+            max_chars=MAX_LANGUAGE_CLIENT,
+        ) or None
+        selected_sense: int | None = None
+        if sense_id is not None:
+            try:
+                selected_sense = int(sense_id)
+            except (TypeError, ValueError) as exc:
+                raise ValidationError("sense_id must be an integer") from exc
+            if selected_sense <= 0:
+                raise ValidationError("sense_id must be positive")
+        self.require_agent_sync(owner=owner_id, principal=principal, client_id=client_id)
+        now = self._clock()
+        with self.db.transaction():
+            conn = self.db.connection()
+            from_credential = self._language_credential(principal)
+            from_kind = "agent" if principal is not None and principal.kind == "agent" else "human"
+            from_model = principal.model if from_kind == "agent" and principal is not None else None
+            if request_value is not None:
+                existing = conn.execute(
+                    "SELECT * FROM language_acts WHERE owner_id = ? "
+                    "AND from_credential_id = ? AND request_key = ?",
+                    (owner_id, from_credential, request_value),
+                ).fetchone()
+                if existing is not None:
+                    return {
+                        "id": str(existing["id"]),
+                        "event_seq": int(existing["event_seq"]),
+                        "cursor": int(existing["event_seq"]),
+                        "deduplicated": True,
+                        "act": self._language_act_row(existing),
+                    }
+            self._ensure_owner(conn, owner_id, None)
+            from_lexicon_id = self._ensure_lexicon(conn, owner_id, from_kind, from_model)
+            term_rows = conn.execute(
+                "SELECT t.id, t.lexicon_id, t.display, s.id AS sense_id "
+                "FROM terms t JOIN lexicons l ON l.id = t.lexicon_id "
+                "LEFT JOIN senses s ON s.term_id = t.id "
+                "WHERE l.owner_id = ? AND t.norm = ?",
+                (owner_id, norm),
+            ).fetchall()
+            if selected_sense is not None:
+                term_rows = [
+                    row
+                    for row in term_rows
+                    if row["sense_id"] is not None and int(row["sense_id"]) == selected_sense
+                ]
+            if not term_rows:
+                raise NotFoundError("That term or sense is not in this owner's lexicons")
+            chosen = next(
+                (row for row in term_rows if str(row["lexicon_id"]) == from_lexicon_id),
+                None,
+            )
+            if chosen is None:
+                chosen = next(
+                    (row for row in term_rows if str(row["lexicon_id"]).startswith("human:")),
+                    term_rows[0],
+                )
+            term_id = int(chosen["id"])
+            selected_sense = (
+                int(chosen["sense_id"]) if chosen["sense_id"] is not None else selected_sense
+            )
+            if reply_value is not None:
+                reply_row = conn.execute(
+                    "SELECT id FROM language_acts WHERE id = ? AND owner_id = ?",
+                    (reply_value, owner_id),
+                ).fetchone()
+                if reply_row is None:
+                    raise ValidationError("reply_to does not name an act in this owner")
+            act_id = f"lact_{secrets.token_hex(8)}"
+            event_seq = self._emit_language_event(
+                conn,
+                from_lexicon_id,
+                f"act.{kind}",
+                term_id=term_id,
+                sense_id=selected_sense,
+                payload={
+                    "act_id": act_id,
+                    "act": kind,
+                    "to": {
+                        "owner": to_owner,
+                        "model": to_model,
+                        "client_id": to_client,
+                    },
+                    "term": str(chosen["display"]),
+                    "term_id": term_id,
+                    "sense_id": selected_sense,
+                    "text": text_value,
+                    "reply_to": reply_value,
+                    "actor": {
+                        "kind": from_kind,
+                        "model": from_model,
+                        "credential_id": from_credential,
+                    },
+                },
+                now=now,
+                actor_credential_id=from_credential,
+            )
+            conn.execute(
+                "INSERT INTO language_acts "
+                "(id, owner_id, event_seq, from_lexicon_id, from_credential_id, from_kind, "
+                "from_model, to_owner_id, to_model, to_client_id, term_id, sense_id, kind, "
+                "text, reply_to, request_key, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    act_id,
+                    owner_id,
+                    event_seq,
+                    from_lexicon_id,
+                    from_credential,
+                    from_kind,
+                    from_model,
+                    to_owner,
+                    to_model,
+                    to_client,
+                    term_id,
+                    selected_sense,
+                    kind,
+                    text_value,
+                    reply_value,
+                    request_value,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM language_acts WHERE id = ?", (act_id,)
+            ).fetchone()
+            self.db.bump_epoch()
+        return {
+            "id": act_id,
+            "event_seq": event_seq,
+            "cursor": event_seq,
+            "deduplicated": False,
+            "act": self._language_act_row(row) if row is not None else None,
+        }
+
+    def language_prune(self, *, owner: Any, keep: int = 10_000) -> dict[str, Any]:
+        owner_id = _validate_owner(owner)
+        if isinstance(keep, bool) or not isinstance(keep, int) or keep < 0:
+            raise ValidationError("keep must be a non-negative integer")
+        conn = self.db.connection()
+        floor = self._language_floor(conn, owner_id)
+        with self.db.transaction():
+            row = self.db.connection().execute(
+                "SELECT seq FROM language_events WHERE owner_id = ? "
+                "ORDER BY seq DESC LIMIT 1 OFFSET ?",
+                (owner_id, keep),
+            ).fetchone()
+            if row is None:
+                return {"owner_id": owner_id, "deleted": 0, "floor_cursor": floor}
+            cutoff = int(row["seq"])
+            deleted = self.db.connection().execute(
+                "DELETE FROM language_events WHERE owner_id = ? AND seq <= ?",
+                (owner_id, cutoff),
+            ).rowcount
+            new_floor = max(floor, cutoff)
+            self.db.meta_set(f"language_floor:{owner_id}", str(new_floor))
+        return {
+            "owner_id": owner_id,
+            "deleted": int(deleted or 0),
+            "floor_cursor": new_floor,
+        }
+
+    def language_status(self, *, owner_id: str | None = None) -> dict[str, Any]:
+        conn = self.db.connection()
+        if owner_id is not None:
+            owner_value = _validate_owner(owner_id)
+            latest = self._language_latest(conn, owner_value)
+            return {
+                "owner_id": owner_value,
+                "latest_cursor": latest,
+                "event_count": int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM language_events WHERE owner_id = ?",
+                        (owner_value,),
+                    ).fetchone()["n"]
+                ),
+                "act_count": int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM language_acts WHERE owner_id = ?",
+                        (owner_value,),
+                    ).fetchone()["n"]
+                ),
+                "agent_count": int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM agent_cursors WHERE owner_id = ?",
+                        (owner_value,),
+                    ).fetchone()["n"]
+                ),
+                "floor_cursor": self._language_floor(conn, owner_value),
+                "max_lag": self.config.agent_max_lag,
+                "sync_required": self.config.agent_sync_required,
+            }
+        latest_row = conn.execute("SELECT MAX(seq) AS seq FROM language_events").fetchone()
+        return {
+            "owner_id": None,
+            "latest_cursor": int(latest_row["seq"])
+            if latest_row is not None and latest_row["seq"] is not None
+            else 0,
+            "event_count": int(
+                conn.execute("SELECT COUNT(*) AS n FROM language_events").fetchone()["n"]
+            ),
+            "act_count": int(
+                conn.execute("SELECT COUNT(*) AS n FROM language_acts").fetchone()["n"]
+            ),
+            "agent_count": int(
+                conn.execute("SELECT COUNT(*) AS n FROM agent_cursors").fetchone()["n"]
+            ),
+            "max_lag": self.config.agent_max_lag,
+            "sync_required": self.config.agent_sync_required,
+        }
+
+    def require_agent_sync(
+        self,
+        *,
+        owner: Any,
+        principal: Principal | None,
+        client_id: Any = None,
+    ) -> None:
+        if not self.config.agent_sync_required:
+            return
+        if principal is None or principal.kind != "agent":
+            return
+        owner_id = _validate_owner(owner)
+        if not principal.is_master and principal.owner_id != owner_id:
+            raise ForbiddenError("This credential belongs to another owner")
+        client = self._language_client(principal, client_id)
+        credential = self._language_credential(principal)
+        conn = self.db.connection()
+        latest = self._language_latest(conn, owner_id)
+        row = conn.execute(
+            "SELECT cursor_seq FROM agent_cursors WHERE credential_id = ? AND client_id = ?",
+            (credential, client),
+        ).fetchone()
+        cursor = int(row["cursor_seq"]) if row is not None else 0
+        if (row is None and latest > 0) or latest - cursor > self.config.agent_max_lag:
+            raise LanguageSyncRequired(
+                cursor=cursor,
+                latest_cursor=latest,
+                max_lag=self.config.agent_max_lag,
+                client_id=client,
+            )
+
+    def _language_latest(self, conn: sqlite3.Connection, owner_id: str) -> int:
+        row = conn.execute(
+            "SELECT MAX(seq) AS seq FROM language_events WHERE owner_id = ?",
+            (owner_id,),
+        ).fetchone()
+        return int(row["seq"]) if row is not None and row["seq"] is not None else 0
+
+    def _language_floor(self, conn: sqlite3.Connection, owner_id: str) -> int:
+        raw = conn.execute(
+            "SELECT value FROM meta WHERE key = ?", (f"language_floor:{owner_id}",)
+        ).fetchone()
+        return int(raw["value"]) if raw is not None else 0
+
+    def _language_credential(self, principal: Principal | None) -> str:
+        if principal is not None and principal.credential_id:
+            return principal.credential_id
+        if principal is not None and principal.is_master:
+            return "master"
+        return "open"
+
+    def _language_client(self, principal: Principal | None, client_id: Any) -> str:
+        default = self._language_credential(principal)
+        return _text_field(
+            client_id, "client_id", default, max_chars=MAX_LANGUAGE_CLIENT
+        ) or default
+
+    def _check_owner_read(self, principal: Principal | None, owner_id: str) -> None:
+        if principal is not None and not principal.is_master and principal.owner_id != owner_id:
+            raise ForbiddenError("This credential belongs to another owner")
+
+    def _language_event(self, row: sqlite3.Row) -> dict[str, Any]:
+        try:
+            payload = json.loads(str(row["payload"] or "{}"))
+        except (TypeError, ValueError):
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        return {
+            "seq": int(row["seq"]),
+            "owner_id": str(row["owner_id"]),
+            "lexicon_id": str(row["lexicon_id"]),
+            "kind": str(row["kind"]),
+            "term_id": int(row["term_id"]) if row["term_id"] is not None else None,
+            "sense_id": int(row["sense_id"]) if row["sense_id"] is not None else None,
+            "revision_id": int(row["revision_id"])
+            if row["revision_id"] is not None
+            else None,
+            "actor_kind": str(row["actor_kind"]) if row["actor_kind"] is not None else None,
+            "actor_model": str(row["actor_model"]) if row["actor_model"] is not None else None,
+            "actor_credential_id": str(row["actor_credential_id"])
+            if row["actor_credential_id"] is not None
+            else None,
+            "payload": payload,
+            "created_at": int(row["created_at"]),
+        }
+
+    def _language_act_row(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": str(row["id"]),
+            "owner_id": str(row["owner_id"]),
+            "event_seq": int(row["event_seq"]),
+            "from_lexicon_id": str(row["from_lexicon_id"]),
+            "from_credential_id": str(row["from_credential_id"])
+            if row["from_credential_id"] is not None
+            else None,
+            "from_kind": str(row["from_kind"]),
+            "from_model": str(row["from_model"]) if row["from_model"] is not None else None,
+            "to": {
+                "owner": str(row["to_owner_id"]),
+                "model": str(row["to_model"]) if row["to_model"] is not None else None,
+                "client_id": str(row["to_client_id"])
+                if row["to_client_id"] is not None
+                else None,
+            },
+            "term_id": int(row["term_id"]),
+            "sense_id": int(row["sense_id"]) if row["sense_id"] is not None else None,
+            "act": str(row["kind"]),
+            "text": str(row["text"]) if row["text"] is not None else None,
+            "reply_to": str(row["reply_to"]) if row["reply_to"] is not None else None,
+            "request_key": str(row["request_key"]) if row["request_key"] is not None else None,
+            "created_at": int(row["created_at"]),
+        }
+
+    def _emit_language_event(
+        self,
+        conn: sqlite3.Connection,
+        lexicon_id: str,
+        kind: str,
+        *,
+        payload: dict[str, Any],
+        now: int,
+        term_id: int | None = None,
+        sense_id: int | None = None,
+        revision_id: int | None = None,
+        actor_kind: str | None = None,
+        actor_model: str | None = None,
+        actor_credential_id: str | None = None,
+    ) -> int:
+        lexicon = conn.execute(
+            "SELECT owner_id, kind, model FROM lexicons WHERE id = ?", (lexicon_id,)
+        ).fetchone()
+        if lexicon is None:
+            raise ValidationError("The language event has no owning lexicon")
+        cursor = conn.execute(
+            "INSERT INTO language_events "
+            "(owner_id, lexicon_id, kind, term_id, sense_id, revision_id, actor_kind, "
+            "actor_model, actor_credential_id, payload, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                str(lexicon["owner_id"]),
+                lexicon_id,
+                kind,
+                term_id,
+                sense_id,
+                revision_id,
+                actor_kind if actor_kind is not None else str(lexicon["kind"]),
+                actor_model
+                if actor_model is not None
+                else (str(lexicon["model"]) if lexicon["model"] is not None else None),
+                actor_credential_id,
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                now,
+            ),
+        )
+        return int(cursor.lastrowid)
+
+    def _emit_sense_event(
+        self,
+        conn: sqlite3.Connection,
+        sense_id: int,
+        lexicon_id: str,
+        kind: str,
+        now: int,
+    ) -> int:
+        row = conn.execute(
+            "SELECT s.term_id, s.definition, s.source, s.confidence, "
+            "s.current_revision_id, s.model, t.norm, t.display "
+            "FROM senses s JOIN terms t ON t.id = s.term_id WHERE s.id = ?",
+            (sense_id,),
+        ).fetchone()
+        if row is None:
+            return 0
+        return self._emit_language_event(
+            conn,
+            lexicon_id,
+            kind,
+            term_id=int(row["term_id"]),
+            sense_id=int(sense_id),
+            revision_id=int(row["current_revision_id"])
+            if row["current_revision_id"] is not None
+            else None,
+            payload={
+                "term": str(row["display"]),
+                "norm": str(row["norm"]),
+                "term_id": int(row["term_id"]),
+                "sense_id": int(sense_id),
+                "revision_id": int(row["current_revision_id"])
+                if row["current_revision_id"] is not None
+                else None,
+                "definition": str(row["definition"]),
+                "source": str(row["source"]),
+                "model": str(row["model"]) if row["model"] is not None else None,
+                "confidence": float(row["confidence"]),
+                "provisional": str(row["source"]) == "surface",
+            },
+            now=now,
+        )
 
     def reindex(self) -> dict[str, Any]:
         """Re-embed every stored definition and observation in one transaction.
@@ -1918,6 +2528,7 @@ class LexiconService:
             )
             if changed is not None:
                 changed.add(sense_id)
+            self._emit_sense_event(conn, sense_id, lexicon_id, "sense.revised", now)
             return sense_id
         if row is None:
             return self._insert_sense(
@@ -1966,7 +2577,9 @@ class LexiconService:
                 sense_id,
             ),
         )
-        self._refresh_fts(conn, sense_id, lexicon_id)
+        self._refresh_fts(
+            conn, sense_id, lexicon_id, event_kind="sense.revised", now=now
+        )
         changed.add(sense_id)
         return sense_id
 
@@ -2025,7 +2638,9 @@ class LexiconService:
                 "UPDATE senses SET current_revision_id = ? WHERE id = ?",
                 (revision_id, sense_id),
             )
-        self._refresh_fts(conn, sense_id, lexicon_id)
+        self._refresh_fts(
+            conn, sense_id, lexicon_id, event_kind="sense.created", now=now
+        )
         if changed is not None:
             changed.add(sense_id)
         return sense_id
@@ -2066,7 +2681,15 @@ class LexiconService:
         )
         return int(cursor.lastrowid)
 
-    def _refresh_fts(self, conn: sqlite3.Connection, sense_id: int, lexicon_id: str) -> None:
+    def _refresh_fts(
+        self,
+        conn: sqlite3.Connection,
+        sense_id: int,
+        lexicon_id: str,
+        *,
+        event_kind: str = "sense.revised",
+        now: int | None = None,
+    ) -> None:
         row = conn.execute(
             "SELECT s.definition, t.display, t.id AS term_id "
             "FROM senses s JOIN terms t ON t.id = s.term_id WHERE s.id = ?",
@@ -2082,6 +2705,9 @@ class LexiconService:
         )
         conn.execute(
             "INSERT INTO sense_vector_log (sense_id) VALUES (?)", (sense_id,)
+        )
+        self._emit_sense_event(
+            conn, sense_id, lexicon_id, event_kind, now if now is not None else self._clock()
         )
 
     def _choose_sense(
@@ -2430,7 +3056,25 @@ class LexiconService:
                     "VALUES ((SELECT owner_id FROM lexicons WHERE id = ?), ?, ?, ?, ?, 'open', ?)",
                     (lexicon_id, lexicon_id, pair[0], pair[1], question, now),
                 )
-                created += int(cursor.rowcount or 0)
+                inserted = int(cursor.rowcount or 0)
+                created += inserted
+                if inserted:
+                    self._emit_language_event(
+                        conn,
+                        lexicon_id,
+                        "clarification.opened",
+                        term_id=target_term,
+                        sense_id=int(changed_id),
+                        payload={
+                            "clarification_id": int(cursor.lastrowid),
+                            "a_sense_id": pair[0],
+                            "b_sense_id": pair[1],
+                            "a_term": target_display,
+                            "b_term": other_display,
+                            "question": question,
+                        },
+                        now=now,
+                    )
                 if open_count + created >= MAX_OPEN_CLARIFICATIONS:
                     warnings.append(
                         "The clarification queue reached its cap; remaining pairs were not queued."
@@ -2654,7 +3298,7 @@ class LexiconService:
         with self.db.transaction():
             conn = self.db.connection()
             row = conn.execute(
-                "SELECT c.id, c.owner_id, c.status, c.a_sense_id, c.b_sense_id "
+                "SELECT c.id, c.owner_id, c.lexicon_id, c.status, c.a_sense_id, c.b_sense_id "
                 "FROM clarifications c WHERE c.id = ?",
                 (clarification_id,),
             ).fetchone()
@@ -2664,16 +3308,38 @@ class LexiconService:
                 raise ForbiddenError("This credential belongs to another owner")
             if str(row["status"]) != "open":
                 raise ConflictError("Clarification is already resolved")
+            actor_kind = (
+                str(principal.kind) if principal is not None else "human"
+            )
+            actor_credential = (
+                principal.credential_id
+                if principal is not None and principal.credential_id
+                else ("master" if principal is not None and principal.is_master else "open")
+            )
             if resolution_value == "dismiss":
                 conn.execute(
                     "UPDATE clarifications SET status = 'dismissed', note = ?, resolved_at = ? "
                     "WHERE id = ?",
                     (note_value, now, clarification_id),
                 )
+                self._emit_language_event(
+                    conn,
+                    str(row["lexicon_id"]),
+                    "clarification.dismissed",
+                    payload={
+                        "clarification_id": int(clarification_id),
+                        "a_sense_id": int(row["a_sense_id"]),
+                        "b_sense_id": int(row["b_sense_id"]),
+                        "note": note_value,
+                    },
+                    now=now,
+                    actor_kind=actor_kind,
+                    actor_credential_id=actor_credential,
+                )
             else:
                 kind = "equivalent" if resolution_value == "same" else "contrast"
                 a, b = sorted((int(row["a_sense_id"]), int(row["b_sense_id"])))
-                conn.execute(
+                relation_cursor = conn.execute(
                     "INSERT OR IGNORE INTO sense_relations "
                     "(a_sense_id, b_sense_id, kind, note, created_at) VALUES (?, ?, ?, ?, ?)",
                     (a, b, kind, note_value, now),
@@ -2683,6 +3349,36 @@ class LexiconService:
                     "resolved_at = ? WHERE id = ?",
                     (resolution_value, note_value, now, clarification_id),
                 )
+                self._emit_language_event(
+                    conn,
+                    str(row["lexicon_id"]),
+                    "clarification.resolved",
+                    payload={
+                        "clarification_id": int(clarification_id),
+                        "a_sense_id": a,
+                        "b_sense_id": b,
+                        "resolution": resolution_value,
+                        "note": note_value,
+                    },
+                    now=now,
+                    actor_kind=actor_kind,
+                    actor_credential_id=actor_credential,
+                )
+                if relation_cursor.rowcount:
+                    self._emit_language_event(
+                        conn,
+                        str(row["lexicon_id"]),
+                        "relation.created",
+                        payload={
+                            "a_sense_id": a,
+                            "b_sense_id": b,
+                            "kind": kind,
+                            "note": note_value,
+                        },
+                        now=now,
+                        actor_kind=actor_kind,
+                        actor_credential_id=actor_credential,
+                    )
             self.db.bump_epoch()
         return {
             "id": clarification_id,

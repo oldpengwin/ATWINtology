@@ -33,6 +33,9 @@ def test_initialize_is_idempotent_and_creates_expected_tables(tmp_path):
         "sense_relations",
         "credentials",
         "meta",
+        "language_events",
+        "language_acts",
+        "agent_cursors",
     }.issubset(tables)
     assert connection.execute("SELECT COUNT(*) FROM meta").fetchone()[0] >= 1
 
@@ -82,6 +85,9 @@ def test_v1_to_current_migrates_the_inbox_and_idempotency_columns(tmp_path):
     connection = db.connection()
     connection.execute("DROP TABLE inbox")
     connection.execute("DROP TABLE sense_vector_log")
+    connection.execute("DROP TABLE language_events")
+    connection.execute("DROP TABLE language_acts")
+    connection.execute("DROP TABLE agent_cursors")
     connection.execute("DROP INDEX idx_observations_inbox")
     connection.execute("ALTER TABLE observations DROP COLUMN inbox_id")
     connection.execute("PRAGMA user_version = 1")
@@ -105,4 +111,29 @@ def test_v1_to_current_migrates_the_inbox_and_idempotency_columns(tmp_path):
         row[1] for row in connection.execute("PRAGMA table_info(inbox)").fetchall()
     }
     assert {"request_key", "request_hash", "available_at", "lease_token"} <= request_columns
+    assert {"language_events", "language_acts", "agent_cursors"} <= tables
+    migrated.close()
+
+
+def test_v3_to_current_adds_the_language_mesh_tables(tmp_path):
+    path = tmp_path / "v3.db"
+    db = Database(path)
+    db.initialize()
+    connection = db.connection()
+    connection.execute("DROP TABLE language_events")
+    connection.execute("DROP TABLE language_acts")
+    connection.execute("DROP TABLE agent_cursors")
+    connection.execute("PRAGMA user_version = 3")
+    db.close()
+    migrated = Database(path)
+    migrated.initialize()
+    connection = migrated.connection()
+    assert connection.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA
+    tables = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    assert {"language_events", "language_acts", "agent_cursors"} <= tables
     migrated.close()

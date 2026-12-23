@@ -93,7 +93,10 @@ class ApiHandler(BaseHTTPRequestHandler):
         if origin and self._cors_allowed(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
-            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.send_header(
+                "Access-Control-Allow-Headers",
+                "Authorization, Content-Type, Idempotency-Key, X-Atwin-Agent-Id",
+            )
             self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 
     def _send_bytes(
@@ -158,6 +161,14 @@ class ApiHandler(BaseHTTPRequestHandler):
         runtime = self._runtime()
         return origin in runtime.config.allowed_origins or _same_host(
             origin, self.headers.get("Host", "")
+        )
+
+    def _agent_client(self) -> str | None:
+        return self.headers.get("X-Atwin-Agent-Id")
+
+    def _require_agent_sync(self, owner: str, principal: Principal | None) -> None:
+        self._runtime().service.require_agent_sync(
+            owner=owner, principal=principal, client_id=self._agent_client()
         )
 
     def _authenticate(self) -> Principal | None:
@@ -477,6 +488,30 @@ class ApiHandler(BaseHTTPRequestHandler):
                 data = [item for item in data if item["id"] == principal.credential_id]
             self._send_json(200, {"credentials": data})
             return 200
+        if path == f"{API_PREFIX}/language/updates":
+            owner = _language_owner(query, principal)
+            since_raw = _optional(query, "since")
+            since = None
+            if since_raw is not None:
+                try:
+                    since = int(since_raw)
+                except ValueError as exc:
+                    raise ValidationError("query parameter 'since' must be an integer") from exc
+            data = runtime.service.language_updates(
+                owner=owner,
+                principal=principal,
+                since=since,
+                client_id=_optional(query, "client"),
+                limit=_int_query(query, "limit", 100),
+            )
+            self._send_json(200, data)
+            return 200
+        if path == f"{API_PREFIX}/language/agents":
+            owner = _language_owner(query, principal)
+            self._send_json(
+                200, runtime.service.language_agents(owner=owner, principal=principal)
+            )
+            return 200
         raise NotFoundError("Route not found")
 
     def _post(self, path: str, principal: Principal | None) -> int:
@@ -511,6 +546,45 @@ class ApiHandler(BaseHTTPRequestHandler):
         if path == f"{API_PREFIX}/define":
             body = self._read_json()
             return self._define(body, principal)
+        if path == f"{API_PREFIX}/language/ack":
+            body = self._read_json()
+            owner = _body_owner(body, principal)
+            _require_owner_read(principal, owner)
+            result = runtime.service.language_ack(
+                owner=owner,
+                cursor=_required_body(body, "cursor"),
+                principal=principal,
+                client_id=body.get("client_id") or self._agent_client(),
+            )
+            self._send_json(200, result)
+            return 200
+        if path == f"{API_PREFIX}/language/act":
+            body = self._read_json()
+            owner = _body_owner(body, principal)
+            _require_owner_read(principal, owner)
+            result = runtime.service.language_act(
+                owner=owner,
+                term=_required_body(body, "term"),
+                act=_required_body(body, "act"),
+                principal=principal,
+                sense_id=body.get("sense_id"),
+                text=body.get("text"),
+                to=body.get("to"),
+                reply_to=body.get("reply_to"),
+                request_key=self.headers.get("Idempotency-Key") or body.get("request_id"),
+                client_id=self._agent_client(),
+            )
+            self._send_json(201, result)
+            return 201
+        if path == f"{API_PREFIX}/language/prune":
+            if principal is not None and not principal.is_master:
+                raise ForbiddenError("Only the master credential may prune language history")
+            body = self._read_json()
+            result = runtime.service.language_prune(
+                owner=_required_body(body, "owner"), keep=body.get("keep", 10_000)
+            )
+            self._send_json(200, result)
+            return 200
         if path == f"{API_PREFIX}/translate":
             body = self._read_json()
             source_owner = _required_body(body, "source_owner")
@@ -599,6 +673,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                         continue
                     try:
                         prepared = _prepare_ingest(item, principal)
+                        self._require_agent_sync(prepared["owner"], principal)
                         request_key = item.get("request_id")
                         if not request_key and batch_key:
                             request_key = "batch:" + hashlib.sha256(
@@ -616,6 +691,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                 return 202
             request_key = self.headers.get("Idempotency-Key") or body.get("request_id")
             prepared = _prepare_ingest(body, principal)
+            self._require_agent_sync(prepared["owner"], principal)
             result = runtime.service.enqueue_ingest(**prepared, request_key=request_key)
             self._send_json(202, {"queued": result})
             return 202
@@ -641,6 +717,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                     continue
                 try:
                     prepared = _prepare_ingest(item, principal)
+                    self._require_agent_sync(prepared["owner"], principal)
                     result = runtime.service.ingest(**prepared)
                 except AtwintologyError as error:
                     results.append({"index": index, "ok": False, "error": error.public()})
@@ -649,6 +726,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"results": results})
             return 200
         prepared = _prepare_ingest(body, principal)
+        self._require_agent_sync(prepared["owner"], principal)
         result = runtime.service.ingest(**prepared)
         self._send_json(201, result)
         return 201
@@ -656,6 +734,7 @@ class ApiHandler(BaseHTTPRequestHandler):
     def _define(self, body: dict[str, Any], principal: Principal | None) -> int:
         runtime = self._runtime()
         prepared = _prepare_define(body, principal)
+        self._require_agent_sync(prepared["owner"], principal)
         result = runtime.service.define(**prepared)
         self._send_json(201, result)
         return 201
@@ -761,6 +840,30 @@ def _scope(query: dict[str, list[str]]) -> str:
 def _model(query: dict[str, list[str]]) -> str | None:
     value = _optional(query, "model")
     return value or None
+
+
+def _language_owner(query: dict[str, list[str]], principal: Principal | None) -> str:
+    owner = _optional(query, "owner")
+    if owner is None:
+        if principal is not None and principal.owner_id:
+            owner = principal.owner_id
+        else:
+            raise ValidationError("query parameter 'owner' is required")
+    _require_owner_read(principal, owner)
+    return owner
+
+
+def _body_owner(body: dict[str, Any], principal: Principal | None) -> str:
+    owner = body.get("owner")
+    if owner in (None, ""):
+        if principal is not None and principal.owner_id:
+            owner = principal.owner_id
+        else:
+            raise ValidationError("body field 'owner' is required")
+    if not isinstance(owner, str):
+        raise ValidationError("owner must be a string")
+    _require_owner_read(principal, owner)
+    return owner
 
 
 def _required_body(body: dict[str, Any], name: str) -> Any:

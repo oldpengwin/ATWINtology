@@ -350,6 +350,21 @@ def test_authenticated_mode_scopes_agents_and_master(tmp_path):
             assert status == 403
             status, _, payload, _ = request(
                 port,
+                "GET",
+                f"/api/v1/language/updates?owner=alice&client={identity['id']}",
+                headers=agent,
+            )
+            assert status == 200
+            status, _, _, _ = request(
+                port,
+                "POST",
+                "/api/v1/language/ack",
+                body={"owner": "alice", "cursor": payload["latest_cursor"]},
+                headers=agent,
+            )
+            assert status == 200
+            status, _, payload, _ = request(
+                port,
                 "POST",
                 "/api/v1/define",
                 body={"term": "rigorous", "definition": "thorough", "scope": "agent"},
@@ -407,6 +422,117 @@ def test_authenticated_mode_scopes_agents_and_master(tmp_path):
             assert status == 200
             status, _, _, _ = request(port, "GET", "/api/v1/me", headers={"Authorization": "Bearer nope"})
             assert status == 401
+    finally:
+        runtime.close()
+
+
+def test_agent_language_mesh_gate_ack_and_acts(tmp_path):
+    runtime = make_runtime(
+        tmp_path, token="master-secret", embedder=FakeEmbedder(), chat=FakeChat()
+    )
+    try:
+        runtime.service.create_owner("alice")
+        identity = runtime.service.create_credential(
+            "alice", kind="agent", model="atlas-4b", label="mesh-agent"
+        )
+        runtime.service.define(
+            owner="alice", term="shared", definition="a shared word"
+        )
+        master = {"Authorization": "Bearer master-secret"}
+        agent = {
+            "Authorization": f"Bearer {identity['token']}",
+            "X-Atwin-Agent-Id": "a-1",
+        }
+        with serve(runtime) as port:
+            status, _, payload, _ = request(
+                port,
+                "POST",
+                "/api/v1/ingest",
+                body={"text": "The agent is behind the feed."},
+                headers=agent,
+            )
+            assert status == 409
+            assert payload["error"]["code"] == "language_sync_required"
+            assert payload["error"]["cursor"] == 0
+            assert payload["error"]["latest_cursor"] > 0
+
+            status, _, payload, _ = request(
+                port,
+                "GET",
+                "/api/v1/language/updates?owner=alice&client=a-1",
+                headers=agent,
+            )
+            assert status == 200
+            assert payload["since"] == 0
+            assert any(event["kind"] == "sense.created" for event in payload["events"])
+            cursor = payload["latest_cursor"]
+            status, _, paid, _ = request(
+                port,
+                "POST",
+                "/api/v1/language/ack",
+                body={"owner": "alice", "client_id": "a-1", "cursor": cursor},
+                headers=agent,
+            )
+            assert status == 200
+            assert paid["cursor"] == cursor
+
+            status, _, payload, _ = request(
+                port,
+                "POST",
+                "/api/v1/ingest",
+                body={"text": "The agent has read the shared language."},
+                headers=agent,
+            )
+            assert status == 201
+
+            status, _, act, _ = request(
+                port,
+                "POST",
+                "/api/v1/language/act",
+                body={
+                    "owner": "alice",
+                    "term": "shared",
+                    "act": "challenge",
+                    "text": "Which shared meaning?",
+                    "to": {"model": "atlas-4b"},
+                    "request_id": "mesh-act-1",
+                },
+                headers=agent,
+            )
+            assert status == 201
+            assert act["id"].startswith("lact_")
+            assert act["deduplicated"] is False
+            status, _, again, _ = request(
+                port,
+                "POST",
+                "/api/v1/language/act",
+                body={
+                    "owner": "alice",
+                    "term": "shared",
+                    "act": "confirm",
+                    "request_id": "mesh-act-1",
+                },
+                headers=agent,
+            )
+            assert status == 201
+            assert again["id"] == act["id"]
+            assert again["deduplicated"] is True
+
+            status, _, agents, _ = request(
+                port,
+                "GET",
+                "/api/v1/language/agents?owner=alice",
+                headers=master,
+            )
+            assert status == 200
+            assert any(row["client_id"] == "a-1" for row in agents["agents"])
+            assert agents["latest_cursor"] >= act["event_seq"]
+            status, _, status_payload, _ = request(
+                port, "GET", "/api/v1/status", headers=agent
+            )
+            assert status == 200
+            assert status_payload["language"]["latest_cursor"] >= act["event_seq"]
+            assert "language_events" in status_payload["counts"]
     finally:
         runtime.close()
 
