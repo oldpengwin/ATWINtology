@@ -57,39 +57,6 @@ function trackVisibility(target, onChange) {
   observer.observe(target);
 }
 
-function makeRamp(stops, steps = 96) {
-  const ramp = [];
-  for (let index = 0; index < steps; index += 1) {
-    const position = (index / (steps - 1)) * (stops.length - 1);
-    const left = Math.min(Math.floor(position), stops.length - 2);
-    const mix = position - left;
-    const rgb = stops[left].map((channel, axis) =>
-      Math.round(channel + (stops[left + 1][axis] - channel) * mix),
-    );
-    ramp.push(`rgb(${rgb[0]},${rgb[1]},${rgb[2]})`);
-  }
-  return ramp;
-}
-
-const HERO_STOPS = [
-  [255, 122, 69],
-  [255, 79, 139],
-  [155, 107, 255],
-  [62, 224, 200],
-  [255, 122, 69],
-];
-
-const MAP_WORDS = [
-  "safe", "trace", "handoff", "scope", "backlog", "tunnel", "context", "consent",
-  "consensus", "memory", "meaning", "promise", "review", "ship", "collate", "surface",
-  "sense", "use", "time", "judgment", "agent", "human", "evidence", "tone",
-  "tempo", "trust", "signal", "noise", "shape", "drift", "pass", "read",
-  "write", "keep", "revise", "draft", "hold", "span", "guard", "landing",
-  "circle", "open", "close", "narrow", "broad", "plain", "strange", "keep",
-  "ask", "answer", "wait", "move", "settle", "begin", "again", "near",
-  "far", "shared", "private", "common", "own", "other", "same", "new",
-];
-
 function setupMotion() {
   const button = document.getElementById("motion-toggle");
   const apply = () => {
@@ -130,7 +97,7 @@ function setupNav() {
     if (event.key === "Escape" && !panel.hidden) setOpen(false);
   });
   window.addEventListener("resize", () => {
-    if (window.innerWidth > 920) setOpen(false);
+    if (window.innerWidth > 820) setOpen(false);
   });
 }
 
@@ -152,72 +119,29 @@ function setupCopy() {
   });
 }
 
-function setupHeroField() {
-  const canvas = document.getElementById("hero-field");
-  if (!canvas) return;
-  const ramp = makeRamp(HERO_STOPS);
+function setupTwoRuns() {
+  const root = document.getElementById("two-runs");
+  if (!root) return;
+  const rows = Array.from(root.querySelectorAll("[data-run-step]"));
+  if (!rows.length) return;
+  let step = motion.paused ? 6 : 1;
   let visible = true;
-  trackVisibility(canvas, (value) => {
+  trackVisibility(root, (value) => {
     visible = value;
   });
 
-  const draw = (time) => {
-    const size = fitCanvas(canvas);
-    if (!size) return;
-    const { ctx, width, height } = size;
-    ctx.clearRect(0, 0, width, height);
-    const spacing = Math.max(7, Math.min(10, width / 62));
-    const cols = Math.ceil(width / spacing) + 1;
-    const rows = Math.ceil(height / spacing) + 1;
-    const cx = width * 0.59;
-    const cy = height * 0.63;
-
-    for (let row = 0; row < rows; row += 1) {
-      for (let col = 0; col < cols; col += 1) {
-        const x = col * spacing + Math.sin(row * 0.7 + time * 0.00012) * spacing * 0.16;
-        const y = row * spacing + Math.cos(col * 0.6 + time * 0.0001) * spacing * 0.16;
-        const dx = x - cx;
-        const dy = y - cy;
-        const radius = Math.hypot(dx, dy);
-        const angle = Math.atan2(dy, dx);
-        const ring = 0.5 + 0.5 * Math.sin(radius * 0.105 - time * 0.00055 + angle * 2);
-        const sizeOfDot = 0.42 + 1.72 * Math.pow(ring, 2.2);
-        const phase = (0.5 + 0.5 * Math.sin(angle * 1.3 + time * 0.0002 + (x / width) * 2 + (y / height) * 1.5)) % 1;
-        ctx.globalAlpha = 0.34 + 0.56 * ring;
-        ctx.fillStyle = ramp[Math.floor(phase * ramp.length) % ramp.length];
-        ctx.beginPath();
-        ctx.arc(x, y, sizeOfDot, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.globalAlpha = 1;
-  };
-
-  draw(performance.now());
-  window.addEventListener("resize", () => draw(performance.now()));
-  window.setInterval(() => {
-    if (!motion.paused && visible) draw(performance.now());
-  }, 40);
-}
-
-function setupHeroMeanings() {
-  const cards = Array.from(document.querySelectorAll(".meaning"));
-  const stage = document.querySelector(".hero-stage");
-  if (!cards.length) return;
-  let visible = true;
-  let index = 0;
-  trackVisibility(stage, (value) => {
-    visible = value;
-  });
   const apply = () => {
-    cards.forEach((card, cardIndex) => card.classList.toggle("is-active", cardIndex === index));
+    rows.forEach((row) => {
+      row.classList.toggle("is-live", Number(row.dataset.runStep) === step);
+    });
   };
+
   apply();
   window.setInterval(() => {
     if (motion.paused || !visible) return;
-    index = (index + 1) % cards.length;
+    step = step >= 6 ? 1 : step + 1;
     apply();
-  }, 3200);
+  }, 2400);
 }
 
 const REVISIONS = [
@@ -267,7 +191,7 @@ function setupWordDemo() {
 
   revisions.replaceChildren();
   for (let index = 0; index < REVISIONS.length; index += 1) {
-    const row = element("div", "revision-row");
+    const row = element("div", `revision-row${index === REVISIONS.length - 1 ? " is-current" : ""}`);
     row.append(
       element("span", "rev-index", String(index + 1).padStart(2, "0")),
       element("span", "rev-text", REVISIONS[index].definition),
@@ -276,39 +200,11 @@ function setupWordDemo() {
     revisions.append(row);
   }
 
-  let current = 3;
-  const show = (index, animate = true) => {
-    current = index;
-    const item = REVISIONS[index];
-    const apply = () => {
-      definition.textContent = item.definition;
-      uses.textContent = `${item.uses} uses`;
-      if (timelineUses) timelineUses.textContent = `${item.uses} uses`;
-      token.textContent = item.token;
-      Array.from(revisions.children).forEach((row, rowIndex) => {
-        row.classList.toggle("is-current", rowIndex === index);
-      });
-    };
-    if (animate) {
-      definition.classList.add("is-changing");
-      window.setTimeout(() => {
-        apply();
-        definition.classList.remove("is-changing");
-      }, 140);
-    } else {
-      apply();
-    }
-  };
-
-  let visible = true;
-  trackVisibility(revisions.closest(".ledger"), (value) => {
-    visible = value;
-  });
-  show(current, false);
-  window.setInterval(() => {
-    if (motion.paused || !visible) return;
-    show((current + 1) % REVISIONS.length);
-  }, 4300);
+  const current = REVISIONS[REVISIONS.length - 1];
+  definition.textContent = current.definition;
+  uses.textContent = `${current.uses} uses`;
+  if (timelineUses) timelineUses.textContent = `${current.uses} uses`;
+  token.textContent = current.token;
 }
 
 const MAP_STEPS = [
@@ -321,13 +217,24 @@ const MAP_STEPS = [
   { cols: 4, rows: 4, label: "4 × 4 · sixteen words" },
 ];
 
+const MAP_WORDS = [
+  "safe", "trace", "handoff", "scope", "backlog", "tunnel", "context", "consent",
+  "consensus", "memory", "meaning", "promise", "review", "ship", "collate", "surface",
+  "sense", "use", "time", "judgment", "agent", "human", "evidence", "tone",
+  "tempo", "trust", "signal", "noise", "shape", "drift", "pass", "read",
+  "write", "keep", "revise", "draft", "hold", "span", "guard", "landing",
+  "circle", "open", "close", "narrow", "broad", "plain", "strange", "keep",
+  "ask", "answer", "wait", "move", "settle", "begin", "again", "near",
+  "far", "shared", "private", "common", "own", "other", "same", "new",
+];
+
 const MAP_PALETTE = {
-  text: "rgba(244, 237, 228, 1)",
-  textSoft: "rgba(244, 237, 228, 0.72)",
-  line: "rgba(244, 237, 228, 0.14)",
-  lineStrong: "rgba(244, 237, 228, 0.24)",
-  plate: "rgba(5, 4, 9, 0.42)",
-  highlight: ["rgba(255, 122, 69, 0.46)", "rgba(155, 107, 255, 0.44)", "rgba(62, 224, 200, 0.38)"],
+  text: "rgba(244, 241, 234, 1)",
+  textSoft: "rgba(244, 241, 234, 0.68)",
+  line: "rgba(244, 241, 234, 0.13)",
+  lineStrong: "rgba(244, 241, 234, 0.22)",
+  plate: "rgba(8, 9, 10, 0.5)",
+  highlight: ["rgba(255, 122, 69, 0.42)", "rgba(155, 107, 255, 0.4)", "rgba(62, 224, 200, 0.34)"],
 };
 
 function drawPlate(ctx, width, height, cols, rows, highlights, offset = 0) {
@@ -364,7 +271,7 @@ function drawPlate(ctx, width, height, cols, rows, highlights, offset = 0) {
       if (highlighted) {
         ctx.fillStyle = MAP_PALETTE.highlight[index % MAP_PALETTE.highlight.length];
       } else {
-        ctx.fillStyle = index % 4 === 0 ? "rgba(244, 237, 228, 0.025)" : "transparent";
+        ctx.fillStyle = index % 4 === 0 ? "rgba(244, 241, 234, 0.025)" : "transparent";
       }
       ctx.fillRect(x, y, cellW, cellH);
 
@@ -377,9 +284,9 @@ function drawPlate(ctx, width, height, cols, rows, highlights, offset = 0) {
       ctx.lineTo(x + cellW, y + cellH);
       ctx.stroke();
 
-      ctx.fillStyle = highlighted ? "rgba(244, 237, 228, 0.92)" : "rgba(244, 237, 228, 0.30)";
+      ctx.fillStyle = highlighted ? "rgba(244, 241, 234, 0.92)" : "rgba(244, 241, 234, 0.28)";
       ctx.beginPath();
-      ctx.arc(x + cellW / 2, y + cellH * 0.25, 1.7, 0, Math.PI * 2);
+      ctx.arc(x + cellW / 2, y + cellH * 0.25, 1.6, 0, Math.PI * 2);
       ctx.fill();
 
       let fontSize = Math.max(9, Math.min(20, cellW * 0.26));
@@ -432,119 +339,13 @@ function setupMapDemo() {
   }, 2600);
 }
 
-const MESH_MODES = {
-  private: {
-    label: "private context",
-    status: "no shared event",
-    steps: [
-      { lane: "you", actor: "you · request", text: "“Make the migration safe.”", seq: "", atlas: 0, other: 0 },
-      { lane: "atlas", actor: "atlas · private note", text: "safe = reversible", seq: "", atlas: 0, other: 0 },
-      { lane: "other", actor: "other · private note", text: "safe = no data loss", seq: "", atlas: 0, other: 0 },
-    ],
-  },
-  recorded: {
-    label: "language feed",
-    status: "synced",
-    steps: [
-      { lane: "you", actor: "you · request", text: "“Make the migration safe.”", seq: "", atlas: 0, other: 0 },
-      { lane: "atlas", actor: "atlas · sense.created", text: "safe — reversible", seq: "412", atlas: 412, other: 0 },
-      { lane: "other", actor: "other · write", text: "409 language_sync_required — cursor 0, latest 412", seq: "", atlas: 412, other: 0, gate: true },
-      { lane: "other", actor: "other · sync", text: "reads the delta; sees reversible", seq: "412", atlas: 412, other: 412 },
-      { lane: "other", actor: "other · act.challenge", text: "“Reversible, or no data loss?”", seq: "413", atlas: 412, other: 413 },
-      { lane: "atlas", actor: "atlas · act.confirm", text: "“Both. Reversible and no data loss.”", seq: "414", atlas: 414, other: 413 },
-    ],
-  },
-};
-
-function setupMeshDemo() {
-  const shell = document.getElementById("mesh-shell");
-  const events = document.getElementById("feed-events");
-  const status = document.getElementById("feed-status");
-  const feedLabel = document.getElementById("feed-label");
-  const cursorAtlas = document.getElementById("cursor-atlas");
-  const cursorOther = document.getElementById("cursor-other");
-  if (!shell || !events || !status || !feedLabel || !cursorAtlas || !cursorOther) return;
-
-  const buttons = Array.from(document.querySelectorAll("[data-mesh-mode]"));
-  const laneEls = new Map(
-    Array.from(document.querySelectorAll(".lane")).map((lane) => [lane.dataset.lane, lane]),
-  );
-  let mode = "recorded";
-  let index = 0;
-  let visible = true;
-  trackVisibility(shell, (value) => {
-    visible = value;
-  });
-
-  const render = () => {
-    const model = MESH_MODES[mode];
-    const lastStep = motion.paused ? model.steps.length - 1 : index;
-    const upto = Math.min(lastStep + 1, model.steps.length);
-    const current = model.steps[upto - 1];
-
-    events.replaceChildren();
-    model.steps.slice(0, upto).forEach((item) => {
-      const row = element("li", `feed-event${item.gate ? " is-gate" : ""}`);
-      row.append(
-        element("span", "event-seq", item.seq ? `#${item.seq}` : "—"),
-        element(
-          "span",
-          "event-body",
-        ),
-      );
-      const body = row.lastElementChild;
-      body.append(
-        element("span", "event-actor", item.actor),
-        element("span", "event-text", item.text),
-      );
-      events.append(row);
-    });
-
-    cursorAtlas.textContent = `cursor ${current.atlas}`;
-    cursorOther.textContent = `cursor ${current.other}`;
-    feedLabel.textContent = model.label;
-    status.textContent = mode === "private" ? model.status : current.gate ? "blocked" : model.status;
-    status.classList.toggle("is-blocked", mode === "private" || Boolean(current.gate));
-    shell.dataset.mode = mode;
-
-    laneEls.forEach((lane, key) => {
-      lane.classList.toggle("is-active", key === current.lane);
-      lane.classList.toggle("is-blocked", Boolean(current.gate) && key === current.lane);
-    });
-
-    buttons.forEach((button) => {
-      button.setAttribute("aria-pressed", String(button.dataset.meshMode === mode));
-    });
-  };
-
-  buttons.forEach((button) => {
-    button.addEventListener("click", () => {
-      const next = button.dataset.meshMode;
-      if (next === mode) return;
-      mode = next;
-      index = 0;
-      render();
-    });
-  });
-
-  render();
-  window.setInterval(() => {
-    if (motion.paused || !visible) return;
-    const steps = MESH_MODES[mode].steps.length;
-    index = (index + 1) % steps;
-    render();
-  }, 2500);
-}
-
 function init() {
   setupMotion();
   setupNav();
   setupCopy();
-  setupHeroField();
-  setupHeroMeanings();
+  setupTwoRuns();
   setupWordDemo();
   setupMapDemo();
-  setupMeshDemo();
 }
 
 if (document.readyState === "loading") {
