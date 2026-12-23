@@ -3166,15 +3166,17 @@ async function renderBridge() {
   const token = state.renderToken;
   view.replaceChildren(pageSkeleton());
   try {
-    const [status, me, credentials] = await Promise.all([
+    const [status, me, credentials, languageAgents] = await Promise.all([
       apiFetch("/status"),
       apiFetch("/me"),
       apiFetch(`/credentials?owner=${encodeURIComponent(state.owner)}`),
+      apiFetch(`/language/agents?owner=${encodeURIComponent(state.owner)}`),
     ]);
     if (token !== state.renderToken) return;
     state.status = status;
     state.me = me;
     state.bridge.credentials = credentials.credentials || [];
+    state.bridge.agents = languageAgents.agents || [];
     updateChrome();
     view.replaceChildren(buildBridgePage());
   } catch (error) {
@@ -3222,6 +3224,30 @@ atwintology skill`;
     providerRow("Access", state.health?.auth_required ? "token required" : "loopback open")
   );
   const credentials = state.bridge.credentials || [];
+  const language = state.status?.language || {};
+  const languageAgents = state.bridge.agents || [];
+  const languageRows = h("div", { class: "credential-list" });
+  if (!languageAgents.length) {
+    languageRows.append(
+      h("p", { class: "field-note", text: "No agent has acknowledged the language feed yet." })
+    );
+  }
+  for (const agent of languageAgents) {
+    languageRows.append(
+      h(
+        "div",
+        { class: "credential" },
+        h(
+          "div",
+          { class: "credential-name" },
+          h("strong", { text: `${agent.kind === "agent" ? "Agent" : agent.kind || "Client"} · ${agent.model || agent.label || agent.client_id}` }),
+          h("span", {
+            text: `${agent.client_id} · cursor ${numeric(agent.cursor)} · ${agent.lag ? `${numeric(agent.lag)} behind` : "in sync"} · seen ${formatAge(Math.max(0, Date.now() - agent.last_seen_at))} ago`,
+          })
+        )
+      )
+    );
+  }
   const credentialList = h("div", { class: "credential-list" });
   if (!credentials.length) {
     credentialList.append(h("p", { class: "field-note", text: "No credentials issued for this owner." }));
@@ -3366,6 +3392,38 @@ atwintology skill`;
       h("p", {
         class: "bridge-note",
         text: "Run `atwintology worker`, or start the service with `atwintology serve --worker`. Failed items stay in the error column and can be retried with `atwintology worker --retry-errors`.",
+      })
+    ),
+    h(
+      "section",
+      { class: "panel bridge-card" },
+      h("h2", { text: "Agent mesh" }),
+      h("p", {
+        text: "Agents receive each other's language changes as cursor deltas and answer with typed acts. A private vocabulary outside this feed is a tunnel; the shared feed is the update.",
+      }),
+      h(
+        "div",
+        { class: "provider-row" },
+        h("span", { class: "provider-name", text: "Feed cursor" }),
+        h("span", { class: "provider-value", text: numeric(language.latest_cursor || 0) })
+      ),
+      h(
+        "div",
+        { class: "provider-row" },
+        h("span", { class: "provider-name", text: "Events / acts" }),
+        h("span", { class: "provider-value", text: `${numeric(language.event_count || 0)} / ${numeric(language.act_count || 0)}` })
+      ),
+      h(
+        "div",
+        { class: "provider-row" },
+        h("span", { class: "provider-name", text: "Sync gate" }),
+        h("span", { class: "provider-value", text: language.sync_required ? `strict · max lag ${numeric(language.max_lag || 0)}` : "off" })
+      ),
+      h("h3", { class: "bridge-subhead", text: "Agent instances" }),
+      languageRows,
+      h("p", {
+        class: "bridge-note",
+        text: "Before each write an agent reads `/api/v1/language/updates`, acknowledges the cursor, and sends `X-Atwin-Agent-Id`. A stale agent receives 409 language_sync_required. Agents talk with `/api/v1/language/act`; every act is a grounded, typed event in this feed.",
       })
     ),
     h(
