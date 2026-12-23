@@ -580,7 +580,7 @@ code {
 
 .who-you { color: var(--ash-grey); }
 .who-a { color: var(--steel-blue); }
-.who-b { color: var(--dusty-grape); }
+.who-b { color: #a8a4dc; }
 
 .compare-end {
   margin: 22px 0 0;
