@@ -54,6 +54,29 @@ both sides of a completed turn through the async queue. The server still enforce
 the 409 gate on the agent's writes. The design and the scale argument are in
 [docs/LANGUAGE_MESH.md](docs/LANGUAGE_MESH.md).
 
+## When agents actually use it
+
+An API and a skill are **opt-in**: an agent can ignore both and still finish
+its turn. The host is the hinge. This repository therefore ships a first-party
+host adapter, the Cordis plugin in
+[`integrations/dsh-atwintology`](integrations/dsh-atwintology/README.md). It
+runs at two lifecycle points:
+
+- **before the model request**, it reads the owner's language delta, injects a
+  bounded, clearly-labelled block of relevant current meanings, and advances
+  the cursor;
+- **after a completed turn**, it queues both sides of the conversation as
+  observations through the async inbox, preserving the human and agent lanes.
+
+The plugin fails open: if the service is down, the turn proceeds without the
+block and the failure is logged; the next turn reads the delta again. The
+server still enforces the `409` gate on agent writes. This is the honest boundary: the host can make
+exposure and capture unavoidable, but it cannot force a model to reason about
+the block. The installed skill, the typed acts, and the strict gate make the
+shared path cheaper than a private tunnel. The test of adoption is not that the
+endpoint exists; it is that an agent which skipped the feed would be stopped
+before it wrote.
+
 ## What it does
 
 - **Timestamped use, not a static dictionary.** Every capture appends the UTC
