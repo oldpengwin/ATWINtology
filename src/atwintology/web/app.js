@@ -108,6 +108,17 @@ function formatDate(ms) {
   }).format(new Date(Number(ms)));
 }
 
+function formatDay(day) {
+  if (!day) return "";
+  const parsed = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return String(day);
+  return new Intl.DateTimeFormat(undefined, {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(parsed);
+}
+
 function formatTime(ms) {
   if (!ms) return "—";
   return new Intl.DateTimeFormat(undefined, {
@@ -759,6 +770,28 @@ function sparkline(points, width = 86, height = 26) {
   linePath.setAttribute("d", line);
   svg.append(areaPath, linePath);
   return svg;
+}
+
+function timelineFigure(points) {
+  const days = points || [];
+  const total = days.reduce((sum, point) => sum + Number(point.count || 0), 0);
+  const peak = days.reduce((best, point) => Math.max(best, Number(point.count || 0)), 0);
+  const start = days.length ? formatDay(days[0].day) : "";
+  const end = days.length ? formatDay(days[days.length - 1].day) : "";
+  const svg = sparkline(days, 430, 68);
+  svg.setAttribute("class", "spark timeline-spark");
+  const summary = `${numeric(total)} use${total === 1 ? "" : "s"} over ${days.length} days. Peak ${numeric(peak)} in one day.`;
+  return h(
+    "figure",
+    {
+      class: "timeline-chart",
+      role: "img",
+      "aria-label": `Use timeline from ${start} to ${end}: ${summary}`,
+    },
+    h("div", { class: "timeline-axis" }, h("span", { text: start }), h("span", { text: end })),
+    svg,
+    h("figcaption", { class: "field-note", text: summary })
+  );
 }
 
 function codeBlock(text) {
@@ -2379,15 +2412,21 @@ function buildSheet(data) {
         h("span", {
           text: token?.truncated ? `${numeric(token.total)} uses total` : `${numeric(token?.total || 0)} uses total`,
         })
-      ),
-      h(
-        "div",
-        { class: "spark-row" },
-        h("span", { class: "meta-label", text: "Last 30 days" }),
-        sparkline(data.activity?.spark, 160, 32)
       )
     )
   );
+
+  const timelinePoints = data.activity?.spark || data.spark || [];
+  if (timelinePoints.length) {
+    nodes.push(
+      h(
+        "section",
+        { class: "sheet-section" },
+        h("h3", { text: "Use timeline" }),
+        timelineFigure(timelinePoints)
+      )
+    );
+  }
 
   const history = h("div", { class: "revision-list" });
   const revisions = primary?.revisions || [];
@@ -2422,6 +2461,47 @@ function buildSheet(data) {
     )
   );
 
+  const pragmatics = data.pragmatics || {};
+  const pragmaLines = [];
+  const pragmaLine = (label, items, render) => {
+    if (!items?.length) return;
+    pragmaLines.push(
+      h(
+        "div",
+        { class: "pragma-row" },
+        h("span", { class: "meta-label", text: label }),
+        h(
+          "div",
+          { class: "sense-meta" },
+          ...items.map((item) => h("span", { class: "chip", text: render(item) }))
+        )
+      )
+    );
+  };
+  pragmaLine("Role", pragmatics.roles, (item) => `${item.role} · ${numeric(item.uses)}`);
+  pragmaLine("Source", pragmatics.sources, (item) => `${item.source} · ${numeric(item.uses)}`);
+  pragmaLine("Author", pragmatics.authors, (item) => {
+    const name =
+      item.author_kind === "agent"
+        ? item.author_name || item.model || "Agent"
+        : item.author_name || "Human";
+    return `${name} · ${numeric(item.uses)}`;
+  });
+  if (pragmaLines.length) {
+    nodes.push(
+      h(
+        "section",
+        { class: "sheet-section" },
+        h("h3", { text: "Pragmatics" }),
+        h("p", {
+          class: "field-note",
+          text: "Speaker role, observation source, and author distribution from the stored occurrences.",
+        }),
+        h("div", { class: "pragma-list" }, ...pragmaLines)
+      )
+    );
+  }
+
   const evidence = h("div", { class: "evidence-list" });
   const occurrences = data.occurrences || [];
   if (!occurrences.length) {
@@ -2454,19 +2534,27 @@ function buildSheet(data) {
     )
   );
 
-  if (data.variants?.length) {
+  if (data.variants?.length || data.stem) {
     nodes.push(
       h(
         "section",
         { class: "sheet-section" },
-        h("h3", { text: "Word forms" }),
-        h(
-          "div",
-          { class: "sense-meta" },
-          ...data.variants.map((variant) =>
-            h("span", { class: "chip", text: `${variant.surface} · ${numeric(variant.count)}` })
-          )
-        )
+        h("h3", { text: "Morphology" }),
+        h("p", {
+          class: "field-note",
+          text: data.stem
+            ? `Stem hint: ${data.stem}. Observed spellings are below; related forms share this hint.`
+            : "Observed spellings for this term.",
+        }),
+        data.variants?.length
+          ? h(
+              "div",
+              { class: "sense-meta" },
+              ...data.variants.map((variant) =>
+                h("span", { class: "chip", text: `${variant.surface} · ${numeric(variant.count)}` })
+              )
+            )
+          : null
       )
     );
   }
@@ -2532,7 +2620,7 @@ function buildSheet(data) {
       h(
         "section",
         { class: "sheet-section" },
-        h("h3", { text: "Nearby in the lexicon" }),
+        h("h3", { text: "Related forms" }),
         related
       )
     );

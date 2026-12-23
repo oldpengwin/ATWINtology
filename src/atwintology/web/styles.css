@@ -2360,6 +2360,47 @@ select:focus {
   margin-top: 10px;
 }
 
+.timeline-chart {
+  margin: 14px 0 0;
+}
+
+.timeline-chart .timeline-spark {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 8px 0 4px;
+}
+
+.timeline-axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+}
+
+.timeline-chart figcaption {
+  margin-top: 2px;
+}
+
+.pragma-list {
+  display: grid;
+  gap: 9px;
+  margin-top: 10px;
+}
+
+.pragma-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.pragma-row .sense-meta {
+  margin-top: 0;
+}
+
 .revision-list {
   display: flex;
   flex-direction: column;

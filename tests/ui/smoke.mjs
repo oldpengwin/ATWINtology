@@ -78,6 +78,12 @@ async function main() {
     assert.equal((await page.locator("#sheet-term").textContent()).trim(), "rigorous");
     assert.ok((await page.locator(".token-box").textContent()).trim().length > 20);
     assert.ok((await page.locator(".sheet-body .revision-meta").count()) > 0);
+    await page.getByRole("heading", { name: "Use timeline" }).waitFor();
+    assert.ok(await page.locator(".timeline-chart").isVisible());
+    assert.ok(await page.getByRole("heading", { name: "Pragmatics" }).isVisible());
+    assert.ok(await page.getByRole("heading", { name: "Morphology" }).isVisible());
+    assert.ok(await page.getByText(/Stem hint:/).isVisible());
+    assert.ok((await page.locator(".pragma-row").count()) >= 2);
     await page.locator("#sheet-definition").fill("a strict, repeatable check of a change");
     const saveDefinition = page.waitForResponse((response) =>
       response.url().includes("/api/v1/define")
@@ -96,6 +102,10 @@ async function main() {
     );
     assert.ok(afterDefinition.senses[0].revisions.length > 1);
     await screenshot(page, "02-word.png");
+    await page.getByRole("heading", { name: "Pragmatics" }).scrollIntoViewIfNeeded();
+    await screenshot(page, "02b-word-pragmatics.png");
+    await page.getByRole("heading", { name: "Morphology" }).scrollIntoViewIfNeeded();
+    await screenshot(page, "02c-word-morphology.png");
     await page.getByRole("button", { name: "Close word ledger" }).click();
 
     await page.getByRole("link", { name: "Map", exact: true }).click();
