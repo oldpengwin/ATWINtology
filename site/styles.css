@@ -43,34 +43,35 @@
 }
 
 :root {
-  /* Ponytail-inspired warm obsidian + warm cream + holographic cyan/lavender/pink */
-  --bg: #070606;
-  --surface: #0e0d0c;
-  --surface-2: #151412;
-  --bone: #efe9dd;
-  --bone-muted: #e6dfd2;
-  --ink-dark: #0e0d0c;
-  --ink-dark-2: #4a453d;
-  --ink-dark-3: #5d574e;
+  /* Deep obsidian-violet + electric purple (Concord/Ponytail) + crisp cyan */
+  --bg: #07060a;
+  --surface: #0e0c14;
+  --surface-2: #161321;
+  --bone: #f2eef7;
+  --bone-muted: #e8e2f0;
+  --ink-dark: #0e0c14;
+  --ink-dark-2: #464054;
+  --ink-dark-3: #5b546b;
   --ink: #efe9dd;
-  --soft: #cfc8ba;
-  --muted: #9a9284;
-  --faint: #8a8275;
-  --line: rgba(239, 233, 221, 0.11);
-  --line-soft: rgba(239, 233, 221, 0.065);
-  --line-bone: rgba(14, 13, 12, 0.14);
-  --line-bone-soft: rgba(14, 13, 12, 0.08);
+  --soft: #cbc4d4;
+  --muted: #988fa8;
+  --faint: #847b96;
+  --line: rgba(167, 139, 250, 0.16);
+  --line-soft: rgba(167, 139, 250, 0.09);
+  --line-bone: rgba(14, 12, 20, 0.14);
+  --line-bone-soft: rgba(14, 12, 20, 0.08);
 
-  /* Brand holographic accent (zero orange) */
+  /* Brand purple + cyan + orchid (zero orange) */
+  --purple: #8b5cf6;
   --cyan: #7fe3f5;
   --cyan-ink: #0e5a68;
-  --lav: #b49cff;
-  --lav-ink: #47329c;
-  --pink: #ff9fd8;
-  --pink-ink: #8a205c;
-  --rose: #ff6b8b;
+  --lav: #a78bfa;
+  --lav-ink: #4c2db8;
+  --pink: #e879f9;
+  --pink-ink: #7e22ce;
+  --rose: #fb7185;
   --rose-ink: #9c1a3a;
-  --holo: linear-gradient(120deg, #7fe3f5 0%, #b49cff 50%, #ff9fd8 100%);
+  --holo: linear-gradient(120deg, #7fe3f5 0%, #8b5cf6 50%, #e879f9 100%);
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --sans: "Public Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -612,6 +613,47 @@ code {
   transition: transform 280ms var(--ease-out);
 }
 
+/* Live Dual-World Narrative Canvas Stage */
+.narrative-stage-wrap {
+  position: relative;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: radial-gradient(ellipse 60% 100% at 75% 50%, rgba(139, 92, 246, 0.12) 0%, rgba(14, 12, 20, 0.96) 72%);
+  overflow: hidden;
+}
+
+.narrative-stage {
+  display: block;
+  width: 100%;
+  height: 184px;
+}
+
+.stage-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line-soft);
+  background: rgba(7, 6, 10, 0.78);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.stage-label-left {
+  color: var(--rose);
+}
+
+.stage-label-mid {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.stage-label-right {
+  color: var(--cyan);
+}
+
 .two-runs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1090,8 +1132,76 @@ code {
 }
 
 /* --------------------------------------------------------------------------
-   02 Protocol (3 Steps)
+   02 Protocol (3 Steps + Live Signal Flow)
    -------------------------------------------------------------------------- */
+
+.protocol-flow {
+  display: grid;
+  grid-template-columns: auto minmax(32px, 1fr) auto minmax(32px, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding: 12px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(139, 92, 246, 0.05);
+}
+
+.flow-node {
+  color: var(--lav);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.flow-node.is-gate {
+  color: var(--rose);
+}
+
+.flow-node.is-cyan {
+  color: var(--cyan);
+}
+
+.flow-track {
+  position: relative;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.flow-pulse {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 38%;
+  height: 100%;
+  background: var(--holo);
+  transform: translateX(-100%);
+  animation: signalSweep 2.4s var(--ease-out) infinite;
+}
+
+.flow-pulse.is-delayed {
+  animation-delay: 1.2s;
+}
+
+@keyframes signalSweep {
+  0% {
+    transform: translateX(-110%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(280%);
+    opacity: 0;
+  }
+}
 
 .steps-grid {
   display: grid;
@@ -1748,6 +1858,16 @@ code {
 
   .nav-toggle {
     display: inline-grid;
+  }
+
+  .protocol-flow {
+    display: none;
+  }
+
+  .stage-labels {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
   }
 }
 

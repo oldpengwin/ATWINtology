@@ -98,6 +98,15 @@
             <span class="runs-progress-fill" id="runs-progress-fill"></span>
           </div>
 
+          <div class="narrative-stage-wrap" aria-hidden="true">
+            <canvas class="narrative-stage" id="narrative-stage"></canvas>
+            <div class="stage-labels">
+              <span class="stage-label-left">private drift · collision</span>
+              <span class="stage-label-mid" id="stage-status-label">step 1 · human defines safe</span>
+              <span class="stage-label-right">409 gate · shared consensus</span>
+            </div>
+          </div>
+
           <div class="two-runs">
             <!-- LEFT: WITHOUT -->
             <article class="run run-without" data-run-panel="without" aria-labelledby="run-without-title">
@@ -269,6 +278,14 @@
           <p class="section-sub">Agents ignore passive docs and wikis. ATWINtology puts the confirmed definition in the prompt path and refuses writes from stale cursors at the server boundary.</p>
         </header>
 
+        <div class="protocol-flow" aria-hidden="true">
+          <span class="flow-node">01 · delta injected</span>
+          <span class="flow-track"><span class="flow-pulse"></span></span>
+          <span class="flow-node is-gate">02 · 409 gate check (23 µs)</span>
+          <span class="flow-track"><span class="flow-pulse is-delayed"></span></span>
+          <span class="flow-node is-cyan">03 · confirmed in human lane</span>
+        </div>
+
         <div class="steps-grid">
           <article class="step-card">
             <div class="step-card-head">
@@ -364,6 +381,7 @@
             <header class="panel-head">
               <span>Semantic plate</span>
               <div class="plate-controls" role="group" aria-label="Grid size">
+                <button class="plate-size-btn" type="button" id="plate-auto-btn" aria-pressed="true" title="Toggle auto-grow">Auto</button>
                 <button class="plate-size-btn" type="button" data-plate-size="0">1×1</button>
                 <button class="plate-size-btn" type="button" data-plate-size="2">2×2</button>
                 <button class="plate-size-btn is-active" type="button" data-plate-size="4">3×3</button>
