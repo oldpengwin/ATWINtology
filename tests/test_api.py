@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
 import threading
 from contextlib import contextmanager
 
 import pytest
 
-from atwintology.api import ApiServer
+from atwintology.api import ApiServer, _same_host
 from atwintology.worker import LexiconWorker
 from conftest import FakeChat, FakeEmbedder, make_runtime
 
@@ -211,6 +212,47 @@ def test_batch_reports_per_item_errors(fake_runtime):
         assert len(payload["results"]) == 3
         assert [item["ok"] for item in payload["results"]] == [True, False, True]
         assert payload["results"][1]["error"]["code"] == "invalid_request"
+
+
+def test_same_host_requires_the_default_port_and_scheme():
+    assert _same_host("http://127.0.0.1:8755", "127.0.0.1:8755")
+    assert not _same_host("http://127.0.0.1", "127.0.0.1:8755")
+    assert not _same_host("http://127.0.0.1:80", "127.0.0.1:8755")
+    assert not _same_host("https://127.0.0.1:8755", "127.0.0.1:8755")
+
+
+def test_early_origin_rejection_closes_the_socket_without_parsing_the_body(fake_runtime):
+    with serve(fake_runtime) as port:
+        host = f"127.0.0.1:{port}"
+        inner_body = b'{"owner":"alice","text":"must-not-land"}'
+        smuggled = (
+            b"POST /api/v1/ingest HTTP/1.1\r\n"
+            b"Host: " + host.encode() + b"\r\n"
+            b"Origin: http://" + host.encode() + b"\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: " + str(len(inner_body)).encode() + b"\r\n"
+            b"Connection: close\r\n\r\n" + inner_body
+        )
+        outer = (
+            b"POST /api/v1/ingest HTTP/1.1\r\n"
+            b"Host: " + host.encode() + b"\r\n"
+            b"Origin: https://evil.example\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: " + str(len(smuggled)).encode() + b"\r\n"
+            b"Connection: keep-alive\r\n\r\n" + smuggled
+        )
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+            client.sendall(outer)
+            chunks = []
+            while True:
+                chunk = client.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        response = b"".join(chunks)
+        assert b"403" in response
+        assert b"201" not in response
+        assert b"must-not-land" not in response
 
 
 def test_csrf_host_and_content_guards(fake_runtime):

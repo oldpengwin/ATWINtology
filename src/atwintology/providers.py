@@ -60,6 +60,16 @@ class _EndpointFailure(Exception):
         self.retryable = retryable
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """A model gateway must not move the request (and its Authorization) to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+_OPENER = urllib.request.build_opener(_RefuseRedirects)
+
+
 def _read_json(
     url: str,
     *,
@@ -78,7 +88,7 @@ def _read_json(
         request_headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, data=data, headers=request_headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         retryable = exc.code == 429 or exc.code >= 500

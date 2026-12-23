@@ -152,7 +152,7 @@ class ApiHandler(BaseHTTPRequestHandler):
         if origin in runtime.config.allowed_origins:
             return True
         host_header = self.headers.get("Host", "")
-        return _same_host(origin, host_header)
+        return _same_host(origin, host_header, scheme="http")
 
     def _same_origin_for_write(self) -> bool:
         origin = self.headers.get("Origin")
@@ -160,7 +160,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             return True
         runtime = self._runtime()
         return origin in runtime.config.allowed_origins or _same_host(
-            origin, self.headers.get("Host", "")
+            origin, self.headers.get("Host", ""), scheme="http"
         )
 
     def _agent_client(self) -> str | None:
@@ -185,6 +185,15 @@ class ApiHandler(BaseHTTPRequestHandler):
         if runtime.config.token:
             raise AuthError("Authentication is required")
         return None
+
+    def _has_declared_body(self) -> bool:
+        length_header = self.headers.get("Content-Length")
+        if length_header is None:
+            return False
+        try:
+            return int(length_header) > 0
+        except ValueError:
+            return True
 
     def _enforce_origin(self) -> None:
         if self.command in {"POST", "DELETE"} and not self._same_origin_for_write():
@@ -216,6 +225,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                 hint=f"The limit is {limit} bytes.",
             )
         raw = self.rfile.read(length)
+        self._body_consumed = True
         if len(raw) != length:
             raise ValidationError("Request body ended early")
         try:
@@ -236,6 +246,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
         except AtwintologyError as error:
+            if self._has_declared_body():
+                self.close_connection = True
             self._send_error_json(error)
 
     def do_GET(self) -> None:
@@ -251,6 +263,10 @@ class ApiHandler(BaseHTTPRequestHandler):
         runtime = self._runtime()
         started = time.monotonic()
         status = 500
+        # An error raised before _read_json leaves the declared body on the
+        # socket. Under HTTP/1.1 keep-alive the bytes would be parsed as the
+        # next request; close instead of attempting to resynchronise.
+        self._body_consumed = False
         try:
             if not self._host_allowed():
                 raise ForbiddenError("This host is not allowed")
@@ -265,6 +281,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             else:
                 raise NotFoundError("Route not found")
         except AtwintologyError as error:
+            if not self._body_consumed and self._has_declared_body():
+                self.close_connection = True
             self._send_error_json(error)
             status = error.status
         except (ConnectionResetError, BrokenPipeError):
@@ -756,11 +774,13 @@ def make_server(runtime: Runtime) -> ApiServer:
 # -- pure helpers ---------------------------------------------------------------
 
 
-def _same_host(origin: str, host_header: str) -> bool:
+def _same_host(origin: str, host_header: str, scheme: str = "http") -> bool:
     if not origin or not host_header:
         return False
     try:
         parsed = urlsplit(origin)
+        if parsed.scheme.lower() != scheme.lower():
+            return False
         origin_host = (parsed.hostname or "").lower()
         origin_port = parsed.port
         host_parts = urlsplit(f"//{host_header}")
@@ -770,7 +790,8 @@ def _same_host(origin: str, host_header: str) -> bool:
         return False
     if origin_host != host:
         return False
-    if origin_port is not None and host_port is not None and origin_port != host_port:
+    default_port = 443 if scheme.lower() == "https" else 80
+    if (origin_port or default_port) != (host_port or default_port):
         return False
     return True
 
