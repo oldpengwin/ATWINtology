@@ -455,7 +455,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                     raise ForbiddenError("This credential belongs to another owner")
             data = runtime.service.list_credentials(owner)
             if principal is not None and not principal.is_master:
-                data = [item for item in data if item["id"] != principal.credential_id]
+                data = [item for item in data if item["id"] == principal.credential_id]
             self._send_json(200, {"credentials": data})
             return 200
         raise NotFoundError("Route not found")
@@ -772,9 +772,15 @@ def _prepare_define(body: dict[str, Any], principal: Principal | None) -> dict[s
         if principal.owner_id != str(owner).strip().lower():
             raise ForbiddenError("This credential belongs to another owner")
         if principal.kind == "agent":
+            if body.get("scope") not in (None, "", "agent"):
+                raise ForbiddenError("An agent credential cannot write the human lane")
+            if model not in (None, "", principal.model):
+                raise ForbiddenError("An agent credential cannot write another model's lane")
             scope = "agent"
             model = principal.model
         elif principal.kind == "human":
+            if body.get("scope") not in (None, "", "human"):
+                raise ForbiddenError("A human credential cannot write an agent lane")
             if model not in (None, ""):
                 raise ForbiddenError("A human credential cannot name a model")
             scope = "human"

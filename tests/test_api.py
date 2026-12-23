@@ -1,0 +1,359 @@
+from __future__ import annotations
+
+import http.client
+import json
+import threading
+from contextlib import contextmanager
+
+import pytest
+
+from atwintology.api import ApiServer
+from conftest import FakeChat, FakeEmbedder, make_runtime
+
+
+@contextmanager
+def serve(runtime):
+    server = ApiServer(runtime, ("127.0.0.1", 0))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def request(port, method, path, *, body=None, headers=None, raw=None):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    hdrs = dict(headers or {})
+    if raw is not None:
+        data = raw
+    elif body is not None:
+        data = json.dumps(body).encode("utf-8")
+        hdrs.setdefault("Content-Type", "application/json")
+    else:
+        data = None
+    connection.request(method, path, body=data, headers=hdrs)
+    response = connection.getresponse()
+    payload = response.read()
+    connection.close()
+    parsed = None
+    if payload:
+        try:
+            parsed = json.loads(payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            parsed = None
+    return response.status, dict(response.getheaders()), parsed, payload
+
+
+def test_health_static_and_basic_flow(fake_runtime):
+    with serve(fake_runtime) as port:
+        status, headers, payload, _ = request(port, "GET", "/")
+        assert status == 200
+        assert "Content-Security-Policy" in headers
+        status, _, payload, _ = request(port, "GET", "/api/v1/health")
+        assert status == 200
+        assert payload["auth_required"] is False
+
+        status, _, payload, _ = request(
+            port,
+            "POST",
+            "/api/v1/ingest",
+            body={
+                "owner": "alice",
+                "text": "The rigorous review is useful.",
+                "definitions": [
+                    {"term": "rigorous", "definition": "thorough"},
+                    {"term": "review", "definition": "a second set of eyes"},
+                ],
+                "observed_at": "2027-01-15T08:00:00Z",
+            },
+        )
+        assert status == 201, payload
+        assert payload["observation_id"] == 1
+
+        status, _, payload, _ = request(
+            port,
+            "GET",
+            "/api/v1/term?owner=alice&scope=human&term=rigorous",
+        )
+        assert status == 200
+        assert payload["term"]
+        assert payload["senses"][0]["definition"] == "thorough"
+
+        status, _, payload, _ = request(
+            port,
+            "POST",
+            "/api/v1/define",
+            body={
+                "owner": "alice",
+                "term": "rigorous",
+                "definition": "thorough and verifiable",
+                "mode": "update",
+            },
+        )
+        assert status == 201
+        assert payload["changed"] is True
+
+        status, _, payload, _ = request(
+            port, "GET", "/api/v1/terms?owner=alice&scope=human&q=verifiable"
+        )
+        assert status == 200
+        assert payload["items"]
+        assert payload["items"][0]["norm"] == "rigorous"
+
+        status, _, payload, _ = request(
+            port, "GET", "/api/v1/overview?owner=alice&scope=human"
+        )
+        assert status == 200
+        assert payload["counts"]["terms"] >= 3
+        assert payload["observations"]
+
+        status, _, payload, _ = request(
+            port, "GET", "/api/v1/grid?owner=alice&scope=human"
+        )
+        assert status == 200
+        assert payload["count"] >= 3
+
+
+def test_batch_reports_per_item_errors(fake_runtime):
+    with serve(fake_runtime) as port:
+        status, _, payload, _ = request(
+            port,
+            "POST",
+            "/api/v1/ingest",
+            body={
+                "observations": [
+                    {"owner": "alice", "text": "first message"},
+                    {"owner": "Bad Owner", "text": "broken"},
+                    {"owner": "alice", "text": "second message"},
+                ]
+            },
+        )
+        assert status == 200
+        assert len(payload["results"]) == 3
+        assert [item["ok"] for item in payload["results"]] == [True, False, True]
+        assert payload["results"][1]["error"]["code"] == "invalid_request"
+
+
+def test_csrf_host_and_content_guards(fake_runtime):
+    with serve(fake_runtime) as port:
+        same = f"http://127.0.0.1:{port}"
+        status, _, _, _ = request(
+            port,
+            "POST",
+            "/api/v1/ingest",
+            body={"owner": "alice", "text": "nope"},
+            headers={"Origin": "https://evil.example"},
+        )
+        assert status == 403
+        status, _, _, _ = request(
+            port,
+            "POST",
+            "/api/v1/ingest",
+            body={"owner": "alice", "text": "allowed"},
+            headers={"Origin": same},
+        )
+        assert status == 201
+        status, _, _, _ = request(
+            port,
+            "GET",
+            "/api/v1/status",
+            headers={"Host": "evil.example"},
+        )
+        assert status == 403
+        status, _, payload, _ = request(
+            port,
+            "POST",
+            "/api/v1/ingest",
+            raw=b'{"owner":"alice","text":"x"}',
+            headers={"Content-Type": "text/plain"},
+        )
+        assert status == 400
+        assert payload["error"]["code"] == "invalid_request"
+        status, _, payload, _ = request(
+            port, "POST", "/api/v1/ingest", raw=b"not-json",
+            headers={"Content-Type": "application/json"},
+        )
+        assert status == 400
+        status, _, _, _ = request(port, "GET", "/api/v1/nope")
+        assert status == 404
+        status, _, _, _ = request(port, "GET", "/../etc/passwd")
+        assert status == 404
+
+
+def test_body_limit_returns_413(tmp_path):
+    runtime = make_runtime(tmp_path, max_body=16_384, embedder=FakeEmbedder(), chat=FakeChat())
+    try:
+        with serve(runtime) as port:
+            big = json.dumps({"owner": "alice", "text": "x" * 20_000})
+            status, _, payload, _ = request(
+                port,
+                "POST",
+                "/api/v1/ingest",
+                raw=big.encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            assert status == 413
+            assert payload["error"]["code"] == "payload_too_large"
+    finally:
+        runtime.close()
+
+
+def test_authenticated_mode_scopes_agents_and_master(tmp_path):
+    runtime = make_runtime(
+        tmp_path,
+        token="master-secret",
+        embedder=FakeEmbedder(),
+        chat=FakeChat(),
+    )
+    try:
+        runtime.service.create_owner("alice")
+        runtime.service.create_owner("bob")
+        identity = runtime.service.create_credential(
+            "alice", kind="agent", model="atlas-4b", label="test"
+        )
+        agent_token = identity["token"]
+        master = {"Authorization": "Bearer master-secret"}
+        agent = {"Authorization": f"Bearer {agent_token}"}
+        with serve(runtime) as port:
+            status, _, payload, _ = request(port, "GET", "/api/v1/health")
+            assert status == 200
+            assert payload["auth_required"] is True
+            status, _, _, _ = request(port, "GET", "/api/v1/owners")
+            assert status == 401
+            status, _, _, _ = request(port, "GET", "/api/v1/owners", headers=master)
+            assert status == 200
+            status, _, payload, _ = request(port, "GET", "/api/v1/owners", headers=agent)
+            assert status == 200
+            assert [item["id"] for item in payload["owners"]] == ["alice"]
+
+            status, _, _, _ = request(
+                port, "GET", "/api/v1/overview?owner=bob", headers=agent
+            )
+            assert status == 403
+            status, _, payload, _ = request(port, "GET", "/api/v1/status", headers=agent)
+            assert status == 200
+            assert payload["scope"] == "owner"
+            assert "config" not in payload
+            status, _, payload, _ = request(port, "GET", "/api/v1/me", headers=agent)
+            assert status == 200
+            assert payload["kind"] == "agent"
+            assert payload["owner_id"] == "alice"
+            status, _, payload, _ = request(
+                port, "GET", "/api/v1/credentials?owner=alice", headers=agent
+            )
+            assert status == 200
+            assert [item["id"] for item in payload["credentials"]] == [identity["id"]]
+
+            status, _, _, _ = request(
+                port,
+                "POST",
+                "/api/v1/ingest",
+                body={"owner": "alice", "text": "human spoof", "author_kind": "human"},
+                headers=agent,
+            )
+            assert status == 403
+            status, _, payload, _ = request(
+                port,
+                "POST",
+                "/api/v1/ingest",
+                body={"text": "The agent observes the world."},
+                headers=agent,
+            )
+            assert status == 201
+            assert payload["lexicon_id"] == "agent:alice:atlas-4b"
+            status, _, _, _ = request(
+                port,
+                "POST",
+                "/api/v1/ingest",
+                body={"text": "wrong lane", "model": "other-model"},
+                headers=agent,
+            )
+            assert status == 403
+            status, _, payload, _ = request(
+                port,
+                "POST",
+                "/api/v1/define",
+                body={"term": "rigorous", "definition": "thorough", "scope": "agent"},
+                headers=agent,
+            )
+            assert status == 201
+            status, _, _, _ = request(
+                port,
+                "POST",
+                "/api/v1/define",
+                body={"term": "rigorous", "definition": "human", "scope": "human"},
+                headers=agent,
+            )
+            assert status == 403
+            status, _, _, _ = request(
+                port, "POST", "/api/v1/credentials", body={"owner": "alice"}, headers=agent
+            )
+            assert status == 403
+            status, _, _, _ = request(
+                port,
+                "POST",
+                "/api/v1/translate",
+                body={
+                    "text": "rigorous",
+                    "source_owner": "alice",
+                    "target_owner": "bob",
+                },
+                headers=agent,
+            )
+            assert status == 403
+
+            status, _, credential_payload, _ = request(
+                port,
+                "POST",
+                "/api/v1/credentials",
+                body={"owner": "alice", "kind": "agent", "model": "other-model"},
+                headers=master,
+            )
+            assert status == 201
+            token = credential_payload["token"]
+            second = {"Authorization": f"Bearer {token}"}
+            status, _, payload, _ = request(port, "GET", "/api/v1/me", headers=second)
+            assert status == 200
+            assert payload["model"] == "other-model"
+            status, _, _, _ = request(
+                port,
+                "DELETE",
+                f"/api/v1/credentials/{credential_payload['id']}",
+                headers=master,
+            )
+            assert status == 200
+            status, _, _, _ = request(port, "GET", "/api/v1/me", headers=second)
+            assert status == 401
+            status, _, _, _ = request(port, "GET", "/api/v1/me", headers=agent)
+            assert status == 200
+            status, _, _, _ = request(port, "GET", "/api/v1/me", headers={"Authorization": "Bearer nope"})
+            assert status == 401
+    finally:
+        runtime.close()
+
+
+def test_master_can_cross_owner_translate(tmp_path):
+    runtime = make_runtime(tmp_path, token="master-secret", embedder=FakeEmbedder(), chat=FakeChat())
+    try:
+        runtime.service.define(owner="alice", term="gabagoo", definition="spawn twenty agents")
+        runtime.service.define(owner="bob", term="blorp", definition="spawn twenty agents")
+        master = {"Authorization": "Bearer master-secret"}
+        with serve(runtime) as port:
+            status, _, payload, _ = request(
+                port,
+                "POST",
+                "/api/v1/translate",
+                body={
+                    "text": "gabagoo",
+                    "source_owner": "alice",
+                    "target_owner": "bob",
+                },
+                headers=master,
+            )
+            assert status == 200
+            assert payload["output"] == "blorp"
+    finally:
+        runtime.close()
