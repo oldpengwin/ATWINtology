@@ -64,6 +64,20 @@ def _check_observation_source(principal: "Principal | None", source: str) -> Non
         raise ForbiddenError(
             "An agent credential cannot label an observation as manual, imported, or demo"
         )
+
+
+def _ensure_credential_active(conn: sqlite3.Connection, principal: "Principal | None") -> None:
+    """Recheck revocation inside the write transaction, not only at request/queue entry."""
+    if principal is None or principal.is_master or not principal.credential_id:
+        return
+    row = conn.execute(
+        "SELECT revoked_at FROM credentials WHERE id = ?",
+        (principal.credential_id,),
+    ).fetchone()
+    if row is None or row["revoked_at"] is not None:
+        raise ForbiddenError("The credential for this write is no longer active")
+
+
 EXTRACTION_TEXT_LIMIT = 8_000
 MAX_DEFINITIONS = 64
 MAX_OPEN_CLARIFICATIONS = 250
@@ -1001,6 +1015,7 @@ class LexiconService:
         now = self._clock()
         with self.db.transaction():
             conn = self.db.connection()
+            _ensure_credential_active(conn, principal)
             from_credential = self._language_credential(principal)
             from_kind = "agent" if principal is not None and principal.kind == "agent" else "human"
             from_model = principal.model if from_kind == "agent" and principal is not None else None
@@ -2015,6 +2030,7 @@ class LexiconService:
             raise ValidationError("metadata is too large once provenance is included")
         with self.db.transaction():
             conn = self.db.connection()
+            _ensure_credential_active(conn, principal)
             self._ensure_owner(conn, owner_id, None)
             if kind == "human":
                 self._ensure_lexicon(conn, owner_id, "human", None)
@@ -3212,6 +3228,7 @@ class LexiconService:
         vector = self.models.embed([definition_text], kind="definition")[0]
         with self.db.transaction():
             conn = self.db.connection()
+            _ensure_credential_active(conn, principal)
             self._ensure_owner(conn, owner_id, None)
             lexicon_id = self._ensure_lexicon(conn, owner_id, scope_value, model_value)
             term_id = self._ensure_term(conn, lexicon_id, norm, display, now)

@@ -125,6 +125,43 @@ def test_worker_preserves_the_agent_lane_and_rechecks_revocation(runtime, monkey
     assert worker.run_once()["errors"] == 1
 
 
+def test_revocation_during_ingest_embedding_blocks_the_write(runtime, monkeypatch):
+    service = runtime.service
+    credential = service.create_credential(
+        "alice", kind="agent", model="atlas-4b", label="race test"
+    )
+    principal = service.authenticate(credential["token"])
+    queued = service.enqueue_ingest(
+        owner="alice",
+        text="The agent observes the trace.",
+        author_kind="agent",
+        model="atlas-4b",
+        principal=principal,
+    )
+    worker = LexiconWorker(service)
+    monkeypatch.setattr(worker, "_prewarm", lambda rows: None)
+    original_embed = service.models.embed
+    revoked = {"done": False}
+
+    def embed_and_revoke(texts, *, kind="context"):
+        if not revoked["done"]:
+            revoked["done"] = True
+            service.revoke_credential(credential["id"])
+        return original_embed(texts, kind=kind)
+
+    monkeypatch.setattr(service.models, "embed", embed_and_revoke)
+    summary = worker.run_once()
+    assert summary["errors"] == 1
+    assert service.db.connection().execute(
+        "SELECT COUNT(*) FROM observations WHERE inbox_id = ?", (queued["id"],)
+    ).fetchone()[0] == 0
+    row = service.db.connection().execute(
+        "SELECT status, error FROM inbox WHERE id = ?", (queued["id"],)
+    ).fetchone()
+    assert row["status"] == "error"
+    assert "credential" in str(row["error"]).lower()
+
+
 def test_transient_failure_retries_with_backoff_then_succeeds(runtime, monkeypatch):
     service = runtime.service
     queued = service.enqueue_ingest(owner="alice", text="The lantern is bright.")
