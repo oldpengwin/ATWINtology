@@ -20,7 +20,8 @@ A local, evolving lexicon for the words you and your agents use.</p>
   <a href="#quickstart">Quickstart</a> ·
   <a href="docs/API.md">API</a> ·
   <a href="skill/SKILL.md">Agent skill</a> ·
-  <a href="docs/LANGUAGE_MESH.md">The mesh</a>
+  <a href="docs/LANGUAGE_MESH.md">The mesh</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 A person's words mean what they mean *to that person*. Agent models develop their
