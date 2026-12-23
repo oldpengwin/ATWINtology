@@ -159,7 +159,14 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
                 kwargs = _observation_kwargs(item, defaults)
                 kwargs.pop("file", None)
                 if args.async_mode:
-                    results.append(runtime.service.enqueue_ingest(**kwargs))
+                    request_key = item.get("request_id")
+                    if not request_key and args.request_key:
+                        request_key = f"{args.request_key}:{index}"
+                    results.append(
+                        runtime.service.enqueue_ingest(
+                            **kwargs, request_key=request_key
+                        )
+                    )
                 else:
                     results.append(runtime.service.ingest(**kwargs))
             if args.json:
@@ -522,7 +529,8 @@ def _cmd_worker(args: argparse.Namespace) -> int:
                 _emit_json(result)
             else:
                 print(
-                    "claimed={claimed} done={done} errors={errors} duplicates={duplicates}".format(
+                    "claimed={claimed} done={done} errors={errors} "
+                    "duplicates={duplicates} retries={retries} lost={lost}".format(
                         **result
                     )
                 )
@@ -805,7 +813,12 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default=None)
     serve.add_argument("--port", type=int, default=None)
     serve.add_argument("--open", action="store_true", help="open the browser after binding")
-    serve.add_argument("--worker", action="store_true", help="also run the inbox worker in this process")
+    serve.add_argument(
+        "--worker",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="run the inbox worker in this process (use --no-worker to disable)",
+    )
     serve.set_defaults(func=_cmd_serve)
 
     worker = sub.add_parser(

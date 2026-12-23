@@ -75,7 +75,7 @@ def test_unknown_schema_version_is_refused(tmp_path):
         Database(path).initialize()
 
 
-def test_v1_to_v2_migrates_the_inbox_and_idempotency_column(tmp_path):
+def test_v1_to_current_migrates_the_inbox_and_idempotency_columns(tmp_path):
     path = tmp_path / "migrate.db"
     db = Database(path)
     db.initialize()
@@ -89,7 +89,7 @@ def test_v1_to_v2_migrates_the_inbox_and_idempotency_column(tmp_path):
     migrated = Database(path)
     migrated.initialize()
     connection = migrated.connection()
-    assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert connection.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA
     tables = {
         row[0]
         for row in connection.execute(
@@ -104,5 +104,5 @@ def test_v1_to_v2_migrates_the_inbox_and_idempotency_column(tmp_path):
     request_columns = {
         row[1] for row in connection.execute("PRAGMA table_info(inbox)").fetchall()
     }
-    assert "request_key" in request_columns
+    assert {"request_key", "request_hash", "available_at", "lease_token"} <= request_columns
     migrated.close()

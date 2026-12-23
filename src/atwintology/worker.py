@@ -4,15 +4,29 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 import sqlite3
 import threading
 from typing import Any
 
-from .errors import AtwintologyError, ForbiddenError
+from .errors import (
+    AtwintologyError,
+    ForbiddenError,
+    ProviderUnavailable,
+    StorageBusy,
+)
 from .lexicon import LexiconService, Principal
 from .timeutil import now_ms
 
 LOG = logging.getLogger(__name__)
+MAX_WORKER_ATTEMPTS = 5
+
+
+def _is_transient(error: AtwintologyError) -> bool:
+    return isinstance(error, (StorageBusy, ProviderUnavailable)) or error.status in {
+        502,
+        503,
+    }
 
 
 class LexiconWorker:
@@ -37,49 +51,86 @@ class LexiconWorker:
         self.poll_seconds = max(0.05, min(float(poll_seconds), 60.0))
         self.lease_seconds = max(30, min(int(lease_seconds), 3600))
 
-    def _claim(self) -> list[sqlite3.Row]:
+    def _claim(self) -> tuple[list[sqlite3.Row], str]:
         now = now_ms()
         stale_before = now - self.lease_seconds * 1000
+        lease_token = f"lease_{secrets.token_hex(8)}"
         with self.service.db.transaction():
             conn = self.service.db.connection()
             conn.execute(
-                "UPDATE inbox SET status = 'pending' "
+                "UPDATE inbox SET status = 'pending', started_at = NULL, "
+                "lease_token = NULL, available_at = 0 "
                 "WHERE status = 'processing' AND started_at IS NOT NULL AND started_at < ?",
                 (stale_before,),
             )
             rows = conn.execute(
-                "SELECT id, payload FROM inbox WHERE status = 'pending' "
+                "SELECT id, payload, attempts FROM inbox "
+                "WHERE status = 'pending' AND available_at <= ? "
                 "ORDER BY created_at, id LIMIT ?",
-                (self.batch_size,),
+                (now, self.batch_size),
             ).fetchall()
             if rows:
                 conn.executemany(
                     "UPDATE inbox SET status = 'processing', started_at = ?, "
-                    "attempts = attempts + 1 WHERE id = ?",
-                    [(now, str(row["id"])) for row in rows],
+                    "lease_token = ?, attempts = attempts + 1 "
+                    "WHERE id = ? AND status = 'pending'",
+                    [(now, lease_token, str(row["id"])) for row in rows],
                 )
-        return list(rows)
+        return list(rows), lease_token
 
-    def _finish(self, inbox_id: str) -> None:
-        now = now_ms()
+    def _heartbeat(self, lease_token: str) -> None:
         with self.service.db.transaction():
             self.service.db.connection().execute(
-                "UPDATE inbox SET status = 'done', finished_at = ?, error = NULL WHERE id = ?",
-                (now, inbox_id),
+                "UPDATE inbox SET started_at = ? "
+                "WHERE status = 'processing' AND lease_token = ?",
+                (now_ms(), lease_token),
             )
 
-    def _fail(self, inbox_id: str, error: Any) -> None:
+    def _finish(self, inbox_id: str, lease_token: str) -> bool:
         now = now_ms()
-        payload = error.public() if isinstance(error, AtwintologyError) else {
-            "code": "internal_error",
-            "message": "The background item failed.",
-            "hint": "Inspect the worker log and retry the item.",
-        }
+        with self.service.db.transaction():
+            cursor = self.service.db.connection().execute(
+                "UPDATE inbox SET status = 'done', finished_at = ?, lease_token = NULL, "
+                "error = NULL WHERE id = ? AND status = 'processing' AND lease_token = ?",
+                (now, inbox_id, lease_token),
+            )
+            return bool(cursor.rowcount)
+
+    def _fail(
+        self,
+        inbox_id: str,
+        lease_token: str,
+        attempts: int,
+        error: Any,
+    ) -> bool:
+        now = now_ms()
+        payload = (
+            error.public()
+            if isinstance(error, AtwintologyError)
+            else {
+                "code": "internal_error",
+                "message": "The background item failed.",
+                "hint": "Inspect the worker log and retry the item.",
+            }
+        )
+        transient = isinstance(error, AtwintologyError) and _is_transient(error)
+        if transient and attempts < MAX_WORKER_ATTEMPTS:
+            delay_ms = int(min(60.0, 0.5 * (2 ** max(0, attempts - 1))) * 1000)
+            with self.service.db.transaction():
+                self.service.db.connection().execute(
+                    "UPDATE inbox SET status = 'pending', started_at = NULL, "
+                    "lease_token = NULL, available_at = ?, finished_at = NULL, error = ? "
+                    "WHERE id = ? AND status = 'processing' AND lease_token = ?",
+                    (now + delay_ms, json.dumps(payload, ensure_ascii=False), inbox_id, lease_token),
+                )
+            return True
         with self.service.db.transaction():
             self.service.db.connection().execute(
-                "UPDATE inbox SET status = 'error', finished_at = ?, error = ? WHERE id = ?",
-                (now, json.dumps(payload, ensure_ascii=False), inbox_id),
+                "UPDATE inbox SET status = 'error', finished_at = ?, lease_token = NULL, "
+                "error = ? WHERE id = ? AND status = 'processing' AND lease_token = ?",
+                (now, json.dumps(payload, ensure_ascii=False), inbox_id, lease_token),
             )
+        return False
 
     def requeue_errors(self, *, limit: int = 200) -> int:
         with self.service.db.transaction():
@@ -93,16 +144,25 @@ class LexiconWorker:
                 marks = ",".join("?" for _ in ids)
                 conn.execute(
                     f"UPDATE inbox SET status = 'pending', started_at = NULL, "
-                    f"finished_at = NULL, error = NULL WHERE id IN ({marks})",
+                    f"finished_at = NULL, lease_token = NULL, available_at = 0, "
+                    f"error = NULL WHERE id IN ({marks})",
                     ids,
                 )
             return len(ids)
 
     def run_once(self) -> dict[str, Any]:
-        rows = self._claim()
-        summary = {"claimed": len(rows), "done": 0, "errors": 0, "duplicates": 0}
+        rows, lease_token = self._claim()
+        summary = {
+            "claimed": len(rows),
+            "done": 0,
+            "errors": 0,
+            "duplicates": 0,
+            "retries": 0,
+            "lost": 0,
+        }
         for row in rows:
             inbox_id = str(row["id"])
+            attempts = int(row["attempts"]) + 1
             try:
                 payload = json.loads(str(row["payload"]))
                 if not isinstance(payload, dict):
@@ -131,18 +191,25 @@ class LexiconWorker:
                     principal=principal,
                 )
             except AtwintologyError as error:
-                self._fail(inbox_id, error)
-                summary["errors"] += 1
+                if self._fail(inbox_id, lease_token, attempts, error):
+                    summary["retries"] += 1
+                else:
+                    summary["errors"] += 1
             except Exception:
                 LOG.exception("inbox item %s failed", inbox_id)
-                self._fail(inbox_id, None)
-                summary["errors"] += 1
+                if self._fail(inbox_id, lease_token, attempts, None):
+                    summary["retries"] += 1
+                else:
+                    summary["errors"] += 1
             else:
                 duplicate = bool(result.get("duplicate"))
-                self._finish(inbox_id)
-                summary["done"] += 1
-                if duplicate:
-                    summary["duplicates"] += 1
+                if self._finish(inbox_id, lease_token):
+                    summary["done"] += 1
+                    if duplicate:
+                        summary["duplicates"] += 1
+                else:
+                    summary["lost"] += 1
+            self._heartbeat(lease_token)
         return summary
 
     def run_forever(self, stop_event: threading.Event | None = None) -> None:

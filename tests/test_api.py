@@ -132,6 +132,9 @@ def test_async_ingest_queue_and_idempotency(fake_runtime):
         assert status == 202, payload
         first = payload["queued"]
         assert first["status"] == "pending"
+        status, _, payload, _ = request(port, "GET", f"/api/v1/queue/{first['id']}")
+        assert status == 200
+        assert payload["status"] == "pending"
         status, _, payload, _ = request(
             port,
             "POST",
@@ -178,6 +181,10 @@ def test_async_ingest_queue_and_idempotency(fake_runtime):
         assert summary["done"] == 3
         status, _, payload, _ = request(port, "GET", "/api/v1/queue?owner=alice")
         assert payload["counts"]["done"] == 3
+        status, _, payload, _ = request(port, "GET", f"/api/v1/queue/{first['id']}")
+        assert status == 200
+        assert payload["status"] == "done"
+        assert payload["attempts"] == 1
         status, _, payload, _ = request(port, "GET", "/api/v1/status")
         assert payload["queue"]["counts"]["done"] == 3
         status, _, payload, _ = request(

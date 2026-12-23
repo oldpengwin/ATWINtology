@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
 
-from atwintology.errors import ConflictError, ValidationError
+from atwintology.errors import ConflictError, ProviderUnavailable, ValidationError
 from atwintology.worker import LexiconWorker
 
 
@@ -22,7 +23,14 @@ def test_enqueue_then_worker_creates_one_observation(runtime):
     assert status["oldest_pending_at"] is not None
     worker = LexiconWorker(service)
     summary = worker.run_once()
-    assert summary == {"claimed": 1, "done": 1, "errors": 0, "duplicates": 0}
+    assert summary == {
+        "claimed": 1,
+        "done": 1,
+        "errors": 0,
+        "duplicates": 0,
+        "retries": 0,
+        "lost": 0,
+    }
     detail = runtime.retrieval.detail("alice", term="rigorous")
     assert detail["senses"][0]["definition"] == "thorough"
     row = service.db.connection().execute(
@@ -102,6 +110,111 @@ def test_worker_preserves_the_agent_lane_and_rechecks_revocation(runtime):
     assert service.queue_status()["counts"]["error"] == 1
     assert worker.requeue_errors() == 1
     assert worker.run_once()["errors"] == 1
+
+
+def test_transient_failure_retries_with_backoff_then_succeeds(runtime, monkeypatch):
+    service = runtime.service
+    queued = service.enqueue_ingest(owner="alice", text="The lantern is bright.")
+    worker = LexiconWorker(service)
+    original = service.ingest
+    calls = {"n": 0}
+
+    def flaky(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ProviderUnavailable("The local model is temporarily unavailable")
+        return original(**kwargs)
+
+    monkeypatch.setattr(service, "ingest", flaky)
+    summary = worker.run_once()
+    assert summary["retries"] == 1
+    assert summary["errors"] == 0
+    row = service.db.connection().execute(
+        "SELECT status, attempts, available_at, error FROM inbox WHERE id = ?",
+        (queued["id"],),
+    ).fetchone()
+    assert row["status"] == "pending"
+    assert row["attempts"] == 1
+    assert row["available_at"] > 0
+    assert "temporarily unavailable" in str(row["error"]).lower()
+    assert worker.run_once()["claimed"] == 0
+    with service.db.transaction():
+        service.db.connection().execute(
+            "UPDATE inbox SET available_at = 0 WHERE id = ?", (queued["id"],)
+        )
+    summary = worker.run_once()
+    assert summary["done"] == 1
+    assert calls["n"] == 2
+    row = service.db.connection().execute(
+        "SELECT status, attempts FROM inbox WHERE id = ?", (queued["id"],)
+    ).fetchone()
+    assert row["status"] == "done"
+    assert row["attempts"] == 2
+
+
+def test_transient_failure_becomes_terminal_after_max_attempts(runtime, monkeypatch):
+    service = runtime.service
+    queued = service.enqueue_ingest(owner="alice", text="The lantern is bright.")
+    worker = LexiconWorker(service)
+    monkeypatch.setattr(
+        service,
+        "ingest",
+        lambda **kwargs: (_ for _ in ()).throw(
+            ProviderUnavailable("The local model is temporarily unavailable")
+        ),
+    )
+    for attempt in range(5):
+        if attempt:
+            with service.db.transaction():
+                service.db.connection().execute(
+                    "UPDATE inbox SET available_at = 0 WHERE id = ?", (queued["id"],)
+                )
+        worker.run_once()
+    row = service.db.connection().execute(
+        "SELECT status, attempts FROM inbox WHERE id = ?", (queued["id"],)
+    ).fetchone()
+    assert row["status"] == "error"
+    assert row["attempts"] == 5
+
+
+def test_worker_lease_token_does_not_overwrite_a_finished_row(runtime):
+    service = runtime.service
+    queued = service.enqueue_ingest(owner="alice", text="The lantern is bright.")
+    worker = LexiconWorker(service)
+    rows, token = worker._claim()
+    assert len(rows) == 1
+    with service.db.transaction():
+        service.db.connection().execute(
+            "UPDATE inbox SET status = 'done', lease_token = 'other' WHERE id = ?",
+            (queued["id"],),
+        )
+    assert worker._finish(queued["id"], token) is False
+    row = service.db.connection().execute(
+        "SELECT status, lease_token FROM inbox WHERE id = ?", (queued["id"],)
+    ).fetchone()
+    assert row["status"] == "done"
+    assert row["lease_token"] == "other"
+
+
+def test_crash_after_ingest_replays_without_a_second_observation(runtime):
+    service = runtime.service
+    queued = service.enqueue_ingest(owner="alice", text="The lantern is bright.")
+    payload = json.loads(
+        service.db.connection().execute(
+            "SELECT payload FROM inbox WHERE id = ?", (queued["id"],)
+        ).fetchone()["payload"]
+    )
+    payload.pop("principal", None)
+    service.ingest(**payload, inbox_id=queued["id"])
+    assert service.db.connection().execute(
+        "SELECT COUNT(*) FROM observations WHERE inbox_id = ?", (queued["id"],)
+    ).fetchone()[0] == 1
+    summary = LexiconWorker(service).run_once()
+    assert summary["done"] == 1
+    assert summary["duplicates"] == 1
+    assert service.db.connection().execute(
+        "SELECT COUNT(*) FROM observations WHERE inbox_id = ?", (queued["id"],)
+    ).fetchone()[0] == 1
 
 
 def test_stale_processing_claim_is_recovered(runtime):

@@ -1,4 +1,4 @@
--- ATWINtology local store, schema version 2.
+-- ATWINtology local store, schema version 3.
 -- All timestamps are UTC epoch milliseconds unless a column is explicitly a
 -- compact YYYYMMDDHHMM minute string.
 
@@ -22,6 +22,8 @@ CREATE TABLE inbox (
     created_at INTEGER NOT NULL,
     started_at INTEGER,
     finished_at INTEGER,
+    available_at INTEGER NOT NULL DEFAULT 0,
+    lease_token TEXT,
     attempts INTEGER NOT NULL DEFAULT 0,
     error TEXT
 );

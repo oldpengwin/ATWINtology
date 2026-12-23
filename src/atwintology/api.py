@@ -365,6 +365,12 @@ class ApiHandler(BaseHTTPRequestHandler):
                 data = runtime.service.status()
             self._send_json(200, data)
             return 200
+        if path.startswith(f"{API_PREFIX}/queue/"):
+            inbox_id = unquote(path[len(f"{API_PREFIX}/queue/") :])
+            self._send_json(
+                200, runtime.service.inbox_item(inbox_id, principal=principal)
+            )
+            return 200
         if path == f"{API_PREFIX}/queue":
             owner = _optional(query, "owner")
             if principal is not None and not principal.is_master:

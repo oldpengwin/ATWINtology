@@ -511,6 +511,43 @@ class LexiconService:
             for row in rows
         ]
 
+    def inbox_item(
+        self, inbox_id: Any, *, principal: Principal | None = None
+    ) -> dict[str, Any]:
+        value = _text_field(inbox_id, "inbox_id", "", max_chars=64)
+        if not value:
+            raise ValidationError("inbox_id is required")
+        row = self.db.connection().execute(
+            "SELECT id, owner_id, lexicon_id, request_key, status, created_at, started_at, "
+            "finished_at, available_at, attempts, error FROM inbox WHERE id = ?",
+            (value,),
+        ).fetchone()
+        if row is None:
+            raise NotFoundError("That inbox item does not exist")
+        if principal is not None and not principal.is_master and principal.owner_id != str(
+            row["owner_id"]
+        ):
+            raise ForbiddenError("This credential can only read its own owner's queue")
+        error = None
+        if row["error"]:
+            try:
+                error = json.loads(str(row["error"]))
+            except (TypeError, ValueError):
+                error = {"code": "unknown_error", "message": "The stored error is not JSON"}
+        return {
+            "id": str(row["id"]),
+            "owner_id": str(row["owner_id"]),
+            "lexicon_id": str(row["lexicon_id"]),
+            "request_key": str(row["request_key"]) if row["request_key"] else None,
+            "status": str(row["status"]),
+            "created_at": int(row["created_at"]),
+            "started_at": int(row["started_at"]) if row["started_at"] is not None else None,
+            "finished_at": int(row["finished_at"]) if row["finished_at"] is not None else None,
+            "available_at": int(row["available_at"] or 0),
+            "attempts": int(row["attempts"] or 0),
+            "error": error,
+        }
+
     def queue_status(self, *, owner_id: str | None = None) -> dict[str, Any]:
         conn = self.db.connection()
         clauses: list[str] = []
@@ -746,6 +783,8 @@ class LexiconService:
             self.db.meta_set("embed_dim", str(spec.dim))
             conn.execute("DELETE FROM embedding_cache")
             self.db.bump_epoch()
+        with self._clarify_lock:
+            self._clarify_cache.clear()
         return {
             "provider": spec.provider,
             "model": spec.model,

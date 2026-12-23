@@ -158,6 +158,45 @@ def test_async_cli_ingest_is_drained_by_worker_once(tmp_path):
     assert json.loads(result.stdout)["deduplicated"] is True
 
 
+def test_cli_file_async_uses_per_item_idempotency_keys(tmp_path):
+    assert run_cli(tmp_path, "init", "--owner", "alice").returncode == 0
+    batch = tmp_path / "batch.json"
+    batch.write_text(
+        json.dumps(
+            [
+                {"text": "The lantern is bright.", "request_id": "file-1"},
+                {"text": "The trace is short.", "request_id": "file-2"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    first = run_cli(
+        tmp_path,
+        "ingest",
+        "--owner",
+        "alice",
+        "--file",
+        str(batch),
+        "--async",
+        "--json",
+    )
+    assert first.returncode == 0, first.stderr
+    assert json.loads(first.stdout)["results"][0]["status"] == "pending"
+    second = run_cli(
+        tmp_path,
+        "ingest",
+        "--owner",
+        "alice",
+        "--file",
+        str(batch),
+        "--async",
+        "--json",
+    )
+    assert second.returncode == 0, second.stderr
+    assert json.loads(second.stdout)["results"][0]["deduplicated"] is True
+    assert json.loads(second.stdout)["results"][1]["deduplicated"] is True
+
+
 def test_doctor_is_honest_about_providers(tmp_path):
     result = run_cli(tmp_path, "doctor", "--json")
     assert result.returncode == 0, result.stderr

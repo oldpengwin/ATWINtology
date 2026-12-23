@@ -12,7 +12,7 @@ from typing import Iterator
 
 from .errors import StorageBusy, StorageError
 
-CURRENT_SCHEMA = 2
+CURRENT_SCHEMA = 3
 BEGIN_RETRIES = 3
 BEGIN_BACKOFF_SECONDS = 0.05
 
@@ -142,6 +142,9 @@ class Database:
                     )
                 elif version == 1:
                     self._migrate_v1_to_v2(conn)
+                    self._migrate_v2_to_v3(conn)
+                elif version == 2:
+                    self._migrate_v2_to_v3(conn)
                 elif version != CURRENT_SCHEMA:
                     raise StorageError(
                         f"Database schema {version} is not supported by this build",
@@ -184,6 +187,11 @@ class Database:
             "ON inbox (owner_id, request_key) WHERE request_key IS NOT NULL"
         )
         conn.execute("PRAGMA user_version = 2")
+
+    def _migrate_v2_to_v3(self, conn: sqlite3.Connection) -> None:
+        conn.execute("ALTER TABLE inbox ADD COLUMN available_at INTEGER NOT NULL DEFAULT 0")
+        conn.execute("ALTER TABLE inbox ADD COLUMN lease_token TEXT")
+        conn.execute("PRAGMA user_version = 3")
 
     # -- small metadata helpers -------------------------------------------------
 
