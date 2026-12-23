@@ -28,6 +28,11 @@ dependencies = ["numpy>=1.24"]
 [project.optional-dependencies]
 dev = ["pytest>=7.4"]
 
+[project.urls]
+Homepage = "https://github.com/oldpengwin/ATWINtology"
+Repository = "https://github.com/oldpengwin/ATWINtology"
+Issues = "https://github.com/oldpengwin/ATWINtology/issues"
+
 [project.scripts]
 atwintology = "atwintology.cli:main"
 
