@@ -15,6 +15,7 @@ import math
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from typing import Any, Protocol, Sequence
 
 import numpy as np
 
+from . import __version__
 from .config import Config
 from .db import Database
 from .errors import ConfigError, ModelOutputError, ProviderUnavailable
@@ -68,7 +70,17 @@ class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_OPENER = urllib.request.build_opener(_RefuseRedirects)
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirects)
+
+
+def _validate_provider_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ConfigError(
+            f"Unsupported model endpoint URL scheme: {parsed.scheme or 'missing'}",
+            hint="Use an http:// or https:// URL for model endpoints.",
+        )
+    return url
 
 
 def _read_json(
@@ -80,8 +92,9 @@ def _read_json(
     headers: dict[str, str] | None = None,
     timeout: float = 20.0,
 ) -> Any:
+    _validate_provider_url(url)
     data = None
-    request_headers = {"Accept": "application/json", "User-Agent": "ATWINtology/0.1"}
+    request_headers = {"Accept": "application/json", "User-Agent": f"ATWINtology/{__version__}"}
     if headers:
         request_headers.update(headers)
     if payload:
@@ -167,7 +180,7 @@ def _normalize(vector: Sequence[float]) -> list[float]:
     if not math.isfinite(norm):
         raise ProviderUnavailable("The embedding endpoint returned a non-finite vector")
     if norm == 0.0:
-        return [0.0] * len(array)
+        raise ProviderUnavailable("The embedding endpoint returned a zero vector")
     return (array / norm).astype(np.float32).tolist()
 
 
@@ -243,6 +256,10 @@ class HashEmbedder:
         vector = np.zeros(self.dim, dtype=np.float32)
         raw_tokens = tokenize(text)
         if not raw_tokens:
+            self._add(vector, f"raw:{text.strip() or 'empty'}", 1.0)
+            norm = float(np.linalg.norm(vector))
+            if norm:
+                vector /= norm
             return vector.tolist()
         content = {
             token.start for token in raw_tokens if _is_content_norm(token.norm)
@@ -507,6 +524,7 @@ class ModelGateway:
         self._chat = chat
         self._spec: EmbeddingSpec | None = None
         self._initialized = False
+        self._init_lock = threading.Lock()
         self._chat_error = ""
         self._reconfiguring = False
         self._memory_cache: OrderedDict[str, list[float]] = OrderedDict()
@@ -518,20 +536,23 @@ class ModelGateway:
     def initialize(self, *, reconfigure: bool = False) -> None:
         if self._initialized:
             return
-        self._reconfiguring = reconfigure
-        if self._embedder is None:
-            self._embedder = self._resolve_embedder(ignore_stored=reconfigure)
-        self._spec = self._embedder.spec
-        if self._spec.dim <= 0:
-            vectors = self._embedder.embed(["atwintology dimension check"])
-            if not vectors or not vectors[0]:
-                raise ProviderUnavailable("The embedding provider returned an empty vector")
+        with self._init_lock:
+            if self._initialized:
+                return
+            self._reconfiguring = reconfigure
+            if self._embedder is None:
+                self._embedder = self._resolve_embedder(ignore_stored=reconfigure)
             self._spec = self._embedder.spec
-        if not reconfigure:
-            self._persist_or_check_spec(self._spec)
-        if self._chat is None:
-            self._chat = self._resolve_chat()
-        self._initialized = True
+            if self._spec.dim <= 0:
+                vectors = self._embedder.embed(["atwintology dimension check"])
+                if not vectors or not vectors[0]:
+                    raise ProviderUnavailable("The embedding provider returned an empty vector")
+                self._spec = self._embedder.spec
+            if not reconfigure:
+                self._persist_or_check_spec(self._spec)
+            if self._chat is None:
+                self._chat = self._resolve_chat()
+            self._initialized = True
 
     def _resolve_embedder(self, *, ignore_stored: bool = False) -> Embedder:
         stored_provider = self.db.meta_get("embed_provider")
