@@ -13,6 +13,22 @@ cannot:
   the read cursor.
 - It is **fail-open**: a missing or slow service never blocks the agent.
 
+The plugin also registers five model-callable tools:
+
+| Tool | Use |
+| --- | --- |
+| `atwintology_look` | Read one term's senses, provenance, revisions, and use history. |
+| `atwintology_search` | Find terms by query. |
+| `atwintology_sync` | Read and acknowledge the owner's language delta. |
+| `atwintology_define` | Write a new or revised meaning to this agent's lane. |
+| `atwintology_act` | Send a typed act (`propose`, `challenge`, `confirm`, `defer`, `clarify`). |
+
+`atwintology_define` and `atwintology_act` re-read and acknowledge the feed
+after a successful write, and return the fresh language context in the tool
+result. That keeps the next write and the turn-end capture from starting on a
+stale cursor. The 409 gate is still the server's; the tools do not bypass it,
+and a refused call returns the server's error to the model.
+
 The plugin holds the two credentials because one agent credential cannot and
 must not write the human lane. The server still enforces the strict
 read-before-write cursor gate on the agent's writes.
