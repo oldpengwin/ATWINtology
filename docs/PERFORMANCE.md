@@ -34,14 +34,16 @@ remaining exact scan is still quadratic.
 
 | Path | Per item |
 | --- | --- |
-| direct synchronous ingest | 2.57 ms |
-| async enqueue (validation + durable insert) | 0.14 ms |
-| background worker (full ingest after dequeue) | 3.12 ms |
+| direct synchronous ingest | 2.57-2.63 ms |
+| async enqueue (validation + durable insert) | 0.14-0.23 ms |
+| background worker (full ingest after dequeue) | 3.12-4.83 ms |
 
-That is about an 18x shorter producer wait, not an 18x total speedup. The worker
-still performs the full ingest and currently processes one item per
-transaction. Bursts above worker capacity grow the queue; the queue is durable
-and its oldest-pending age is visible.
+That is an 11-18x shorter producer wait, not an 11x total speedup. The worker
+still applies one SQL ingest per transaction. Its model calls are prewarmed per
+chunk; with the near-free hash embedder that extra pass costs more than it
+saves, while a learned model avoids repeated round trips. Bursts above worker
+capacity grow the queue; the queue is durable and its oldest-pending age is
+visible.
 
 ## What changed
 
@@ -67,6 +69,10 @@ and its oldest-pending age is visible.
   vector and lexical candidate paths for 64 candidates instead of a fixed 500;
   a larger page asks for proportionally more, capped at 500. The old probe for
   this moved from expected-fail to a normal invariant test.
+- **The worker prewarms its model calls.** Each claimed chunk embeds contexts,
+  explicit definitions, and candidate surfaces once per kind, then the individual
+  ingests reuse the provider memory cache. This reduces model round trips; the
+  SQL apply and commit are still one item per transaction.
 - **The worker is durable and supervised by `serve`.** `serve` starts a worker by
   default (`--no-worker` opts out). Claims carry a lease token; stale claims are
   recovered; transient provider/storage failures retry with exponential backoff
@@ -92,8 +98,9 @@ and its oldest-pending age is visible.
   reloads and copies, but every new sense is still compared with the existing
   senses. Approximate nearest-neighbour candidates could reduce that scan while
   giving up exact recall; the product currently keeps exact recall.
-- The worker is one full ingest per item. Batching model calls and commits is the
-  next throughput lever; it is not claimed here.
+- The worker is one SQL ingest per item. Model calls are prewarmed per chunk, but
+  the apply and commit remain per item; batching those transactions is the next
+  throughput lever and is visible as an expected-fail probe.
 
 **Verdict:** 1,000x is not reachable end-to-end with exact embeddings and SQLite
 on this machine. The measured gains are on the producer path (async queue),
@@ -115,7 +122,7 @@ usage, code-token tokenization, negation and morphological negation, sense
 abstention, matched-sense search, a search score floor, relation-aware
 translation, provenance-only revisions, per-owner clarification caps, measured
 confidence, worker retry/lease behavior, crash replay, receipt lookup, and
-read-path cache hygiene. One expected-fail probe remains for worker model-call
-batching. The calibration record now stores the embedding space and a measured
-definition-pair baseline beside the configured thresholds; the thresholds are
-not auto-learned.
+read-path cache hygiene. Model-call batching in the worker is covered by a normal
+invariant test. One expected-fail probe remains for per-item SQL commits. The
+calibration record now stores the embedding space and a measured definition-pair
+baseline beside the configured thresholds; the thresholds are not auto-learned.

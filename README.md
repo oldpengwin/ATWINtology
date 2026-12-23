@@ -235,9 +235,10 @@ particular model's latency. On this development machine, a 2,000-term /
 8,000-use synthetic ledger measured 4.4-6.8 s to define, 3.5-8.2 s to ingest,
 0.19-0.24 s to project, and 16-20 ms per warm search, in a 17 MB store and about
 80 MB RSS; the range is host-load variance. The queue benchmark put a 2,000-item
-producer at 0.14 ms per enqueue against 2.57 ms for a direct ingest, while the
-worker still took 3.1 ms per item. The async path therefore shortens the
-producer's wait, not the total work. The 1,000x end-to-end claim is not
+producer at 0.14-0.23 ms per enqueue against about 2.6 ms for a direct ingest,
+while the worker took 3.1-4.8 ms per item. The async path therefore shortens the
+producer's wait, not the total work; model-call prewarming is batched, but the
+SQL apply remains per item. The 1,000x end-to-end claim is not
 achievable for exact embeddings plus SQLite; the measured ceilings and the
 reproduction commands are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md),
 [docs/LIMITS.md](docs/LIMITS.md), and [benchmarks/README.md](benchmarks/README.md).
@@ -255,10 +256,11 @@ layout), the timeline/pragmatics/morphology sheet, and the grid-growth/reflow
 path. The suite exercises the engine through its public services and the running
 HTTP service, with direct database assertions where the invariant is the
 persisted state. One explicit probe remains an expected failure under
-`tests/test_probes.py`: the worker still embeds one item per ingest. The
-calibration record now stores the embedding space and a measured definition-pair
-baseline beside the configured thresholds; the thresholds are still configured,
-not learned. `pytest -rxX` shows the live probe; a pass means the limit moved.
+`tests/test_probes.py`: the worker still commits one SQL ingest per item, even
+though its embedding calls are prewarmed per chunk. The calibration record now
+stores the embedding space and a measured definition-pair baseline beside the
+configured thresholds; the thresholds are still configured, not learned.
+`pytest -rxX` shows the live probe; a pass means the limit moved.
 
 ## Project layout
 

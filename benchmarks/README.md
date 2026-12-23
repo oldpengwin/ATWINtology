@@ -55,11 +55,12 @@ python benchmarks/worker_benchmark.py --terms 2000 --observations 2000 --batch 6
 ```
 
 This runs direct ingest and the inbox worker on two empty stores with the same
-texts. On this machine the producer waited 0.14 ms per async enqueue against
-2.57 ms for direct ingest; the worker then spent 3.12 ms per item applying the
-full ingest. The async path shortens the producer's wait; it does not remove the
-worker's work. See [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md) for the
-ceiling and the 1,000x verdict.
+texts. On this machine the producer waited 0.14-0.23 ms per async enqueue
+against about 2.6 ms for direct ingest; the worker then spent 3.12-4.83 ms per
+item applying the full ingest. The async path shortens the producer's wait; it
+does not remove the worker's work. Model calls are prewarmed per chunk, but the
+SQL apply stays per item. See [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md)
+for the ceiling and the 1,000x verdict.
 
 ## What the numbers mean
 
