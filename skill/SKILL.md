@@ -8,8 +8,8 @@ description: Keep a private, evolving dictionary of how this person and their ag
 ATWINtology is a local language layer. It records utterances with timestamps,
 keeps separate dictionaries for a human and for each agent model, derives
 definition history and embeddings, and maps each word onto a growing semantic
-grid. Use it through the `atwintology` command or its local HTTP API. Do not
-write a second storage format.
+grid. Use it through the read-only MCP server for agent reads, the `atwintology`
+command, or its local HTTP API. Do not write a second storage format.
 
 ## The rule of the lanes
 
@@ -23,6 +23,33 @@ Every write belongs to exactly one lane.
 - A scoped credential is authoritative. If the endpoint has one, never supply
   an `author_kind`, `owner`, or `model` that contradicts it. The server will
   reject the contradiction.
+
+## Read through the MCP server — canonical agent read path
+
+When the read-only stdio MCP server is attached (`atwintology-mcp --owner
+<owner>`), use its tools for the reads and grammar check they expose instead of
+ad hoc SQL or free-form HTTP reads:
+
+- `atwin_lookup` — one term's senses, provenance, and history;
+- `atwin_search` — hybrid ranked search;
+- `atwin_suggest` — a short ranked search;
+- `atwin_stats` — owner-scoped counts and language-feed status;
+- `atwin_validate` — a read-only grammar check for a language-mesh act.
+
+The process is bound to one owner, authenticates `ATWINTOLOGY_MCP_TOKEN` on
+every call, and exposes no write tools. It never accepts an owner override and
+never falls back to the HTTP master token. The owner binding is not an OS
+sandbox; the host can invoke any exposed tool. `atwin_validate` is the read-only
+grammar check, not a write: it emits no event or act, does not create a lane,
+and reserves no id or cursor. A valid result is advisory; the HTTP write path
+rechecks inside its transaction and remains the authority. Translation,
+clarification, and other reads not exposed by these tools stay on the CLI/HTTP
+read model.
+
+Writes stay on the HTTP API/CLI or a host adapter such as the DeepSeek Harness
+(DSH) Cordis adapter, which uses the same HTTP write endpoints. The host
+adapter's pre-turn injection and the HTTP `409` language-sync gate remain the
+enforcement points; the MCP server is compatibility, not enforcement.
 
 ## The language mesh — required before an agent writes
 
@@ -223,7 +250,9 @@ complete.
 
 ## Look something up
 
-Use the narrowest view that answers the question.
+When the read-only MCP server is attached, use `atwin_lookup`, `atwin_search`,
+and `atwin_suggest` for these reads. The CLI forms below are the same read model
+for when it is not. Use the narrowest view that answers the question.
 
 ```sh
 atwintology look rigorous --owner alex --scope human
@@ -301,6 +330,10 @@ receipt. Errors use:
 
 ## Safety and privacy
 
+- The MCP server is read-only. Do not expect or request a write tool from it;
+  writes go through the HTTP API/CLI or the host adapter. Keep its token in
+  `ATWINTOLOGY_MCP_TOKEN`, never in process arguments. A malicious host can
+  invoke any exposed tool, and the owner binding is not an OS sandbox.
 - The store is local by default. Do not forward its contents to an external
   service, model, or website unless the person explicitly asks.
 - The embedding space is pinned to the store. Do not change the embedding

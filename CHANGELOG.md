@@ -1,8 +1,63 @@
 # Changelog
 
-## 0.1.0 — 2026-12-23
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+the versioning policy in [docs/RELEASE.md](docs/RELEASE.md).
 
-First public release.
+## [Unreleased]
+
+## [0.1.1] - 2026-12-23
+
+Hardening patch.
+
+### Added
+
+- **MCP contract parity:** golden tool-schema fixtures for both supported MCP
+  SDK lines pin the five read-only tools, and parity tests cover HTTP/MCP lookup
+  and search inputs (bounds, Unicode, SQL-like text, control characters) and the
+  `atwin_validate` note path.
+- **CI and supply-chain gates:** CodeQL for Python and JavaScript/TypeScript;
+  `npm audit --audit-level=high` for `tests/ui` and
+  `integrations/dsh-atwintology`; two Atheris fuzz targets (`tokenize`, `api`);
+  a 70% coverage floor in the `mcp` job; and the 14-context required-check set.
+  Dependabot covers the hash-pinned pip CI requirements and the DSH
+  integration's npm lockfile.
+- **Recovery and resource tests:** worker recovery is exercised with a real
+  process kill mid-transaction; backup/restore tests compare full content
+  snapshots and reject a corrupted snapshot; resource-bound tests cover exact
+  body and text limits, page bounds, candidate-pool caps, and observation
+  limits.
+
+### Changed
+
+- **MCP read behavior:** `atwin_search` accepts the HTTP page bounds (`limit` up
+  to 200, `offset` up to 100,000).
+- **Documentation:** the read-only MCP server is the canonical agent read path,
+  the MCP trust boundary is in the threat model, and the SemVer, deprecation,
+  changelog, and release policy is published. The packaged agent skill mirrors
+  the repository skill.
+
+### Fixed
+
+- **API parser hardening:** non-ASCII and over-long numeric path ids return 404;
+  malformed request targets are answered 400 or 404 and logged without escaping
+  the handler; search queries containing NUL or other control characters are
+  refused.
+- **Release verification:** the release workflow verifies every artifact's
+  attestation and updates an existing release idempotently.
+
+### Security
+
+- **Release supply chain:** the release workflow generates an SPDX JSON SBOM
+  with syft at `dist/atwintology.spdx.json` before attestation, so it is signed
+  and attached with the sdist and wheel. The `protect-release-tags` ruleset (id
+  30364592) protects `refs/tags/v*` against deletion and non-fast-forward
+  updates.
+
+## [0.1.0] - 2026-12-23
+
+First public release. This section predates the category and `Unreleased`
+policy in [docs/RELEASE.md](docs/RELEASE.md); its original wording and grouping
+are retained.
 
 - **Read-only MCP attachment (stdio):** `atwintology-mcp` binds one owner and
   default lane, re-authenticates on every call, and exposes lookup, search,
@@ -42,3 +97,7 @@ First public release.
   Python CI dependencies.
 - An editorial GitHub Pages site and a README led by the record, the map, and
   the mesh.
+
+[Unreleased]: https://github.com/oldpengwin/ATWINtology/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/oldpengwin/ATWINtology/releases/tag/v0.1.1
+[0.1.0]: https://github.com/oldpengwin/ATWINtology/releases/tag/v0.1.0

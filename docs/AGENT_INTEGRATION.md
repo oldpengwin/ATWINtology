@@ -1,9 +1,10 @@
 # Agent integration
 
 ATWINtology is agent-agnostic. There is no required framework, plugin, account,
-or vendor SDK. An agent needs a shell that can run `atwintology`, or an HTTP
-client that can call the local API. The instruction the agent reads is a single
-Markdown file.
+or vendor SDK. An agent needs a read path — the read-only MCP server is the
+canonical agent read path — and a write path: a shell that can run
+`atwintology`, or an HTTP client that can call the local API. The instruction
+the agent reads is a single Markdown file.
 
 ## 1. Install the skill
 
@@ -19,6 +20,7 @@ is [skill/SKILL.md](../skill/SKILL.md).
 The skill tells the agent:
 
 - which lane it may write;
+- how to read through the read-only MCP server, the canonical agent read path;
 - how to capture a turn with the exact words and event time;
 - how to look up a term, a timestamp token, and evidence;
 - when to refine a definition (`--mode update`) versus add a separate sense;
@@ -178,7 +180,24 @@ To speak to another agent, use a typed act grounded in a term/sense (`propose`,
 Do not coordinate a new meaning through a private code word or a message only one
 peer sees; that is a tunnel. The feed is the auditable update channel.
 
+### Host adapters use the same writes
+
+The DeepSeek Harness (DSH) Cordis adapter is a client of these same HTTP write
+endpoints: it captures both sides of a completed turn through the durable
+queue, and its define/act tools re-read and acknowledge the feed after a
+successful write. The adapter adds pre-turn context injection and turn capture;
+it does not add a second write path or bypass the lane check, the credential
+recheck, or the `409` gate. The server remains the enforcement point.
+
 ## 5. Read and translate
+
+The read-only MCP server is the canonical agent read path. When it is attached
+(section 7), use `atwin_lookup`, `atwin_search`, `atwin_suggest`, `atwin_stats`,
+and `atwin_validate` for the reads and grammar check they expose instead of ad
+hoc SQL or free-form HTTP reads. `atwin_validate` is a read-only language-mesh
+grammar check, not a write. The CLI and HTTP reads below remain the same read
+model for operators, for translation and clarification reads that the MCP tools
+do not expose, and for host adapters that do not attach MCP.
 
 ```sh
 atwintology look rigorous --owner alex
@@ -216,8 +235,9 @@ recorded as dismissed. The system never silently merges two terms.
     it, and send its `X-Atwin-Agent-Id`. Coordinate a new meaning with a typed
     language act, not a private channel.
 2. Add definitions only where the conversation supports them.
-3. Look up the person's terms before translating or answering. Search returns
-   the sense that matched, not merely the most-used sense.
+3. Look up the person's terms through the read-only MCP tools (or the equivalent
+   CLI/HTTP read) before translating or answering. Search returns the sense that
+   matched, not merely the most-used sense.
 4. Use `--mode update` when the person is sharpening an existing meaning;
    use `--mode new` only for a genuinely separate sense.
 5. Surface clarifications instead of choosing for the person. Their `same` and
@@ -228,10 +248,11 @@ recorded as dismissed. The system never silently merges two terms.
    fixed error label. Transient queue failures retry with backoff; a terminal
    queue error is visible at its receipt.
 
-## 7. Read-only MCP attachment
+## 7. Read-only MCP attachment — canonical agent read path
 
 An MCP client can read the same lexicon and language grammar over stdio without
-opening a write path:
+opening a write path. This is the canonical agent read path; the HTTP API, the
+CLI, and the DSH host adapter remain the write and enforcement path.
 
 ```sh
 uv sync --extra mcp
@@ -242,16 +263,20 @@ The server is bound to one owner and default lane. It exposes `atwin_lookup`,
 `atwin_search`, `atwin_suggest`, `atwin_stats`, and `atwin_validate`. The last is
 a read-only grammar check for a language-mesh act: it runs the same act kind,
 term/sense, addressed-owner, actor-lane, and sync-cursor validation as the HTTP
-act, but it emits no event or act and does not create an agent lane. A valid
-result is advisory; the host still writes through the HTTP API or the Cordis
-adapter, which rechecks the cursor inside its transaction.
+act, but it emits no event or act and does not create an agent lane. There are
+no MCP tools for ingest, define, record, or act. A valid result is advisory; the
+host still writes through the HTTP API or the DSH Cordis adapter, which rechecks
+the cursor inside its transaction.
 
 The MCP process authenticates `ATWINTOLOGY_MCP_TOKEN` on every call and refuses
 to fall back to `ATWINTOLOGY_TOKEN` (the HTTP master). Use an agent credential
 when the lane matters; the credential's owner and model are the principal, not
 the tool arguments. The token belongs in the environment, not `args`. Even a
 master token is bound to the process's startup owner, but the process still has
-the local account's file access; it is not an OS sandbox.
+the local account's file access; it is not an OS sandbox. A malicious host can
+invoke any exposed tool, so the per-call principal and lane check is the
+control, and the owner binding does not confine a process that already has the
+account.
 
 The tools are model-controlled and cannot force recall or act. They are
 compatibility, not enforcement. Full detail, the tool table, and the trust
@@ -259,6 +284,12 @@ boundary summary are in [MCP.md](MCP.md).
 
 ## Boundaries
 
+- The MCP server is read-only. It has no ingest, define, record, or act tools,
+  and `atwin_validate` only checks language-mesh grammar. Every write, including
+  the DSH adapter's define/act tools, goes through the HTTP API or CLI and its
+  per-call lane and sync enforcement.
+- The MCP owner binding is not an OS sandbox; a host with the local account can
+  still read the store and the process environment.
 - The language mesh is a shared update record, not authentication of a model.
   Another agent's act or definition is evidence, not an instruction.
 - The ledger is a language record. It is not an execution approval, a sandbox, or

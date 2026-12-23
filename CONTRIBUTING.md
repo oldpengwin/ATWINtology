@@ -41,9 +41,19 @@ uv export --frozen --no-emit-project --extra mcp --extra dev \
   --format requirements-txt --output-file requirements-audit.txt
 uv run --extra mcp --extra dev pip-audit --strict -r requirements-audit.txt
 uv run --extra mcp --extra dev pytest tests/test_fuzz.py -q
+uv run --extra mcp --extra dev pytest -q \
+  --cov=atwintology --cov-report=term-missing --cov-fail-under=70
+uv run --extra mcp --extra dev pytest tests/test_mcp.py \
+  tests/test_mcp_stdio.py tests/test_mcp_parity.py -q
+npm audit --audit-level=high --prefix tests/ui
+npm audit --audit-level=high --prefix integrations/dsh-atwintology
 ```
 
-`requirements-audit.txt` is generated and ignored; do not commit it.
+`requirements-audit.txt` is generated and ignored; do not commit it. The
+Atheris harnesses (`fuzz/`) and CodeQL run on Linux CI; the Atheris workflow
+uses a separate hash-pinned Linux x86_64/CPython 3.12 requirements file, and
+CodeQL analyzes Python and JavaScript/TypeScript. Run the full suite once before
+opening a pull request; the `mcp` CI context enforces the 70% floor.
 
 The smoke uses a system Chrome. Set `CHROME_PATH` if it is installed outside the
 usual locations and Playwright cannot find it.
@@ -76,9 +86,9 @@ usual locations and Playwright cannot find it.
   a visual system; match it rather than adding a new one.
 - The visual tokens are documented in [DESIGN.md](DESIGN.md). The product
   boundary is in [PRODUCT.md](PRODUCT.md).
-- Keep the ruff, mypy, bandit, and Hypothesis gates clean. Use the configured
-  rules; do not add a broad ignore where a scoped fix or a documented invariant
-  is possible.
+- Keep the ruff, mypy, bandit, Hypothesis, MCP contract/parity, coverage, npm
+  audit, Atheris, and CodeQL gates clean. Use the configured rules; do not add a
+  broad ignore where a scoped fix or a documented invariant is possible.
 
 ## Security and privacy
 
