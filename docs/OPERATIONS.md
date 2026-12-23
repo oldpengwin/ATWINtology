@@ -1,0 +1,56 @@
+# Operations
+
+## Backup drill
+
+Take a backup with the SQLite online backup API:
+
+```powershell
+atwintology backup C:\backups\atwintology-20261223.db
+```
+
+The command refuses a missing, uninitialized, or unsupported store rather than
+creating an empty database and reporting a successful backup.
+
+Run the restore drill before relying on a backup:
+
+```powershell
+python scripts/backup_drill.py --work-dir .atwintology-drill
+```
+
+The drill seeds an isolated store, creates a backup, restores it into a fresh
+home, and verifies `PRAGMA integrity_check`, schema version, row counts, seed
+content, and the credential hash. It also confirms that a missing source, an
+empty/uninitialized source, a missing backup, and a corrupt backup are refused
+instead of producing an empty store. Standard output is a single JSON object;
+`ok` is `true` only when every check passes. The process exits `0` on success
+and `1` on any failed check.
+
+To restore manually, stop the service, validate the backup file, and install it
+as `ATWINtology`'s `lexicon.db` in a **fresh** home; never overwrite a live
+database in place. The drill's `validate_backup()` and `restore_backup()` are
+the reference implementation, and they refuse existing restore targets rather
+than merging or replacing data.
+
+Backups are full copies of the store, including credential hashes, observation
+text, and metadata. Protect and expire them like the primary database. Restoring
+an older backup also restores its credential rows and their revocation state;
+re-check credentials after a restore.
+
+## Secret rotation
+
+- **Master token (`ATWINTOLOGY_TOKEN`)**: generate a new random value, update
+  the environment or service definition, and restart the process. The old
+  master token is rejected once the new configuration is loaded. It is not
+  stored in the database or diagnostics, so no database rewrite is needed.
+- **Scoped credentials (`atl_a_…` / `atl_h_…`)**: list them with
+  `atwintology token list --owner <owner> --json`, then revoke the old id with
+  `atwintology token revoke <credential-id>`. Revocation is checked on every
+  authenticated request. The plaintext token is shown only at creation and
+  cannot be recovered; create a replacement and distribute it out of band.
+- **Model endpoint key (`ATWINTOLOGY_OPENAI_KEY`)**: update the environment and
+  restart the process. It is never written to the database or returned by
+  status/doctor diagnostics.
+- **Endpoint URLs**: a URL containing embedded credentials or a secret query
+  parameter is accepted for the provider call, but diagnostics show the same
+  URL without userinfo, query, or fragment. Rotate any credential that has ever
+  been stored in a URL and move it to `ATWINTOLOGY_OPENAI_KEY`.

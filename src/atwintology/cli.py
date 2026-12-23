@@ -600,13 +600,13 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def _cmd_backup(args: argparse.Namespace) -> int:
-    runtime = _runtime()
+    db = Database(load_config().db_path)
     try:
-        target = runtime.service.db.backup(args.output)
+        target = db.backup(args.output)
         print(str(target))
         return 0
     finally:
-        runtime.close()
+        db.close()
 
 
 def _cmd_reindex(args: argparse.Namespace) -> int:

@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
+from urllib.parse import urlsplit, urlunsplit
 
 from .errors import ConfigError
 
@@ -50,6 +51,21 @@ def _choice(env: Mapping[str, str], name: str, default: str, allowed: tuple[str,
     if value not in allowed:
         raise ConfigError(f"{name} must be one of: {', '.join(allowed)}")
     return value
+
+
+def _display_url(url: str) -> str:
+    """Return a diagnostic-safe URL without credentials, query, or fragment."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return "<invalid>"
+    host = parts.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    if port is not None:
+        host = f"{host}:{port}"
+    return urlunsplit((parts.scheme, host, parts.path, "", ""))
 
 
 def _origins(env: Mapping[str, str]) -> tuple[str, ...]:
@@ -106,8 +122,8 @@ class Config:
             "embed_provider": self.embed_provider,
             "embed_model": self.embed_model or "auto",
             "hash_dim": self.hash_dim,
-            "ollama_url": self.ollama_url,
-            "openai_url": self.openai_url,
+            "ollama_url": _display_url(self.ollama_url),
+            "openai_url": _display_url(self.openai_url),
             "max_body_bytes": self.max_body_bytes,
             "max_text_chars": self.max_text_chars,
             "sense_merge": self.sense_merge,

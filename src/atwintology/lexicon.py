@@ -1661,8 +1661,10 @@ class LexiconService:
     def authenticate(self, token: str | None) -> Principal | None:
         if not token:
             return None
-        # secrets.compare_digest provides constant-time master token comparison.
-        if self.config.token and secrets.compare_digest(token, self.config.token):
+        # Compare bytes so a non-ASCII header cannot raise inside compare_digest.
+        if self.config.token and secrets.compare_digest(
+            token.encode("utf-8"), self.config.token.encode("utf-8")
+        ):
             return Principal("master", None, None, None)
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
         row = self.db.connection().execute(

@@ -50,6 +50,7 @@ class Database:
         self.journal_mode: str = "unknown"
 
     def _open(self) -> sqlite3.Connection:
+        conn: sqlite3.Connection | None = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(
@@ -75,6 +76,11 @@ class Database:
                 self._conns.add(conn)
             return conn
         except (OSError, sqlite3.Error) as exc:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
             raise StorageError(
                 "Could not open the lexicon database",
                 hint="Check that the data directory is writable.",
@@ -310,14 +316,34 @@ class Database:
                 hint="Finish the active transaction before calling backup().",
             )
         target_path = Path(destination).expanduser()
+        if not self.path.is_file():
+            raise StorageError(
+                "Cannot back up: the database file does not exist",
+                hint="Initialize the store or check ATWINTOLOGY_HOME before backing it up.",
+            )
+        if target_path.resolve() == self.path.resolve():
+            raise StorageError(
+                "Cannot back up the database onto itself",
+                hint="Choose a destination path outside the source database.",
+            )
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        source = sqlite3.connect(str(self.path), timeout=8.0)
-        target = sqlite3.connect(str(target_path))
+        source = None
+        target = None
         try:
+            source = sqlite3.connect(str(self.path), timeout=8.0)
+            version = int(source.execute("PRAGMA user_version").fetchone()[0])
+            if not 1 <= version <= CURRENT_SCHEMA:
+                raise StorageError(
+                    "Cannot back up an uninitialized or unsupported database",
+                    hint="Initialize the store before backing it up.",
+                )
+            target = sqlite3.connect(str(target_path))
             source.backup(target)
         except sqlite3.Error as exc:
             raise StorageError("Could not write the database backup") from exc
         finally:
-            target.close()
-            source.close()
+            if target is not None:
+                target.close()
+            if source is not None:
+                source.close()
         return target_path
