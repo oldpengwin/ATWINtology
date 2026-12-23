@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
+from atwintology.errors import ValidationError
 from atwintology.lexicon import LexiconService
 from atwintology.providers import EmbeddingSpec
 from conftest import FakeChat, FakeEmbedder, make_runtime
@@ -34,11 +36,30 @@ def test_existing_multiword_term_receives_usage_without_a_new_definition(fake_ru
     assert any(item["raw"] == "second look" for item in detail["occurrences"])
 
 
+def test_phrase_cache_sees_a_later_multiword_definition(fake_runtime):
+    _define(fake_runtime, "alice", "second look", "a further review")
+    fake_runtime.service.ingest(owner="alice", text="Send a second look before ship.")
+    _define(fake_runtime, "alice", "third look", "a final review")
+    fake_runtime.service.ingest(owner="alice", text="Send a third look before ship.")
+    assert fake_runtime.retrieval.detail("alice", term="third look")["activity"]["total"] == 1
+
+
 def test_negated_definition_is_not_merged_with_its_affirmative(tmp_path):
     runtime = make_runtime(tmp_path, embedder=ConstantEmbedder(), chat=FakeChat())
     try:
         _define(runtime, "alice", "safe", "safe to deploy")
         _define(runtime, "alice", "safe", "not safe to deploy")
+        detail = runtime.retrieval.detail("alice", term="safe")
+        assert len(detail["senses"]) == 2
+    finally:
+        runtime.close()
+
+
+def test_morphological_negation_is_not_merged(tmp_path):
+    runtime = make_runtime(tmp_path, embedder=ConstantEmbedder(), chat=FakeChat())
+    try:
+        _define(runtime, "alice", "safe", "safe to deploy")
+        _define(runtime, "alice", "safe", "unsafe to deploy")
         detail = runtime.retrieval.detail("alice", term="safe")
         assert len(detail["senses"]) == 2
     finally:
@@ -67,6 +88,18 @@ def test_search_returns_the_matched_sense_not_the_usage_dominant_one(fake_runtim
     assert result["items"][0]["definition"] == "walking"
 
 
+def test_search_read_path_does_not_write_the_embedding_cache(fake_runtime):
+    _define(fake_runtime, "alice", "bank", "thorough")
+    fake_runtime.service.ingest(owner="alice", text="thorough bank")
+    connection = fake_runtime.service.db.connection()
+    before = connection.execute("SELECT COUNT(*) FROM embedding_cache").fetchone()[0]
+    fake_runtime.retrieval.search(
+        "alice", query="a fresh read-only search query", limit=5
+    )
+    after = connection.execute("SELECT COUNT(*) FROM embedding_cache").fetchone()[0]
+    assert after == before
+
+
 def test_search_has_a_score_floor(fake_runtime):
     _define(fake_runtime, "alice", "bank", "thorough")
     _define(fake_runtime, "alice", "bank", "walking", mode="new")
@@ -86,6 +119,73 @@ def test_translation_prefers_a_perfect_equivalent_over_a_borderline_identity(fak
     mapping = result["mappings"][0]
     assert mapping["target"] == "blorp"
     assert mapping["kind"] == "equivalent"
+
+
+def _sense_id(runtime, owner, term):
+    return int(
+        runtime.service.db.connection().execute(
+            "SELECT s.id FROM senses s JOIN terms t ON t.id = s.term_id "
+            "JOIN lexicons l ON l.id = t.lexicon_id WHERE l.owner_id = ? "
+            "AND t.norm = ? ORDER BY s.id LIMIT 1",
+            (owner, term),
+        ).fetchone()[0]
+    )
+
+
+def _link_senses(runtime, a, b, kind):
+    with runtime.service.db.transaction():
+        runtime.service.db.connection().execute(
+            "INSERT OR IGNORE INTO sense_relations "
+            "(a_sense_id, b_sense_id, kind, note, created_at) VALUES (?, ?, ?, ?, 1)",
+            (min(a, b), max(a, b), kind, "test relation"),
+        )
+
+
+def test_same_relation_drives_translation(fake_runtime):
+    _define(fake_runtime, "alice", "gabagoo", "spawn twenty agents")
+    _define(fake_runtime, "bob", "blorp", "walking")
+    source = _sense_id(fake_runtime, "alice", "gabagoo")
+    target = _sense_id(fake_runtime, "bob", "blorp")
+    _link_senses(fake_runtime, source, target, "equivalent")
+    result = fake_runtime.translation.translate(
+        "gabagoo", source_owner="alice", target_owner="bob"
+    )
+    mapping = result["mappings"][0]
+    assert mapping["target"] == "blorp"
+    assert mapping["relation"] == "equivalent"
+
+
+def test_contrast_relation_blocks_translation(fake_runtime):
+    _define(fake_runtime, "alice", "gabagoo", "spawn twenty agents")
+    _define(fake_runtime, "bob", "blorp", "spawn twenty agents")
+    source = _sense_id(fake_runtime, "alice", "gabagoo")
+    target = _sense_id(fake_runtime, "bob", "blorp")
+    _link_senses(fake_runtime, source, target, "contrast")
+    result = fake_runtime.translation.translate(
+        "gabagoo", source_owner="alice", target_owner="bob"
+    )
+    mapping = result["mappings"][0]
+    assert mapping["kind"] == "unmapped"
+
+
+def test_clarification_reopens_after_a_definition_revision(fake_runtime):
+    _define(fake_runtime, "alice", "roaming", "walking")
+    _define(fake_runtime, "alice", "wandering", "walking")
+    clarifications = fake_runtime.service.list_clarifications("alice")
+    assert clarifications
+    fake_runtime.service.answer_clarification(
+        clarifications[0]["id"], resolution="different"
+    )
+    with fake_runtime.service.db.transaction():
+        fake_runtime.service.db.connection().execute(
+            "UPDATE clarifications SET resolved_at = resolved_at - 2000"
+        )
+        fake_runtime.service.db.connection().execute(
+            "UPDATE sense_relations SET created_at = created_at - 2000"
+        )
+    _define(fake_runtime, "alice", "roaming", "walking carefully")
+    reopened = fake_runtime.service.list_clarifications("alice")
+    assert any(item["id"] != clarifications[0]["id"] for item in reopened)
 
 
 def test_same_definition_still_records_provenance_changes(fake_runtime):
@@ -154,6 +254,15 @@ def test_clarification_cache_sees_an_external_writer(fake_runtime):
         "(tb.norm = 'delta' AND ta.norm IN ('alpha', 'beta', 'gamma')))"
     ).fetchall()
     assert rows, "the cache did not notice the externally inserted sense"
+
+
+def test_observation_with_too_many_distinct_terms_is_refused(fake_runtime):
+    text = " ".join(f"word{index}" for index in range(600))
+    with pytest.raises(ValidationError):
+        fake_runtime.service.ingest(owner="alice", text=text)
+    assert fake_runtime.service.db.connection().execute(
+        "SELECT COUNT(*) FROM observations WHERE owner_id = 'alice'"
+    ).fetchone()[0] == 0
 
 
 def test_sense_confidence_is_recalibrated_by_evidence(fake_runtime):

@@ -315,6 +315,7 @@ def _delete_owner(runtime: Runtime, owner: str) -> None:
         )
         conn.execute("DELETE FROM owners WHERE id = ?", (owner,))
         conn.execute("DELETE FROM meta WHERE key LIKE ?", (f"demo_owner:{owner}",))
+    runtime.service.clear_caches()
 
 
 def _demo_owner_flag(runtime: Runtime, owner: str) -> bool:

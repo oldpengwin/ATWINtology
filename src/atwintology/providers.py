@@ -11,9 +11,11 @@ import hashlib
 import json
 import logging
 import math
+import threading
 import time
 import urllib.error
 import urllib.request
+from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Protocol, Sequence
@@ -482,6 +484,9 @@ class ModelGateway:
         self._initialized = False
         self._chat_error = ""
         self._reconfiguring = False
+        self._memory_cache: OrderedDict[str, list[float]] = OrderedDict()
+        self._memory_lock = threading.Lock()
+        self._memory_limit = 1024
 
     # -- setup ------------------------------------------------------------------
 
@@ -634,7 +639,13 @@ class ModelGateway:
 
     # -- embedding --------------------------------------------------------------
 
-    def embed(self, texts: Sequence[str], *, kind: str = "text") -> list[list[float]]:
+    def embed(
+        self,
+        texts: Sequence[str],
+        *,
+        kind: str = "text",
+        write_cache: bool = True,
+    ) -> list[list[float]]:
         self.initialize()
         if not texts:
             return []
@@ -643,7 +654,17 @@ class ModelGateway:
         self._assert_spec_current()
         values = [str(text) for text in texts]
         hashes = [hashlib.sha256(value.encode("utf-8")).hexdigest() for value in values]
-        cached = self._cache_lookup(hashes, kind)
+        cached: dict[str, list[float]] = {}
+        with self._memory_lock:
+            for digest in hashes:
+                key = f"{kind}:{digest}"
+                vector = self._memory_cache.get(key)
+                if vector is not None:
+                    self._memory_cache.move_to_end(key)
+                    cached[digest] = vector
+        missing_db = [digest for digest in hashes if digest not in cached]
+        if missing_db:
+            cached.update(self._cache_lookup(missing_db, kind))
         missing_indices = [index for index, digest in enumerate(hashes) if digest not in cached]
         if missing_indices:
             missing_texts = [values[index] for index in missing_indices]
@@ -660,8 +681,26 @@ class ModelGateway:
                 if len(vector) != self._spec.dim:
                     raise ProviderUnavailable("The embedding provider changed vector dimensions")
                 cached[hashes[index]] = vector
-            self._cache_write(hashes, missing_indices, produced, kind)
+            if write_cache:
+                self._cache_write(hashes, missing_indices, produced, kind)
+        if cached:
+            self._memory_store(kind, list(cached), [cached[key] for key in cached])
         return [cached[digest] for digest in hashes]
+
+    def clear_memory_cache(self) -> None:
+        with self._memory_lock:
+            self._memory_cache.clear()
+
+    def _memory_store(
+        self, kind: str, hashes: Sequence[str], vectors: Sequence[Sequence[float]]
+    ) -> None:
+        with self._memory_lock:
+            for digest, vector in zip(hashes, vectors):
+                key = f"{kind}:{digest}"
+                self._memory_cache[key] = list(vector)
+                self._memory_cache.move_to_end(key)
+            while len(self._memory_cache) > self._memory_limit:
+                self._memory_cache.popitem(last=False)
 
     def embed_one(self, text: str, *, kind: str = "text") -> list[float]:
         return self.embed([text], kind=kind)[0]

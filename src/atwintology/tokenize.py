@@ -267,6 +267,29 @@ def is_negated(text: str) -> bool:
     return False
 
 
+def definitions_contradict(left: str, right: str) -> bool:
+    if is_negated(left) != is_negated(right):
+        return True
+    left_tokens = {token.norm for token in content_tokens(left)}
+    right_tokens = {token.norm for token in content_tokens(right)}
+    for source, other in ((left_tokens, right_tokens), (right_tokens, left_tokens)):
+        for token in source:
+            for prefix in ("un", "non", "anti"):
+                if (
+                    token.startswith(prefix)
+                    and len(token) >= len(prefix) + 3
+                    and token[len(prefix) :] in other
+                ):
+                    return True
+            if (
+                token.endswith("less")
+                and len(token) >= 7
+                and token[:-4] in other
+            ):
+                return True
+    return False
+
+
 @dataclass(frozen=True)
 class Token:
     surface: str

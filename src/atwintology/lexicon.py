@@ -30,7 +30,7 @@ from .timeutil import minute_token, now_ms, parse_timestamp
 from .tokenize import (
     STOPWORDS,
     content_tokens,
-    is_negated,
+    definitions_contradict,
     normalize_surface,
     normalize_term,
     sentence_context,
@@ -47,6 +47,7 @@ EXTRACTION_TEXT_LIMIT = 8_000
 MAX_DEFINITIONS = 64
 MAX_OPEN_CLARIFICATIONS = 250
 MAX_NOTE_CHARS = 500
+MAX_OCCURRENCE_TERMS = 512
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,7 @@ class _ClarificationCache:
     ids: np.ndarray
     term_ids: np.ndarray
     displays: list[str]
+    definitions: list[str]
     vectors: np.ndarray
     positions: dict[int, int]
 
@@ -281,6 +283,8 @@ class LexiconService:
         self._credential_seen_lock = threading.Lock()
         self._clarify_lock = threading.RLock()
         self._clarify_cache: dict[str, _ClarificationCache] = {}
+        self._phrase_lock = threading.Lock()
+        self._phrase_cache: dict[str, tuple[int, dict[str, list[str]]]] = {}
 
     # -- views and identities ---------------------------------------------------
 
@@ -783,8 +787,7 @@ class LexiconService:
             self.db.meta_set("embed_dim", str(spec.dim))
             conn.execute("DELETE FROM embedding_cache")
             self.db.bump_epoch()
-        with self._clarify_lock:
-            self._clarify_cache.clear()
+        self.clear_caches()
         return {
             "provider": spec.provider,
             "model": spec.model,
@@ -795,6 +798,13 @@ class LexiconService:
             "reembedded": len(senses) + len(revisions) + len(observations),
             "contexts": len(contexts),
         }
+
+    def clear_caches(self) -> None:
+        with self._clarify_lock:
+            self._clarify_cache.clear()
+        with self._phrase_lock:
+            self._phrase_cache.clear()
+        self.models.clear_memory_cache()
 
     # -- credentials ------------------------------------------------------------
 
@@ -1201,6 +1211,10 @@ class LexiconService:
         self._add_existing_phrase_occurrences(
             self.db.connection(), lexicon_id, text_value, occurrence_items, raw_tokens
         )
+        if len(occurrence_items) > MAX_OCCURRENCE_TERMS:
+            raise ValidationError(
+                f"One observation may introduce at most {MAX_OCCURRENCE_TERMS} distinct terms"
+            )
         explicit_norms = {item.term_norm for item in prepared}
         if extract:
             if not self.models.has_chat:
@@ -1575,21 +1589,30 @@ class LexiconService:
         occurrence_items: dict[str, _Occurrence],
         raw_tokens: Sequence[Any],
     ) -> None:
-        rows = conn.execute(
-            "SELECT norm FROM terms WHERE lexicon_id = ? AND instr(norm, ' ') > 0",
-            (lexicon_id,),
-        ).fetchall()
-        if not rows:
-            return
+        max_id = int(
+            conn.execute(
+                "SELECT COALESCE(MAX(id), 0) FROM terms WHERE lexicon_id = ?",
+                (lexicon_id,),
+            ).fetchone()[0]
+        )
+        with self._phrase_lock:
+            cached = self._phrase_cache.get(lexicon_id)
+        if cached is not None and cached[0] == max_id:
+            by_first = cached[1]
+        else:
+            rows = conn.execute(
+                "SELECT norm FROM terms WHERE lexicon_id = ? AND instr(norm, ' ') > 0",
+                (lexicon_id,),
+            ).fetchall()
+            by_first: dict[str, list[str]] = {}
+            for row in rows:
+                norm = str(row["norm"])
+                by_first.setdefault(norm.split(" ", 1)[0], []).append(norm)
+            with self._phrase_lock:
+                self._phrase_cache[lexicon_id] = (max_id, by_first)
         token_norms = {str(token.norm) for token in raw_tokens}
-        by_first: dict[str, list[str]] = {}
-        for row in rows:
-            norm = str(row["norm"])
-            first = norm.split(" ", 1)[0]
-            if first in token_norms:
-                by_first.setdefault(first, []).append(norm)
-        for candidates in by_first.values():
-            for norm in candidates:
+        for first in token_norms:
+            for norm in by_first.get(first, ()):
                 if norm in occurrence_items:
                     continue
                 occurrence = self._phrase_occurrence(text, norm)
@@ -1746,14 +1769,13 @@ class LexiconService:
         elif len(rows) == 1 and str(rows[0]["source"]) == "surface":
             row = rows[0]
         elif rows:
-            negated = is_negated(definition.definition)
             scored = [
                 (
                     _cosine(_unpack(item["definition_vector"], vector_array.size), vector_array),
                     item,
                 )
                 for item in rows
-                if is_negated(str(item["definition"])) == negated
+                if not definitions_contradict(str(item["definition"]), definition.definition)
             ]
             scored.sort(key=lambda pair: pair[0], reverse=True)
             if scored and scored[0][0] >= self.config.sense_merge:
@@ -2104,7 +2126,7 @@ class LexiconService:
         self, conn: sqlite3.Connection, lexicon_id: str, last_seq: int
     ) -> _ClarificationCache:
         rows = conn.execute(
-            "SELECT s.id, s.term_id, s.definition_vector, t.display "
+            "SELECT s.id, s.term_id, s.definition, s.definition_vector, t.display "
             "FROM senses s JOIN terms t ON t.id = s.term_id "
             "WHERE t.lexicon_id = ? AND s.source != 'surface' ORDER BY s.id",
             (lexicon_id,),
@@ -2115,6 +2137,7 @@ class LexiconService:
                 ids=np.zeros(0, dtype=np.int64),
                 term_ids=np.zeros(0, dtype=np.int64),
                 displays=[],
+                definitions=[],
                 vectors=np.zeros((0, 0), dtype=np.float32),
                 positions={},
             )
@@ -2130,6 +2153,7 @@ class LexiconService:
             ids=ids,
             term_ids=np.asarray([int(row["term_id"]) for row in rows], dtype=np.int64),
             displays=[str(row["display"]) for row in rows],
+            definitions=[str(row["definition"]) for row in rows],
             vectors=matrix,
             positions={int(sense_id): index for index, sense_id in enumerate(ids)},
         )
@@ -2163,7 +2187,7 @@ class LexiconService:
                     chunk = changed_ids[start:start + 300]
                     marks = ",".join("?" for _ in chunk)
                     found = conn.execute(
-                        "SELECT s.id, s.term_id, s.definition_vector, t.display "
+                        "SELECT s.id, s.term_id, s.definition, s.definition_vector, t.display "
                         "FROM senses s JOIN terms t ON t.id = s.term_id "
                         f"WHERE s.id IN ({marks}) AND t.lexicon_id = ? "
                         "AND s.source != 'surface'",
@@ -2173,6 +2197,7 @@ class LexiconService:
                 new_ids: list[int] = []
                 new_terms: list[int] = []
                 new_displays: list[str] = []
+                new_definitions: list[str] = []
                 new_vectors: list[np.ndarray] = []
                 for row in rows:
                     vector = np.frombuffer(row["definition_vector"], dtype=np.float32)
@@ -2185,10 +2210,12 @@ class LexiconService:
                         state.vectors[position] = vector
                         state.term_ids[position] = int(row["term_id"])
                         state.displays[position] = str(row["display"])
+                        state.definitions[position] = str(row["definition"])
                     else:
                         new_ids.append(sense_id)
                         new_terms.append(int(row["term_id"]))
                         new_displays.append(str(row["display"]))
+                        new_definitions.append(str(row["definition"]))
                         new_vectors.append(vector)
                 if new_ids:
                     start = len(state.ids)
@@ -2199,6 +2226,7 @@ class LexiconService:
                         [state.term_ids, np.asarray(new_terms, dtype=np.int64)]
                     )
                     state.displays.extend(new_displays)
+                    state.definitions.extend(new_definitions)
                     if state.vectors.size == 0:
                         state.vectors = np.stack(new_vectors)
                     else:
@@ -2265,10 +2293,15 @@ class LexiconService:
                     float(scores[index]),
                     int(state.ids[int(index)]),
                     str(state.displays[int(index)]),
+                    str(state.definitions[int(index)]),
                 )
                 for index in order
             ]
-            for _, other_id, other_display in candidates:
+            for _, other_id, other_display, other_definition in candidates:
+                if definitions_contradict(
+                    str(state.definitions[position]), other_definition
+                ):
+                    continue
                 pair = tuple(sorted((int(changed_id), other_id)))
                 if self._clarification_exists(conn, pair[0], pair[1]):
                     continue
@@ -2293,17 +2326,41 @@ class LexiconService:
 
     def _clarification_exists(self, conn: sqlite3.Connection, a: int, b: int) -> bool:
         row = conn.execute(
-            "SELECT 1 FROM clarifications WHERE a_sense_id = ? AND b_sense_id = ? LIMIT 1",
+            "SELECT status, resolved_at FROM clarifications "
+            "WHERE a_sense_id = ? AND b_sense_id = ? ORDER BY id DESC LIMIT 1",
             (a, b),
         ).fetchone()
-        return row is not None
+        if row is None:
+            return False
+        if str(row["status"]) == "open" or row["resolved_at"] is None:
+            return True
+        newest = conn.execute(
+            "SELECT MAX(created_at) AS at FROM sense_revisions WHERE sense_id IN (?, ?)",
+            (a, b),
+        ).fetchone()
+        return not (
+            newest is not None
+            and newest["at"] is not None
+            and int(newest["at"]) > int(row["resolved_at"])
+        )
 
     def _relation_exists(self, conn: sqlite3.Connection, a: int, b: int) -> bool:
         row = conn.execute(
-            "SELECT 1 FROM sense_relations WHERE a_sense_id = ? AND b_sense_id = ? LIMIT 1",
+            "SELECT created_at FROM sense_relations "
+            "WHERE a_sense_id = ? AND b_sense_id = ? ORDER BY created_at DESC LIMIT 1",
             (a, b),
         ).fetchone()
-        return row is not None
+        if row is None:
+            return False
+        newest = conn.execute(
+            "SELECT MAX(created_at) AS at FROM sense_revisions WHERE sense_id IN (?, ?)",
+            (a, b),
+        ).fetchone()
+        return not (
+            newest is not None
+            and newest["at"] is not None
+            and int(newest["at"]) > int(row["created_at"])
+        )
 
     # -- explicit definition ----------------------------------------------------
 

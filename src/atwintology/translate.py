@@ -63,7 +63,7 @@ class TranslationService:
             return self._empty_result(text, source_view, target_view)
         if not target_view.ids:
             return self._empty_result(text, source_view, target_view, "target lexicon is empty")
-        context = self.models.embed([text], kind="context")[0]
+        context = self.models.embed([text], kind="context", write_cache=False)[0]
         matches = self._source_matches(text, source_view, context)
         if not matches:
             return self._empty_result(
@@ -112,6 +112,7 @@ class TranslationService:
                     "target_sense_id": int(chosen["id"]),
                     "score": round(float(chosen["score"]), 4),
                     "kind": "identity" if chosen["identity"] else "equivalent",
+                    "relation": chosen.get("relation"),
                     "alternatives": chosen["alternatives"],
                 }
             )
@@ -368,10 +369,20 @@ class TranslationService:
             candidate["identity"] = True
             candidates.append(candidate)
             seen_senses.add(candidate["id"])
+        source_sense_id = int(match.row["sense_id"])
+        relations = _sense_relations(self.db.connection(), source_sense_id)
+        for candidate in candidates:
+            relation = relations.get(int(candidate["id"]))
+            candidate["relation"] = relation
+            if relation == "contrast":
+                candidate["blocked"] = True
+            elif relation == "equivalent":
+                candidate["score"] = max(float(candidate["score"]), 1.0)
         accepted = [
             candidate
             for candidate in candidates
-            if candidate["score"] >= self.config.translation_min
+            if not candidate.get("blocked")
+            and candidate["score"] >= self.config.translation_min
         ]
         if not accepted:
             return None
@@ -404,7 +415,7 @@ class TranslationService:
                     "score": round(float(item["score"]), 4),
                 }
                 for item in candidates
-                if item["id"] != chosen["id"]
+                if item["id"] != chosen["id"] and not item.get("blocked")
             ),
             key=lambda item: -item["score"],
         )[:3]
@@ -440,6 +451,25 @@ def _translation_score(
     definition_score = _cosine(source, target)
     context_score = _cosine(context, target) if context.size == target.size else 0.0
     return 0.85 * definition_score + 0.15 * context_score
+
+
+def _sense_relations(
+    conn: sqlite3.Connection, source_sense_id: int
+) -> dict[int, str]:
+    rows = conn.execute(
+        "SELECT a_sense_id, b_sense_id, kind FROM sense_relations "
+        "WHERE a_sense_id = ? OR b_sense_id = ? ORDER BY created_at DESC, id DESC",
+        (source_sense_id, source_sense_id),
+    ).fetchall()
+    result: dict[int, str] = {}
+    for row in rows:
+        other = (
+            int(row["b_sense_id"])
+            if int(row["a_sense_id"]) == source_sense_id
+            else int(row["a_sense_id"])
+        )
+        result.setdefault(other, str(row["kind"]))
+    return result
 
 
 def _ngram_set(tokens: Sequence[Any], max_ngram: int) -> set[str]:

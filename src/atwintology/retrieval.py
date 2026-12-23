@@ -288,7 +288,7 @@ class RetrievalService:
             exact = normalize_term(text)
         except ValueError:
             exact = None
-        query_vector = self.models.embed([text], kind="query")[0]
+        query_vector = self.models.embed([text], kind="query", write_cache=False)[0]
         vector_hits = self.index.search(
             query_vector,
             view.ids,
