@@ -550,8 +550,24 @@ def _target_sense_rows(
 
 
 def _apply_replacements(text: str, replacements: Sequence[tuple[int, int, str]]) -> str:
+    # Greedy non-overlapping selection: leftmost first, longest span wins on ties.
+    ordered = sorted(
+        (
+            (int(start), int(end), replacement)
+            for start, end, replacement in replacements
+            if 0 <= int(start) <= int(end) <= len(text)
+        ),
+        key=lambda item: (item[0], -(item[1] - item[0])),
+    )
+    chosen: list[tuple[int, int, str]] = []
+    last_end = -1
+    for start, end, replacement in ordered:
+        if start < last_end:
+            continue
+        chosen.append((start, end, replacement))
+        last_end = end
     result = text
-    for start, end, replacement in sorted(replacements, key=lambda item: item[0], reverse=True):
+    for start, end, replacement in reversed(chosen):
         result = result[:start] + replacement + result[end:]
     return result
 

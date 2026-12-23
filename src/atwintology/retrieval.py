@@ -96,8 +96,25 @@ class VectorIndex:
                 chunk,
             ).fetchall()
             rows.extend(dict(row) for row in found)
-        if len(rows) != len(sense_ids):
-            return False
+        found_ids = {int(row["id"]) for row in rows}
+        deleted_ids = [sid for sid in sense_ids if sid not in found_ids and sid in self._positions]
+        if deleted_ids:
+            drop_positions = {self._positions[sid] for sid in deleted_ids}
+            keep_mask = np.ones(len(self._sense_ids), dtype=bool)
+            for pos in drop_positions:
+                keep_mask[pos] = False
+            self._sense_ids = self._sense_ids[keep_mask]
+            self._term_ids = self._term_ids[keep_mask]
+            self._lexicons = [v for i, v in enumerate(self._lexicons) if keep_mask[i]]
+            self._sources = [v for i, v in enumerate(self._sources) if keep_mask[i]]
+            self._vectors = (
+                self._vectors[keep_mask]
+                if self._sense_ids.size
+                else np.zeros((0, dim), dtype=np.float32)
+            )
+            self._positions = {
+                int(sid): idx for idx, sid in enumerate(self._sense_ids)
+            }
         for row in rows:
             vector = np.frombuffer(row["definition_vector"], dtype=np.float32)
             if vector.size != dim:
@@ -133,7 +150,11 @@ class VectorIndex:
             )
             self._lexicons.extend(new_lexicons)
             self._sources.extend(new_sources)
-            self._vectors = np.vstack([self._vectors, np.stack(new_vectors)])
+            self._vectors = (
+                np.vstack([self._vectors, np.stack(new_vectors)])
+                if self._vectors.shape[0]
+                else np.stack(new_vectors)
+            )
             for offset, sense_id in enumerate(new_sense_ids):
                 self._positions[sense_id] = start + offset
         self._log_seq = log_seq
@@ -427,19 +448,26 @@ class RetrievalService:
                 for token in tokenize(query)
                 if len(token.norm) >= 2 and not token.norm.isdigit()
             ]
-        tokens = list(dict.fromkeys(tokens))[:16]
+        tokens = [
+            t.replace("\x00", "").strip()
+            for t in dict.fromkeys(tokens)
+            if t and t.replace("\x00", "").strip()
+        ][:16]
         if not tokens:
             return []
         match = " OR ".join('"' + token.replace('"', '""') + '"' for token in tokens)
         hits: list[dict[str, Any]] = []
         for chunk in _chunks(list(lexicon_ids), 300):
             placeholders = _placeholders(len(chunk))
-            rows = conn.execute(
-                "SELECT rowid AS sense_id, term_id, lexicon_id, bm25(sense_fts) AS rank "
-                "FROM sense_fts WHERE sense_fts MATCH ? "
-                f"AND lexicon_id IN ({placeholders}) ORDER BY rank LIMIT ?",
-                (match, *chunk, limit),
-            ).fetchall()
+            try:
+                rows = conn.execute(
+                    "SELECT rowid AS sense_id, term_id, lexicon_id, bm25(sense_fts) AS rank "
+                    "FROM sense_fts WHERE sense_fts MATCH ? "
+                    f"AND lexicon_id IN ({placeholders}) ORDER BY rank LIMIT ?",
+                    (match, *chunk, limit),
+                ).fetchall()
+            except sqlite3.OperationalError:
+                return []
             for row in rows:
                 hits.append(
                     {
