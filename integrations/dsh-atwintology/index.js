@@ -103,6 +103,7 @@ async function request(settings, path, { method = "GET", token, client, body } =
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: "error",
       signal: controller.signal,
     });
     if (!response.ok) {
