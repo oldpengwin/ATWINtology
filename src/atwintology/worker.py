@@ -201,13 +201,13 @@ class LexiconWorker:
         if transient and attempts < MAX_WORKER_ATTEMPTS:
             delay_ms = int(min(60.0, 0.5 * (2 ** max(0, attempts - 1))) * 1000)
             with self.service.db.transaction():
-                self.service.db.connection().execute(
+                cursor = self.service.db.connection().execute(
                     "UPDATE inbox SET status = 'pending', started_at = NULL, "
                     "lease_token = NULL, available_at = ?, finished_at = NULL, error = ? "
                     "WHERE id = ? AND status = 'processing' AND lease_token = ?",
                     (now + delay_ms, json.dumps(payload, ensure_ascii=False), inbox_id, lease_token),
                 )
-            return True
+            return bool(cursor.rowcount)
         with self.service.db.transaction():
             self.service.db.connection().execute(
                 "UPDATE inbox SET status = 'error', finished_at = ?, lease_token = NULL, "
