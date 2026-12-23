@@ -231,5 +231,7 @@ vector migration, not a semantic reset.
 - Do not represent this store as an execution approval, a monitoring product, or
   proof of a model's intentions. It records language and provenance.
 - Enforce the language mesh (`ATWINTOLOGY_AGENT_SYNC=strict`, the default) for
-  agent credentials, and give each agent instance its own client id. Prune the
-  event log deliberately; a pruned cursor needs a resync from the lexicon.
+  agent credentials. A `client_id` is an instance cursor label, not a trust
+  boundary: the credential is the principal. Issue one credential per agent or
+  model when they need separate trust. Prune the event log deliberately; a
+  pruned cursor needs a resync from the lexicon.

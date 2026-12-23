@@ -38,6 +38,10 @@ Use a stable agent id for this process. Send it on every agent write
 X-Atwin-Agent-Id: <agent-id>
 ```
 
+The agent id is a cursor label, not a trust boundary: the credential is the
+principal. Issue a separate credential per agent or model when they need
+separate trust.
+
 Before a write:
 
 1. Read the delta from your cursor (omit `since` to resume from the cursor you

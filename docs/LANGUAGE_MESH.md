@@ -39,9 +39,15 @@ semantic: an observation that adds no new sense does not create an event. This i
 what keeps the delta small enough for an agent to read every turn.
 
 A **cursor** is a language event sequence. `agent_cursors` stores it per
-`credential_id` and `client_id`; one credential can run several independent
-agent instances. The cursor is the last event the instance acknowledged, not the
-last event it read. A read is always safe to repeat.
+`credential_id` and `client_id`; one credential can run several cursor
+instances. The cursor is the last event the instance acknowledged, not the last
+event it read. A read is always safe to repeat.
+
+A `client_id` is a self-asserted instance label, **not an authentication
+boundary**: any client id presented with this credential addresses a cursor
+under this credential, and the credential is the trust principal. For separate
+trust between agents, issue a separate credential per agent or model; use
+client ids only to keep their read positions apart.
 
 A **language act** is a typed, addressed statement about a term or sense:
 `propose`, `challenge`, `confirm`, `defer`, or `clarify`. It must name a term
