@@ -21,9 +21,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/oldpengwin/ATWINtology/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/oldpengwin/ATWINtology/ci.yml?branch=main&style=flat-square&label=ci&color=8b5cf6&labelColor=0d0a16" alt="CI status"></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-8b5cf6?style=flat-square&labelColor=0d0a16" alt="Python 3.10+"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8b5cf6?style=flat-square&labelColor=0d0a16" alt="MIT License"></a>
+  <a href="https://github.com/oldpengwin/ATWINtology/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/oldpengwin/ATWINtology/ci.yml?branch=main&style=flat-square&label=ci&color=0087bd&labelColor=0d121a" alt="CI status"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-6a66a3?style=flat-square&labelColor=0d121a" alt="Python 3.10+"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-542e71?style=flat-square&labelColor=0d121a" alt="MIT License"></a>
 </p>
 
 ---
