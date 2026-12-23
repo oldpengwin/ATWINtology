@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 
@@ -11,7 +12,7 @@ pytest.importorskip("mcp")
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from conftest import make_env, make_runtime
+from conftest import make_env, make_runtime, mcp_tool_golden_path
 
 
 def _seed(home) -> None:
@@ -48,6 +49,11 @@ async def _handshake(home) -> None:
                 "atwin_stats",
                 "atwin_validate",
             } <= names
+            golden = json.loads(mcp_tool_golden_path().read_text(encoding="utf-8"))
+            assert {
+                tool.name: tool.model_dump(by_alias=True, exclude_none=True)
+                for tool in sorted(tools.tools, key=lambda item: item.name)
+            } == golden
 
             stats = await session.call_tool("atwin_stats", {})
             assert stats.is_error is False

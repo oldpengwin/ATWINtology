@@ -48,6 +48,11 @@ stop a process from running a command needs an execution boundary elsewhere.
   The honesty of the agent after it syncs is still the agent's responsibility.
 - An agent that treats another agent's act or definition as an instruction. The
   act is untrusted data; the skill says so and the UI encodes it as text.
+- A malicious or compromised MCP client host. The host decides which exposed
+  tools to call and can read the process environment. The server's MCP surface
+  must stay read-only and re-check the credential and lane on every call; the
+  host itself is outside the enforcement boundary. See the MCP trust boundary
+  below.
 
 **Out of scope**
 
@@ -72,6 +77,58 @@ stop a process from running a command needs an execution boundary elsewhere.
   delivered queue. An offline agent resumes from its last acknowledged event or
   resyncs from the current lexicon; a gap beyond the retained history is reported
   as `resync_required`.
+- A compromised MCP host, or any process that can read the local account's
+  environment or database. It can invoke any exposed tool, use any token it was
+  given, and read the store directly. The owner binding is not an OS sandbox.
+
+### MCP trust boundary
+
+The read-only stdio MCP server is an agent attachment, not an enforcement
+boundary. The MCP process runs as the local account; a malicious agent host can
+invoke any exposed tool. Therefore the server must re-check principal/lane
+binding per call, expose no writes, never accept an owner override, never fall
+back to the HTTP master token, and its owner binding is not an OS sandbox.
+
+What the server enforces:
+
+- **Per-call principal and lane binding.** `ATWINTOLOGY_MCP_TOKEN` is
+  authenticated on every tool call; the credential's owner, kind, and model are
+  the principal. Revocation takes effect on the next call. `scope` and `model`
+  are validated by the shared view resolver and cannot leave the bound owner or
+  the credential's lane. No tool has an `owner` parameter, so a model cannot
+  override the startup owner.
+- **No writes.** There are no ingest, define, record, or act tools.
+  `atwin_validate` runs the language-mesh act grammar in a no-write mode: it
+  emits no event or act, creates no agent lane, and reserves no id, request key,
+  or cursor. A valid result is advisory; the HTTP write path rechecks inside its
+  transaction.
+- **No master-token fallback.** If `ATWINTOLOGY_TOKEN` is set, the MCP process
+  refuses to start without `ATWINTOLOGY_MCP_TOKEN`. It does not silently inherit
+  the HTTP master credential.
+- **Tool binding, not a sandbox.** The owner binding constrains the MCP surface.
+  The stdio process has the local account's direct SQLite and environment
+  access; that access is not narrowed by the bound owner.
+
+Consequences:
+
+- **Host compromise.** A malicious or compromised host controls which tools are
+  called and can read the process environment, so it can exercise the full
+  authority of the token it was given, not only the five exposed tools. If that
+  token is a master credential, the host can write through HTTP. Give the MCP
+  process a scoped agent credential and revoke it when the host is retired; the
+  MCP's read-only surface is not a containment for the token.
+- **Token placement.** `ATWINTOLOGY_MCP_TOKEN` belongs in the environment, not
+  in process arguments, which are visible to other local processes. An
+  environment variable is readable by the host and by other processes on the
+  same local account, so it is not a secret store. The server never logs the
+  token and never accepts it as a tool argument. A token known to a compromised
+  host is a bearer credential for its full authority.
+- **No transcript.** The MCP tools do not receive the conversation and cannot
+  force a recall or a write; a tool call is not proof of model intent. The
+  server keeps no conversation transcript and offers no approval step. The host
+  adapter's pre-turn injection, the HTTP `409` language-sync gate, and the
+  per-call lane checks remain the enforcement points. A malicious host can
+  ignore all of them, which is why MCP is compatibility, not enforcement.
 
 ## Identity and lanes
 

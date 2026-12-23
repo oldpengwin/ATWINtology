@@ -268,8 +268,8 @@ def build_server(session: McpSession) -> MCPServer:
         query: Annotated[str, Field(min_length=1, max_length=500)],
         scope: Scope | None = None,
         model: Annotated[str | None, Field(max_length=120)] = None,
-        limit: Annotated[int, Field(ge=1, le=100)] = 20,
-        offset: Annotated[int, Field(ge=0, le=10_000)] = 0,
+        limit: Annotated[int, Field(ge=1, le=200)] = 20,
+        offset: Annotated[int, Field(ge=0, le=100_000)] = 0,
     ) -> dict[str, Any]:
         return _call(tools.search, query, scope, model, limit, offset)
 

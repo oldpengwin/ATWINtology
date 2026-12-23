@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -10,8 +11,15 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from atwintology.errors import AtwintologyError
 from atwintology.mcp.server import ActTarget, AtwinMcpTools, McpSession, build_server
-from conftest import make_runtime
+from conftest import make_runtime, mcp_tool_golden_path
 from test_api import request, serve
+
+
+def _contract(tools) -> dict:
+    return {
+        tool.name: tool.model_dump(by_alias=True, exclude_none=True)
+        for tool in sorted(tools, key=lambda item: item.name)
+    }
 
 
 def _seed(runtime) -> None:
@@ -75,6 +83,23 @@ def test_server_exposes_five_read_only_tools_with_owner_and_lane_instructions(ru
     assert "read-only" in instructions
     assert "owner 'alice'" in instructions
     assert "collated" in instructions
+    assert set(by_name).isdisjoint(
+        {
+            "atwin_ingest",
+            "atwin_define",
+            "atwin_record",
+            "atwin_act",
+            "atwin_token",
+            "atwin_credential",
+        }
+    )
+
+
+def test_tool_contract_matches_the_golden_schema(runtime):
+    server = build_server(McpSession(runtime=runtime, owner="alice"))
+    result = asyncio.run(server.list_tools())
+    golden = json.loads(mcp_tool_golden_path().read_text(encoding="utf-8"))
+    assert _contract(result) == golden
 
 
 def test_tool_errors_are_safe_labels(runtime):

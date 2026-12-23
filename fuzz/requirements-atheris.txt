@@ -1,0 +1,18 @@
+# Fuzz-harness dependencies.
+# Linux x86_64 with CPython 3.12 only: the Atheris wheel is platform and
+# interpreter specific, so each hash below belongs to exactly one artifact.
+# Regenerate and review deliberately; this file is not a runtime dependency pin.
+--only-binary=:all:
+
+atheris==3.1.0 \
+    --hash=sha256:ec5e11f21a4c197fe91f7aea2b2de88e623c73a21fc07b105ac6329a1588457b
+
+# atwintology imports numpy at runtime; the editable install uses --no-deps.
+numpy==2.2.6 \
+    --hash=sha256:fd83c01228a688733f1ded5201c678f0c53ecc1006ffbc404db9f7a899ac6249
+
+# Build backend for the editable install (--no-build-isolation).
+setuptools==75.8.0 \
+    --hash=sha256:e3982f444617239225d675215d51f6ba05f845d4eec313da4418fdbb56fb27e3
+wheel==0.45.1 \
+    --hash=sha256:708e7481cc80179af0e556bbf0cc00b8444c7321e2700b8d8580231d13017248

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.metadata
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -112,6 +113,19 @@ def make_runtime(
     retrieval = RetrievalService(service)
     translation = TranslationService(service, retrieval)
     return Runtime(config, service, retrieval, translation)
+
+
+def mcp_tool_golden_path() -> Path:
+    """Select the pinned tool contract for the installed MCP SDK line.
+
+    MCP 2.3.x renders optional Pydantic fields as ``anyOf``/``default: null``
+    while 2.4.x renders them directly; the tool names, bounds, annotations and
+    semantics are identical. Each supported SDK line still gets an exact
+    golden rather than a relaxed comparison.
+    """
+    version = importlib.metadata.version("mcp")
+    major, minor, *_ = version.split(".")
+    return Path(__file__).parent / "golden" / f"mcp_tools-{major}.{minor}.json"
 
 
 @pytest.fixture

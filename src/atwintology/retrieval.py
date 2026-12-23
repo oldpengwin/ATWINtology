@@ -301,6 +301,8 @@ class RetrievalService:
             return self.browse(owner, scope=scope, model=model, limit=limit, offset=offset)
         if len(text) > 500:
             raise ValidationError("query is longer than 500 characters")
+        if any(ord(ch) == 0 or (ord(ch) < 32 and ch not in "\n\r\t") for ch in text):
+            raise ValidationError("query contains a control character")
         if not view.ids:
             return _page_result([], 0, limit, offset, view)
         conn = self.db.connection()

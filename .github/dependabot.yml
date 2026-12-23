@@ -1,6 +1,7 @@
 version: 2
 
 updates:
+  # pyproject.toml + uv.lock
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
@@ -8,6 +9,22 @@ updates:
     open-pull-requests-limit: 5
     groups:
       python-minor:
+        patterns:
+          - "*"
+        update-types: ["minor", "patch"]
+
+  # Hash-pinned pip requirements used by the Python matrix. The uv entry above
+  # owns pyproject.toml/uv.lock, so exclude it here to avoid duplicate updates
+  # that would break `uv lock --check`.
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    exclude-paths:
+      - "pyproject.toml"
+    groups:
+      ci-requirements:
         patterns:
           - "*"
         update-types: ["minor", "patch"]
@@ -27,6 +44,16 @@ updates:
       interval: "weekly"
     groups:
       ui-tooling:
+        patterns:
+          - "*"
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "npm"
+    directory: "/integrations/dsh-atwintology"
+    schedule:
+      interval: "weekly"
+    groups:
+      dsh-integration:
         patterns:
           - "*"
         update-types: ["minor", "patch"]
