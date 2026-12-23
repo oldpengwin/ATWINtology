@@ -50,8 +50,8 @@ atwintology ingest \
   --source chat
 ```
 
-The command is idempotent only at the observation level: it always records a
-new timestamp. Do not resend the same turn twice.
+Every ingest writes a new observation with a new timestamp; there is no
+automatic duplicate check. Do not resend the same turn.
 
 If you can state a definition that the exchange supports, attach it. This is
 cheaper and more accurate than asking a second model to infer it.
@@ -72,6 +72,18 @@ term will be marked provisional and can be clarified later.
 Use `--extract` only when the user has asked for automatic definition
 extraction. It sends the utterance to the configured local model. Leave it off
 for bulk agent traffic.
+
+When the person sharpens an existing meaning, grow that sense instead of
+silently forking it:
+
+```sh
+atwintology define rigorous "thorough, verifiable and repeatable" \
+  --owner alex --mode update
+```
+
+Default to `--mode update` in conversation. Use `--mode new` only when the
+word has a genuinely distinct second sense; the result carries the new
+`sense_id`. The API takes the same `mode` and `sense_id` fields.
 
 ### JSON and batch form
 
@@ -174,6 +186,10 @@ observation and lexicon ids. Errors use:
 
 - The store is local by default. Do not forward its contents to an external
   service, model, or website unless the person explicitly asks.
+- The embedding space is pinned to the store. Do not change the embedding
+  provider or model to make a quick test. If the space must change, the local
+  service is stopped and `atwintology reindex` runs as a deliberate maintenance
+  task; no agent should start that while people are using the ledger.
 - Do not write another person's lexicon. Use a scoped credential when one is
   configured; an agent credential can only write its own model lane.
 - Do not ask for the master token. A locally issued agent token is enough.

@@ -1,0 +1,242 @@
+# ATWINtology
+
+**A local, evolving lexicon for people and their agents.**
+
+A person's words mean what they mean *to that person*. Agent models develop
+their own usages too, and the two drift. ATWINtology records how each word is
+used, when, and by whom; lets its definition grow or split over time; and maps
+the result onto a semantic grid that expands as the vocabulary grows.
+
+It is a local-first Python service, a zero-build browser interface, a CLI, and a
+vendor-neutral agent skill. One SQLite file is the system of record.
+
+![The ATWINtology overview with the synthetic demo ledger](docs/assets/overview.png)
+
+## What it does
+
+- **Timestamped use, not a static dictionary.** Every capture appends the UTC
+  minute token. A term can materialize its whole use history as a compact
+  timestamp string, and the trend views compare recent and prior windows.
+- **Definitions that evolve in place.** A meaning gains revisions with
+  provenance. A genuinely different meaning becomes a second sense; the reader
+  can see all senses and the sense entropy of the term.
+- **Separate lanes per person and model.** Human, per-model agent, and read-only
+  collated lexicons. An agent credential can write its own model lane and
+  cannot write the human lane.
+- **A semantic grid, not a graph.** Current meaning vectors are projected with
+  PCA and placed on a plate that grows in the sequence
+  `1x1 → 1x2 → 2x2 → 3x2 → 3x3 → 4x3 → 4x4 → …`.
+  The full map animates a reflow so definitions visibly move.
+- **Hybrid retrieval.** FTS5 lexical search fused with local embedding search
+  through reciprocal-rank fusion; results carry source and confidence.
+- **Translation between vocabularies.** Concept-first mapping with a score on
+  every mapping, identity preservation, and no invented synonym below the
+  threshold.
+- **A clarification queue.** Near-duplicate definitions across terms ask the
+  person to say *same* or *different*; they are never silently merged.
+- **Local by default.** No cloud account, hosted database, frontend build step,
+  or background telemetry.
+
+## Install
+
+Requires Python 3.10 or newer and SQLite (bundled with Python).
+
+```sh
+git clone https://github.com/oldpengwin/ATWINtology.git
+cd ATWINtology
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# macOS / Linux: . .venv/bin/activate
+python -m pip install -e .
+```
+
+This installs the `atwintology` command. The package also carries its own web
+assets and fonts, so nothing needs to be built or downloaded at runtime.
+
+## First run
+
+```sh
+atwintology init --owner alex
+atwintology ingest --owner alex \
+  --text "Review the trace, then ship." \
+  --author human \
+  --definition "trace=the recorded path of a run"
+atwintology look trace --owner alex
+atwintology search "the path of a run" --owner alex
+atwintology define trace "the recorded path of a run, with its timestamps" \
+  --owner alex --mode update
+atwintology serve --open
+```
+
+`serve` binds `127.0.0.1:8755` by default. `--open` opens the browser; without it,
+open the printed URL. A synthetic teaching ledger is available:
+
+```sh
+atwintology demo --owner demo
+atwintology serve --open
+```
+
+The demo is labelled synthetic at every provenance point and can be removed with
+`atwintology demo --owner demo --reset`.
+
+## Local models
+
+The store pins its embedding space. Keeping that space stable makes old meanings
+comparable; changing it is an explicit maintenance operation.
+
+**Embeddings**
+
+```sh
+# Ollama, for a fully local model
+export ATWINTOLOGY_EMBED_PROVIDER=ollama
+export ATWINTOLOGY_EMBED_MODEL=nomic-embed-text
+# Windows PowerShell: $env:ATWINTOLOGY_EMBED_PROVIDER = "ollama"; ...
+
+atwintology init --owner alex
+```
+
+The default `ATWINTOLOGY_EMBED_PROVIDER=auto` uses a local Ollama embedding model
+when one is available and falls back to the built-in deterministic hash
+embedder. The hash embedder is a fixed, offline baseline for tests and minimal
+installations; it is not a learned semantic model. A local OpenAI-compatible
+endpoint can also be used with `ATWINTOLOGY_EMBED_PROVIDER=openai` and
+`ATWINTOLOGY_EMBED_MODEL`. See [docs/LIMITS.md](docs/LIMITS.md) for what the hash
+fallback does and does not mean.
+
+**Definition extraction**
+
+Set `ATWINTOLOGY_LLM_PROVIDER=ollama` (and optionally
+`ATWINTOLOGY_CHAT_MODEL`) or `openai` (with `ATWINTOLOGY_CHAT_MODEL`) to let a
+local chat model propose definitions. Extraction is always opt-in per call
+(`--extract` or `"extract": true`). If no chat model is configured, the
+observation is still stored and the response names the degraded path.
+
+**Changing the embedding space**
+
+Stop the service first. `reindex` takes a backup by default, then re-embeds every
+definition, revision, and observation in one transaction. It does not re-assign
+past senses; it rebuilds their vectors and context means from the stored
+observations.
+
+```sh
+atwintology reindex --provider ollama --model nomic-embed-text
+# or, after installing a new provider:
+atwintology reindex --provider hash --model hash-256
+```
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `init` | create the store and an owner |
+| `ingest` | store an observation, optionally with explicit definitions |
+| `define` | add or update a definition (`--mode update` / `new`) |
+| `look` | read one word: senses, revisions, evidence, use history |
+| `search` | hybrid lexical + vector search |
+| `terms` | browse a view by usage, recency, or spelling |
+| `overview` | counts, movers, recent evidence, clarification queue |
+| `grid` | current semantic grid with dimensions and cells |
+| `translate` | render a sentence in another vocabulary |
+| `clarify` | list or answer the distinction queue |
+| `token` | create, list, or revoke scoped credentials |
+| `serve` | run the local HTTP API and interface |
+| `doctor` | check storage, assets, and configured model endpoints |
+| `backup` | copy the SQLite store |
+| `reindex` | re-embed the store in a new or repaired space |
+| `demo` | seed the synthetic teaching ledger |
+| `skill` / `install-skill` | print or install the agent instruction |
+
+Use `atwintology <command> --help` for exact flags. Every command that returns
+data also supports `--json` where useful; all numbers in this file are examples,
+not fixed limits.
+
+## Agent integration
+
+The skill is at [skill/SKILL.md](skill/SKILL.md) and is also installed with the
+package. Write it somewhere your agent can discover:
+
+```sh
+atwintology install-skill --target .
+# writes ./atwintology/SKILL.md
+```
+
+Then issue a scoped credential for the agent's real model id:
+
+```sh
+atwintology token create --owner alex --model <model-id> --label "research agent"
+```
+
+The token is shown once. With `ATWINTOLOGY_TOKEN` set on the service, every API
+call must use the master token or a scoped credential. Agent credentials can
+write only `agent:<owner>:<model-id>` and can read their own owner's lexicons;
+they cannot write `human:<owner>`, name another model's lane, create
+credentials, or resolve a clarification. In local open mode (no
+`ATWINTOLOGY_TOKEN`) those checks are not enforced, which is appropriate only
+for a single-user loopback install.
+
+The same API is available with `curl`, Python, or any shell-capable agent. See
+[docs/API.md](docs/API.md) and [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md).
+
+## Privacy and safety, stated plainly
+
+- The store lives under the configured home directory (`.atwintology` by
+  default). Nothing is sent anywhere unless you configure a model endpoint.
+- This is a **language record, not an execution control**. It records who said
+  what, when, and how meaning moved. It does not certify an agent's intentions,
+  stop an agent from acting, or replace permissions and audits on the tools an
+  agent can use.
+- The human lane is authored by the person. An agent writes its own model lane.
+  A collated view is read-only.
+- Credential tokens are stored as SHA-256 hashes; the plaintext is shown once.
+  The open loopback mode has no authentication by design.
+- Definitions are evidence, not verdicts. Provisional words are a held place,
+  not an invented meaning.
+
+See [docs/SECURITY.md](docs/SECURITY.md) for the exact boundary and what it does
+not cover.
+
+## Tests and measurements
+
+```sh
+python -m pytest -q
+python tests/ui/run_smoke.py
+python benchmarks/benchmark.py --terms 5000 --observations 5000 --queries 50
+```
+
+The browser smoke needs Node.js and Playwright (`npm install` in `tests/ui`); it
+uses a system Chrome. The benchmark uses a deterministic hash-256 embedder by
+default, so it measures storage, FTS, vector search, and the grid rather than a
+particular model's latency. On this development machine, a 2,000-term /
+8,000-use synthetic ledger took about 3.5 seconds to define, 4.8 seconds to
+ingest, 0.2 seconds to project, and 23 ms per warm search, in a 22 MB store and
+about 60 MB RSS. A 5,000-term run also completed; its ingest time varied with
+host load, so the stable row is the one reported. Details and how to reproduce
+them are in [docs/LIMITS.md](docs/LIMITS.md) and
+[benchmarks/README.md](benchmarks/README.md).
+
+What the tests cover: tokenization and Unicode, the timestamp store, sense
+history, lanes, extraction, credentials, clarification, hybrid retrieval,
+translation, the grid sequence, API authorization and CSRF/origin checks, body
+and collection bounds, hostile inputs, concurrent writers, the CLI, embedding
+reindexing, and a browser smoke over the main flows, including 360, 390, and 720
+CSS-pixel layouts (the 720 pass is a 200%-zoom-equivalent layout) and the
+grid-growth/reflow path. The suite exercises the engine through its public
+services and the running HTTP service, with direct database assertions where the
+invariant is the persisted state.
+
+## Project layout
+
+```text
+src/atwintology/   shipped engine, API, CLI, skill, and web interface
+skill/             vendor-neutral agent instruction
+docs/              architecture, API, data model, security, limits, integration
+tests/             behavior, integration, hostile-input, concurrency, and UI smoke
+benchmarks/        reproducible local measurements
+PRODUCT.md         what this is for and what it is not
+DESIGN.md          the visual system
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE). The bundled fonts are shipped with their own OFL
+license files under `src/atwintology/web/fonts/`.

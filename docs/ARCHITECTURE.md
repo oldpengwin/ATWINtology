@@ -56,7 +56,7 @@ CLI / HTTP API / browser
 | `trends.py` | bucket aggregation, velocity, sparklines, stamp tokens |
 | `retrieval.py` | FTS5 + vector search with reciprocal-rank fusion |
 | `translate.py` | source-concept extraction and target rendering |
-| `api.py` / `server.py` | local HTTP contract, auth, CSRF, static UI |
+| `api.py` | local HTTP contract, auth, CSRF, static UI |
 | `web/` | zero-build browser client |
 
 ## Core data model
@@ -73,8 +73,8 @@ so a model can never contaminate the human lane by writing to it.
 `terms` are unique per lexicon by normalized surface. `term_surfaces` keeps
 observed casing/diacritic variants. `senses` own a definition, definition
 vector, running context centroid, usage count, confidence, and source. Each
-sense has many `sense_revisions`; the current revision is explicit and any
-prior revision can be restored. `observations` retain the utterance, speaker,
+sense has many `sense_revisions`; the current revision is explicit and every
+prior revision remains inspectable. `observations` retain the utterance, speaker,
 role, source, model, timestamp, conversation, and context vector.
 `occurrences` join an observation and a term once, with a count and the
 context window used to assign it. `term_minutes` is the compact use history
@@ -142,11 +142,12 @@ For `n` occupied terms, dimensions are grown in the observed sequence:
 - 7-9: 3x3
 - 10-12: 4x3
 - 13-16: 4x4
-- then two width increments, two height increments, repeating.
+- then alternate one width and one height.
 
 Algorithmically: start at 1x1; add one height for the second cell; then add
-width twice, height twice, while capacity is below `n`. The grid therefore
-grows to the right, then downward, without leaving a large empty region.
+width to reach 2x2; from there alternate width and height while capacity is
+below `n`. The grid therefore grows rightwards and downwards without leaving a
+large empty region.
 
 Placement:
 
@@ -223,13 +224,14 @@ The system does not silently merge those terms.
   calls.
 - Request bodies are capped, JSON is parsed once, and error bodies use fixed
   labels. Remote model error strings are not copied into responses or logs.
-- No endpoint accepts a path. Lexicon ids and owners are validated against an
-  allowlist of characters; the only file paths are derived from the configured
-  data directory.
+- No data endpoint accepts a path. Lexicon ids and owners are validated against
+  an allowlist of characters; data paths derive from the configured home and
+  static assets from the package's web directory.
 - The UI renders untrusted strings with DOM text nodes, never `innerHTML`.
 - SQL uses named parameters for every value. FTS query text is quoted token by
   token.
-- No credentials are stored in the database.
+- Credentials are stored only as SHA-256 token hashes plus non-secret metadata;
+  the plaintext token is shown once at issue time.
 
 ## Failure and concurrency model
 

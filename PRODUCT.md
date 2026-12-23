@@ -48,8 +48,8 @@ reading, agent tools, and low-friction cross-person translation.
   and unresolved distinctions in the browser.
 - Collaborators can translate a message from one person's lexicon into another
   person's vocabulary while keeping the underlying concept visible.
-- The data stays on the person's machine by default. Optional local model
-  endpoints are the only outbound integration the product initiates.
+- The data stays on the person's machine by default. Configured model endpoints
+  are the only outbound integration the product initiates.
 
 ## Capabilities and Constraints
 
@@ -57,8 +57,8 @@ reading, agent tools, and low-friction cross-person translation.
   source, and optional conversation id.
 - Separate a human's own dictionary from each agent model's dictionary and from
   a combined view.
-- Store compact occurrence history and expose the Google-Trends-style timestamp
-  token and trend series.
+- Store compact occurrence history and expose the timestamp token and trend
+  series.
 - Keep definition revisions instead of flattening them into one string.
 - Use a local model for optional definition extraction and embeddings; use
   explicit definitions without any model.

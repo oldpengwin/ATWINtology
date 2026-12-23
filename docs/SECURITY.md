@@ -1,0 +1,166 @@
+# Security model
+
+This document is deliberately narrower than "secure". It names the boundary
+that exists, who is trusted inside it, and the properties this system does not
+provide.
+
+## The claim
+
+ATWINtology is a local **language record with lane separation and provenance**.
+It is not an execution control. It cannot prevent an agent from acting, certify
+that a model is what it claims to be, or replace permissions on the tools an
+agent can use.
+
+What it does provide is:
+
+- a human lane and a separate lane for each agent model;
+- a credential that binds an API caller to one owner and one lane;
+- a refusal to let an agent credential write the human lane or name another
+  model;
+- named provenance on every observation, sense, and definition revision;
+- visible clarification instead of a silent merge.
+
+A control assessment that needs to know *which person or model produced this
+meaning, and when*, can use those properties. A control assessment that needs to
+stop a process from running a command needs an execution boundary elsewhere.
+
+## Threat model
+
+**In scope**
+
+- A local process on the same OS account that can open the loopback port or read
+  the data directory. It can read the store; it can use open mode or a token if
+  it has one. It cannot be told apart from the user's own tools.
+- A browser page from another origin trying to write to the service. It is
+  stopped by the `Origin` check when a browser sends `Origin`.
+- An agent that has a scoped credential but tries to write a different lane,
+  choose another model id, create a credential, create an owner, seed a demo, or
+  resolve a human distinction. It is refused with `403`.
+- A remote client on a non-loopback bind when a token is configured. It must
+  present a bearer token and is confined to its principal.
+- Accidental data loss from an unlabelled reset, an unbounded request, a malformed
+  model response, or a failed write transaction.
+
+**Out of scope**
+
+- A different OS user, administrator, root access, malware, or physical access.
+  There is no encryption at rest.
+- A stolen token. Credentials are bearer material; anyone holding one can use it
+  until it is revoked. Revocation is durable, but a copy remains a copy.
+- A compromised local model endpoint. The service validates the JSON shape and
+  checks extracted terms against the utterance, but it does not prove the model
+  is honest.
+- Traffic confidentiality. Non-loopback HTTP is still HTTP; use a TLS-terminating
+  reverse proxy if the network is not trusted.
+- Denial of service by an authenticated client that is willing to spend the
+  server's CPU or write budget. There is no rate limiter.
+- The authenticity of the word "agent". A credential identifies a lane; it does
+  not attest that the process on the other end is that model.
+
+## Identity and lanes
+
+| Principal | Read | Write |
+| --- | --- | --- |
+| open mode (no `ATWINTOLOGY_TOKEN`) | every owner | every human/agent lane |
+| master (`ATWINTOLOGY_TOKEN`) | every owner | every lane |
+| human credential | its owner | `human:<owner>` |
+| agent credential | its owner | `agent:<owner>:<model>` |
+
+The owner id, model id, and principal are checked at the service boundary, not
+only in the browser. A contradictory `owner`, `author_kind`, `model`, or `scope`
+is rejected, not silently corrected. An agent credential sees only itself in
+`GET /credentials`; a human credential sees only itself; only the master sees the
+list. The master is required for cross-owner reads and translations. In open
+mode there is no principal, so cross-owner operations work by design.
+
+The human lane is authored by the person. The service does not let an agent
+credential write it. That protection assumes the agent does not also hold the
+master token or the filesystem path to the database. If it does, the OS boundary
+has already been crossed.
+
+## Credentials
+
+- A token is `atl_a_…` or `atl_h_…` followed by 32 random bytes, URL-safe encoded
+  (about 256 bits of entropy).
+- Only a SHA-256 digest, a 12-character display prefix, and non-secret metadata
+  are stored. The plaintext token is shown once at creation.
+- Revocation sets `revoked_at`; the row remains so revocation is durable.
+- There is no expiry, password login, account loop, or mfa. This is a local tool.
+- `ATWINTOLOGY_TOKEN` is a master secret. Use a long random value and keep it out
+  of shell history, process listings, and prompt logs. If it leaks, regenerate it
+  and revoke issued credentials.
+- A non-loopback bind refuses to start without a token. That is a startup guard,
+  not a claim that the resulting HTTP connection is encrypted.
+
+The browser stores its token in `localStorage` after the auth gate. That is
+appropriate for a local-only interface with no third-party scripts, but any
+script that can execute in the page's origin can read it. The interface uses DOM
+text nodes, not `innerHTML`, and serves a deny-by-default CSP. If you do not need
+server auth, use loopback open mode rather than putting a master token in the
+browser.
+
+## HTTP boundary
+
+- Default bind: `127.0.0.1:8755`. A non-loopback bind requires a token at
+  configuration time.
+- A request whose `Host` is not the configured host, `localhost`, `127.0.0.1`,
+  `::1`, or an allowlisted origin host is refused. This blocks the common
+  DNS-rebinding path to a local service.
+- Browser writes (`POST`, `DELETE`) require a same-origin `Origin` or an entry in
+  `ATWINTOLOGY_ALLOWED_ORIGINS`. Requests without `Origin` are CLI/agent calls.
+  This is CSRF protection, not authentication.
+- Request bodies must be `application/json` with a valid `Content-Length` and are
+  capped (2 MB). A body that exceeds the cap is refused with `413` before it is
+  read.
+- Batch requests are capped at 100 observations; definitions at 64; text at
+  20,000 characters by default; a batch item that fails is reported at its index
+  rather than silently dropped.
+- API errors use fixed local labels. Error text from a model endpoint is not
+  copied into responses or logs.
+- The static UI is served only from the package's web directory. Path traversal
+  is refused; the frontend is not a general static file server.
+- `GET /api/v1/health` is public and reports only name, version, and whether auth
+  is required. It does not return tokens, paths, or model credentials.
+
+## Data handling
+
+- The store is a single SQLite file under the configured home. The default home
+  is `.atwintology` in the user's profile. The directory is not automatically
+  encrypted or permission-hardened; use OS controls and backups appropriate to
+  the machine.
+- Logging is local. HTTP access logs are at debug level; model provider error
+  strings are not forwarded into API responses.
+- The configured embedding/chat endpoints receive the text they are asked to
+  embed or extract. With the default localhost endpoints and local models, that
+  traffic stays on the machine. Configuring a remote OpenAI-compatible URL is a
+  deliberate transfer of that text to that endpoint.
+- `extract` is opt-in. With no chat model, definition extraction is reported as
+  degraded instead of inventing a definition.
+- There is no telemetry, callback, account, or cloud index. The frontend loads
+  only local assets and fonts.
+- Backup copies are full copies of the store. Protect and expire them like the
+  original.
+
+## Reindex and live services
+
+Changing the embedding space is a maintenance operation. The CLI takes a backup
+by default and performs all vector/metadata updates in one transaction. A
+service still running in the old space will refuse subsequent embeddings once
+the metadata changes, rather than mixing fields; it must be restarted. The
+reindex does not re-assign past senses, so a change of model can leave old
+sense-assignment decisions in place with new vectors. Treat it as a deliberate
+vector migration, not a semantic reset.
+
+## Operational checklist
+
+- Keep the bind on loopback unless you have a token and a transport boundary.
+- Set a long random master token; do not commit it. Issue per-agent credentials.
+- Do not paste the master token into an agent prompt. The agent should hold its
+  own scoped credential.
+- Revoke a credential when a model or agent installation goes away.
+- Stop the service before `reindex`. Keep the automatic backup.
+- Treat the database and its backups as private data.
+- If a model endpoint is remote, decide explicitly whether the text may leave the
+  machine.
+- Do not represent this store as an execution approval, a monitoring product, or
+  proof of a model's intentions. It records language and provenance.

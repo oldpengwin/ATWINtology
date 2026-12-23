@@ -10,9 +10,7 @@
 
 **FIRST VIEWPORT.** A 252 px forest rail sits against a bone canvas. The page opens with a large serif statement, "A living record of how you mean." Under it, an asymmetric spread: a ledger of moving words on the left, and a bordered semantic-grid plate on the right. The primary action, "Capture", sits at the top of the rail and is available on every screen.
 
-**FORM.** Code-led composition built directly from the workbench grammar. No image-gen comp was used. The direction is carried by hierarchy, rules, grid, and actual lexicon content rather than decorative illustration.
-
-**FINISH.** Unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance.
+**FORM.** The composition is built from HTML, CSS, and SVG; hierarchy, rules, the grid, and actual lexicon content carry the direction rather than decorative illustration.
 
 ## Modes
 
@@ -63,9 +61,9 @@ Self-hosted families with local fallbacks:
 ## Layout
 
 - **Desktop:** fixed 252 px rail, 32 px main gutter, content maximum 1480 px.
-- **Tablet:** the rail collapses to a 68 px icon rail; controls remain labelled
+- **Tablet:** the rail collapses to a 78 px icon rail; controls remain labelled
   through accessible names.
-- **Mobile:** the rail becomes a bottom tab bar at 360 px; the top row carries
+- **Mobile:** below 760 px the rail becomes a bottom tab bar; the top row carries
   the owner and view selectors.
 - The primary content is an asymmetric spread, not a grid of equal cards.
 - Panels are sheets: square corners, 1 px rules, 12–18 px padding. Nested cards
@@ -80,15 +78,16 @@ Self-hosted families with local fallbacks:
 - Inputs: 44 px height, 1 px rule, 4 px radius, paper-2 fill. Focus is a 2 px
   leaf ring offset by 2 px. Error text is actionable and placed below.
 - Table rows: 52 px minimum, hairline dividers, hover tint only, no per-row
-  border box. Term is set in the interface face, definitions in readable body
+  border box. The term is set in the display serif, definitions in readable body
   text, token/score values in mono.
 - Tabs: underline on paper, no pill containers.
 - Empty states: a short statement, one direct action, and a second path using
   the CLI. Never a decorative illustration standing in for the feature.
 - Loading: skeleton rows matching the final table rhythm.
 - Toasts: bottom-right, 6 s, dismissible; errors persist until dismissed.
-- Dialogs: native `<dialog>` only for capture and destructive confirmation;
-  word detail and clarification answers stay inline or in a side sheet.
+- Dialogs: native `<dialog>` for capture, owner creation, token reveal, and
+  destructive confirmation; word detail and clarification answers stay inline or
+  in a side sheet.
 
 ## Motion
 
