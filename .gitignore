@@ -1,0 +1,38 @@
+# Local data
+.atwintology/
+*.atwintology/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Node and tooling
+node_modules/
+.playwright/
+.impeccable/config.local.json
+.impeccable/live/
+.impeccable/review/
+.impeccable/mocks/
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

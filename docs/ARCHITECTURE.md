@@ -1,0 +1,251 @@
+# Architecture
+
+## One sentence
+
+Observations become terms; definitions become ranked senses with vectors; a
+lexicon's senses become a moving, expanding grid; and a translation maps one
+lexicon's concepts into another lexicon's nearest senses.
+
+## Goals and non-goals
+
+**Goals**
+
+- Keep a private, portable, inspectable dictionary on one machine.
+- Separate a human's language from each agent model's language and expose a
+  combined view without mutating either source.
+- Preserve every definition revision and the evidence behind it.
+- Work without an LLM if a definition is supplied; use a local model when
+  configured; never require a vendor.
+- Make the interface useful to a person and cheap to call from an agent.
+- Be honest about what has been verified and what has not.
+
+**Non-goals**
+
+- Training, fine-tuning, or distilling model weights.
+- Scraping a web encyclopedia or shipping a copyrighted lexicon.
+- A cloud account, a hosted database, or background telemetry.
+- A perfect natural-language rewriter. Translation is a transparent lexical
+  transformation with concept evidence, not an LLM paraphrase.
+- Supporting million-tenant concurrent writers from one laptop. The local
+  service is a single-user, multi-agent store; the limits are measured and
+  documented.
+
+## Layers
+
+```text
+CLI / HTTP API / browser
+            |
+      LexiconService
+   ingest  lookup  search  translate  clarify  grid
+       \     |       |        |        |       /
+        \    |       |        |        |      /
+      LexiconStore + VectorIndex + FTS5 + ModelGateway
+                      |
+                  SQLite WAL
+                (one file, atomic)
+```
+
+| Module | Responsibility |
+| --- | --- |
+| `config.py` | environment, paths, validation, provider selection |
+| `db.py` | schema, migrations, transaction, connection, bounds |
+| `tokenize.py` | Unicode surface tokens, normalization, timestamp tokens |
+| `providers.py` | embedding and definition gateways, local model health |
+| `lexicon.py` | core ingestion, sense assignment, revisions, clarification |
+| `grid.py` | PCA projection, grid dimensions, semantic cell assignment |
+| `trends.py` | bucket aggregation, velocity, sparklines, stamp tokens |
+| `retrieval.py` | FTS5 + vector search with reciprocal-rank fusion |
+| `translate.py` | source-concept extraction and target rendering |
+| `api.py` / `server.py` | local HTTP contract, auth, CSRF, static UI |
+| `web/` | zero-build browser client |
+
+## Core data model
+
+`owners` and `lexicons` identify a person and the language lanes attached to
+them. A lexicon id is stable:
+
+- `human:<owner>` - what the person themselves said.
+- `agent:<owner>:<model>` - what a specific model said to that person.
+
+A combined view is never a row. It is a resolved set of lexicons with weights,
+so a model can never contaminate the human lane by writing to it.
+
+`terms` are unique per lexicon by normalized surface. `term_surfaces` keeps
+observed casing/diacritic variants. `senses` own a definition, definition
+vector, running context centroid, usage count, confidence, and source. Each
+sense has many `sense_revisions`; the current revision is explicit and any
+prior revision can be restored. `observations` retain the utterance, speaker,
+role, source, model, timestamp, conversation, and context vector.
+`occurrences` join an observation and a term once, with a count and the
+context window used to assign it. `term_minutes` is the compact use history
+that produces the timestamp token and all trend queries.
+
+`clarifications` hold a question about two nearly identical senses. Their
+answer becomes a `sense_relation`: `equivalent` or `contrast` with a note.
+
+All writes are in `BEGIN IMMEDIATE` transactions. Reads use WAL snapshots.
+`meta.mutation_epoch` increments on any term/sense/vector mutation and is the
+cache key for the in-process vector and FTS indexes.
+
+## Ingestion state machine
+
+```text
+parse input
+  -> reject bad owner / time / size / content type
+  -> ensure owner and lexicon
+  -> embed observation context
+  -> tokenize and collect surface counts
+  -> find known terms, create new terms
+  -> definitions:
+       explicit definitions: validate, embed, assign sense, append revision
+       local extraction: ask model for terms+definitions, then same path
+  -> for every term occurrence:
+       choose sense by context similarity if ambiguous
+       write occurrence and term_minutes and term_stats
+  -> detect near-duplicate senses, create clarifications
+  -> increment mutation epoch
+  -> return observation, terms, warnings, degraded reason
+```
+
+Failures are explicit. An observation is not partially committed: all rows for
+it land in one transaction. Model calls happen before the write transaction.
+If a required embedding backend is down, the request fails with a labelled
+error and no rows are written. If an optional extraction backend is down, the
+ingest may proceed with explicit definitions and marks the response
+`degraded` with a reason; the warning is also visible in the UI.
+
+## Timestamp token
+
+Each observation has a UTC `YYYYMMDDHHMM` stamp. The term store aggregates the
+same stamp by count in `term_minutes`; this is the compact form of the
+timestamp stream. On read, a term can materialize the sorted stamps (with
+repetition for a count) as a string. The API caps a materialized string and
+reports `truncated` and `total` so a long-lived term cannot produce an
+unbounded response.
+
+Trend queries aggregate the minute rows into day, week, or month buckets.
+Velocity compares the recent half-window with the previous half-window with a
++1 prior smoothing term. A rising word is not a claim about quality.
+
+## Semantic grid
+
+The grid is a square-ish plate, not a graph. Edges are deliberately absent:
+two terms with similar vectors are close even if they came from unrelated
+contexts.
+
+For `n` occupied terms, dimensions are grown in the observed sequence:
+
+- 1 term: 1x1
+- 2: 1x2
+- 3-4: 2x2
+- 5-6: 3x2
+- 7-9: 3x3
+- 10-12: 4x3
+- 13-16: 4x4
+- then two width increments, two height increments, repeating.
+
+Algorithmically: start at 1x1; add one height for the second cell; then add
+width twice, height twice, while capacity is below `n`. The grid therefore
+grows to the right, then downward, without leaving a large empty region.
+
+Placement:
+
+1. Each term has one vector: the usage-weighted mean of its current sense
+   vectors, with the dominant sense weighted most.
+2. The matrix of term vectors is centered; the first two principal components
+   become normalized `(x, y)`. Signs are fixed deterministically by the
+   largest-magnitude loading.
+3. Terms are ordered by `(y, x)` so positions close in meaning remain close in
+   the ordering.
+4. They fill cells in row-major order. The number of cells is the grown
+   capacity; cells beyond `n` are empty.
+
+All of this runs on read and is deterministic for a given vector set. A
+definition change changes a term's vector and therefore can move it. "Reflow"
+is not random; it is the same function with new inputs. The browser animates
+cells from their previous coordinates when the same view is refreshed.
+
+## Retrieval
+
+Hybrid retrieval returns sense-level candidates:
+
+1. FTS5 matches quoted query tokens against `sense_fts` (term plus current
+   definition), filtered to the resolved lexicons.
+2. The vector index computes cosine similarity against current sense vectors.
+3. Reciprocal-rank fusion combines both with `k = 60`, preserving the
+   original lexical and semantic scores.
+4. Results are de-duplicated to the best sense per term for the word list.
+
+The vector index is in-process and cache-keyed by `mutation_epoch`. It uses one
+contiguous float32 matrix for numpy dot products. The cache is bounded by the
+number of senses in the store; a service should watch memory for very large
+lexicons. The limits file records the measured range.
+
+## Translation
+
+Translation is concept-first and transparent.
+
+1. Resolve source and target lexicon sets.
+2. Match the longest known term spans from the source set in the input text.
+3. For each match, choose the source sense with the highest context + definition
+   similarity.
+4. If the exact term exists in the target with a compatible sense, keep it.
+   Otherwise rank target senses by combined definition/context cosine.
+5. Accept a mapping above the translation threshold; render it. Below the
+   threshold, preserve the source term and carry the unmatched concept in the
+   response rather than inventing a synonym.
+6. Return the translated text, ordered `concepts`, ordered `mappings`, and a
+   list of `unmapped` spans.
+
+No external service is involved. The caller can use the returned concepts to
+render a fluent sentence with any model it likes.
+
+## Clarification
+
+A new sense is compared with other senses in the same lexicon. If the two
+definitions are above the near-duplicate threshold (default 0.93) and belong
+to different terms, the service opens one clarification for the unordered pair.
+The same query never opens a duplicate. Answers:
+
+- `same`: record an `equivalent` relation and resolve.
+- `different`: record a `contrast` relation with the person's note.
+- `dismiss`: resolve without a relation.
+
+The system does not silently merge those terms.
+
+## Security boundaries
+
+- The service binds loopback by default. A non-loopback bind requires an access
+  token; the server refuses to start otherwise.
+- If `ATWINTOLOGY_TOKEN` is set, all `/api` calls require `Authorization: Bearer`.
+- State-changing browser requests with an `Origin` must match the service's own
+  origin (or an explicit allowlist). Requests without an Origin are CLI/agent
+  calls.
+- Request bodies are capped, JSON is parsed once, and error bodies use fixed
+  labels. Remote model error strings are not copied into responses or logs.
+- No endpoint accepts a path. Lexicon ids and owners are validated against an
+  allowlist of characters; the only file paths are derived from the configured
+  data directory.
+- The UI renders untrusted strings with DOM text nodes, never `innerHTML`.
+- SQL uses named parameters for every value. FTS query text is quoted token by
+  token.
+- No credentials are stored in the database.
+
+## Failure and concurrency model
+
+- SQLite connection per thread, WAL, foreign keys on, busy timeout 8s.
+- Write transactions retry only for `SQLITE_BUSY` on acquisition, then raise
+  a labelled error. They never auto-repeat a write that may have landed.
+- Embedding/generation calls have timeouts and one retry only for an
+  idempotent read-style request. No background writes.
+- A failed transaction rolls back entirely. The response says what failed;
+  no partial success is returned as success.
+- `mutation_epoch` and all affected rows commit atomically.
+
+## Repository boundaries
+
+- `src/atwintology/` is shipped code. Tests live only under `tests/`.
+- `skill/SKILL.md` is the vendor-neutral agent instruction.
+- `docs/` owns architecture, API, data model, security, and measured limits.
+- No third-party source text, personal data, or external design reference is
+  copied into the product.
