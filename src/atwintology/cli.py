@@ -436,11 +436,27 @@ def _cmd_token(args: argparse.Namespace) -> int:
                 model=args.model,
                 label=args.label,
             )
-            if args.json:
+            out_path = getattr(args, "out", None)
+            if out_path:
+                target = Path(out_path).expanduser()
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(result["token"] + "\n", encoding="utf-8")
+                try:
+                    target.chmod(0o600)
+                except OSError:
+                    pass
+                if args.json:
+                    redacted = dict(result)
+                    redacted["token"] = f"<written to {target}>"
+                    _emit_json(redacted)
+                else:
+                    print(f"Token written to {target} (not printed to stdout).")
+                    print(f"id: {result['id']}  owner: {result['owner_id']}  kind: {result['kind']}  model: {result['model']}")
+            elif args.json:
                 _emit_json(result)
             else:
                 print(result["token"])
-                print("Store this token now; it is shown once.")
+                print("Store this token now; it is shown once (use --out <file> to avoid stdout).")
                 print(f"id: {result['id']}  owner: {result['owner_id']}  kind: {result['kind']}  model: {result['model']}")
             return 0
         if args.action == "list":
@@ -499,7 +515,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     finally:
         worker_stop.set()
         if worker_thread is not None:
-            worker_thread.join(timeout=5)
+            worker_thread.join(timeout=15)
         server.server_close()
         runtime.close()
     return 0
@@ -549,17 +565,27 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     runtime = _runtime()
     try:
         status = runtime.service.status(probe=True)
+        sync_markers = ("onedrive", "dropbox", "google drive", "icloud", "box sync")
+        db_path_lower = str(runtime.config.db_path.resolve()).lower()
+        in_sync_root = any(marker in db_path_lower for marker in sync_markers)
         checks = {
             "database": runtime.config.db_path.is_file(),
             "web_ui": (Path(__file__).resolve().parent / "web" / "index.html").is_file(),
             "agent_skill": (Path(__file__).resolve().parent / "agent_skill.md").is_file(),
         }
+        warnings = []
+        if in_sync_root:
+            warnings.append(
+                "Database path appears to be inside a cloud-synced folder; move ATWINTOLOGY_HOME to a local unsynced directory or enable disk encryption."
+            )
         if args.json:
-            _emit_json({"status": status, "checks": checks})
+            _emit_json({"status": status, "checks": checks, "warnings": warnings})
         else:
             print(f"database: {runtime.config.db_path} ({'ok' if checks['database'] else 'missing'})")
             print(f"web ui: {'ok' if checks['web_ui'] else 'missing'}")
             print(f"agent skill: {'ok' if checks['agent_skill'] else 'missing'}")
+            for warning in warnings:
+                print(f"warning: {warning}")
             models = status["models"]
             emb = models["embedding"]
             print(f"embedding: {emb['provider']} / {emb['model']} ({emb['dim']}d)")
@@ -805,6 +831,7 @@ def build_parser() -> argparse.ArgumentParser:
     token.add_argument("--kind", choices=("agent", "human"), default="agent")
     token.add_argument("--model", default=None)
     token.add_argument("--label", default="")
+    token.add_argument("--out", default=None, help="write created token to a file instead of stdout")
     token.add_argument("id", nargs="?", default=None)
     token.add_argument("--json", action="store_true")
     token.set_defaults(func=_cmd_token)

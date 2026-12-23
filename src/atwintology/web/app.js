@@ -166,7 +166,12 @@ function viewUnavailable() {
 }
 
 function getToken() {
-  return localStorage.getItem(STORAGE.token) || "";
+  return sessionStorage.getItem(STORAGE.token) || localStorage.getItem(STORAGE.token) || "";
+}
+
+function clearToken() {
+  sessionStorage.removeItem(STORAGE.token);
+  localStorage.removeItem(STORAGE.token);
 }
 
 function ownerById(id) {
@@ -277,7 +282,7 @@ async function apiFetch(path, { method = "GET", body = null, timeout = 60000 } =
     failure.hint = payload?.error?.hint || "";
     failure.status = response.status;
     if (response.status === 401) {
-      localStorage.removeItem(STORAGE.token);
+      clearToken();
       showAuthGate("That credential is not valid for this ledger.");
     }
     throw failure;
@@ -307,10 +312,15 @@ function resetTranslationState() {
 }
 
 function showAuthGate(message = "") {
-  resetTranslationState();
-  $("#app").hidden = true;
-  $("#auth-gate").hidden = false;
+  const gate = $("#auth-gate");
   const error = $("#auth-error");
+  // Debounce concurrent 401s so open drafts are not repeatedly wiped.
+  if (!gate.hidden) {
+    if (message) error.textContent = message;
+    return;
+  }
+  $("#app").hidden = true;
+  gate.hidden = false;
   error.textContent = message;
   const input = $("#auth-token");
   if (!input.value) input.value = "";
