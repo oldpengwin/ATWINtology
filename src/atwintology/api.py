@@ -341,7 +341,17 @@ class ApiHandler(BaseHTTPRequestHandler):
             )
             status = 500
         finally:
-            LOG.info("%s %s -> %s in %.1fms", method, urlsplit(self.path).path, status, (time.monotonic() - started) * 1000)
+            try:
+                request_path = urlsplit(self.path).path
+            except ValueError:
+                request_path = "<invalid>"
+            LOG.info(
+                "%s %s -> %s in %.1fms",
+                method,
+                request_path,
+                status,
+                (time.monotonic() - started) * 1000,
+            )
 
     def _handle_static(self, path: str) -> int:
         if path in {"", "/"}:
@@ -858,9 +868,12 @@ def _http_error(code: int, message: str | None) -> AtwintologyError:
 
 def _path_int(path: str) -> int:
     tail = path.rsplit("/", 1)[-1]
-    if not tail.isdigit():
+    if not tail.isascii() or not tail.isdigit():
         raise NotFoundError("Resource not found")
-    return int(tail)
+    try:
+        return int(tail)
+    except ValueError as exc:
+        raise NotFoundError("Resource not found") from exc
 
 
 def _require_owner_read(principal: Principal | None, owner: str) -> None:

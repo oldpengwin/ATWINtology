@@ -113,7 +113,7 @@ false`, `idempotentHint: true`, and `openWorldHint: false` annotations.
 | Tool | Input | Result |
 | --- | --- | --- |
 | `atwin_lookup` | `term`, optional `scope`/`model` | Exact term detail from `RetrievalService.detail`. An absent term returns `found: false` rather than an MCP error. |
-| `atwin_search` | `query`, optional `scope`/`model`, `limit` 1–100, `offset` | Hybrid ranked search (exact + FTS5 + vector RRF). Each item carries its `score`. Same ranking as `GET /api/v1/terms?q=`. |
+| `atwin_search` | `query`, optional `scope`/`model`, `limit` 1–200, `offset` 0–100,000 | Hybrid ranked search (exact + FTS5 + vector RRF). Each item carries its `score`. Same ranking and page bounds as `GET /api/v1/terms?q=`. |
 | `atwin_suggest` | `query`, optional `scope`/`model`, `limit` 1–20 | A short ranked search, not a prefix-only trie. Exact lookup is folded into the ranking; the evidence shape matches `atwin_search`. |
 | `atwin_stats` | optional `scope`/`model` | The selected view's overview/counts plus the bound owner's language-feed status. Never global or cross-owner totals. |
 | `atwin_validate` | `act`, `term`, optional `sense_id`, `text`, `to`, `reply_to`, `request_key`, `client_id` | A read-only language-mesh grammar check (below). |
@@ -208,6 +208,34 @@ Important properties:
   `POST /api/v1/language/ack`; then the host writes through the HTTP API or the
   host adapter.
 
+## Contract conformance
+
+The MCP tool surface is checked as a contract, not only exercised by happy-path
+calls:
+
+- `tests/test_mcp.py` compares `MCPServer.list_tools()` for every tool with a
+  golden JSON schema and asserts that the advertised set contains no ingest,
+  define, record, act, credential, or token tool.
+- `tests/test_mcp_stdio.py` starts the real child and asserts that its
+  `initialize`/`list_tools` result matches the same golden after transport
+  serialization.
+- `tests/test_mcp_parity.py` sends the hostile lookup/search inputs and page
+  bounds through both the HTTP client and the MCP tool path and requires the
+  same refusal/acceptance outcome; `atwin_validate` note controls are refused by
+  HTTP and returned as a structured `invalid_request` issue by the read-only
+  validator.
+- Control characters are refused at the shared service boundaries:
+  `normalize_term`, `RetrievalService.search`, and `_clean_note`. The adapter's
+  Pydantic bounds are `limit` 1–200, `offset` 0–100,000, `query` ≤ 500
+  characters, and the service's term normalization limit is 80 characters.
+
+The supported SDK lines render optional Pydantic fields differently: MCP 2.3.x
+uses `anyOf`/`default: null` for them, while 2.4.x emits the direct form. The
+tool names, bounds, annotations, and semantics are identical. Each line therefore
+has its own exact golden (`tests/golden/mcp_tools-2.3.json` and
+`tests/golden/mcp_tools-2.4.json`), selected from the installed `mcp` version;
+the comparison is not relaxed.
+
 ## Errors
 
 Domain failures at the MCP tool boundary are mapped to fixed, safe messages of
@@ -244,15 +272,20 @@ The tests live outside the package:
 
 ```sh
 uv sync --extra mcp --extra dev
-uv run --extra mcp --extra dev pytest tests/test_mcp.py tests/test_mcp_stdio.py -q
+uv run --extra mcp --extra dev pytest tests/test_mcp.py \
+  tests/test_mcp_stdio.py tests/test_mcp_parity.py -q
 ```
 
 `tests/test_mcp.py` covers the five tool surfaces, owner binding, per-call
 authentication, revocation, read-lane parity with HTTP, structured grammar
 issues, the read-only validator (no act/event/lexicon writes), idempotent
-deduplication, and the HTTP act parity for valid and invalid acts.
-`tests/test_mcp_stdio.py` starts the real `python -m atwintology.mcp` child and
-performs the MCP initialize/list/call handshake over stdio.
+deduplication, the golden tool contract, and the HTTP act parity for valid and
+invalid acts. `tests/test_mcp_stdio.py` starts the real
+`python -m atwintology.mcp` child and performs the MCP initialize/list/call
+handshake over stdio, comparing the post-transport tool schemas with the golden.
+`tests/test_mcp_parity.py` holds the hostile-input and page-bound parity cases.
+The HTTP parser regressions found by the Atheris API harness are pinned in
+`tests/test_api_parser.py`.
 
 The deeper contract is in [SECURITY.md](SECURITY.md),
 [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md), and
