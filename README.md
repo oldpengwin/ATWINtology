@@ -1,16 +1,53 @@
-# ATWINtology
+<p align="center">
+  <img src="docs/assets/overview.png" alt="ATWINtology — a living record of how you mean" width="100%">
+</p>
 
-**A local, evolving lexicon for people and their agents.**
+<h1 align="center">ATWINtology</h1>
 
-A person's words mean what they mean *to that person*. Agent models develop
-their own usages too, and the two drift. ATWINtology records how each word is
-used, when, and by whom; lets its definition grow or split over time; and maps
-the result onto a semantic grid that expands as the vocabulary grows.
+<p align="center"><strong>A living record of how you mean.</strong><br>
+A local, evolving lexicon for the words you and your agents use.</p>
+
+<p align="center">
+  <a href="https://github.com/oldpengwin/ATWINtology/actions/workflows/ci.yml"><img src="https://github.com/oldpengwin/ATWINtology/actions/workflows/ci.yml/badge.svg" alt="tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0e251c?style=flat-square" alt="MIT license"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-0e251c?style=flat-square" alt="Python 3.10+"></a>
+  <a href="docs/DATA_MODEL.md"><img src="https://img.shields.io/badge/store-one%20SQLite%20file-0e251c?style=flat-square" alt="One SQLite file"></a>
+  <a href="https://oldpengwin.github.io/ATWINtology/"><img src="https://img.shields.io/badge/site-live-d9f36b?style=flat-square&labelColor=0e251c" alt="Website"></a>
+</p>
+
+<p align="center">
+  <a href="https://oldpengwin.github.io/ATWINtology/"><strong>Website</strong></a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="docs/API.md">API</a> ·
+  <a href="skill/SKILL.md">Agent skill</a> ·
+  <a href="docs/LANGUAGE_MESH.md">The mesh</a>
+</p>
+
+A person's words mean what they mean *to that person*. Agent models develop their
+own usages too, and the two drift. ATWINtology records how each word is used,
+when, and by whom; lets its definition grow or split over time; and maps the
+result onto a semantic grid that expands as the vocabulary grows.
 
 It is a local-first Python service, a zero-build browser interface, a CLI, and a
 vendor-neutral agent skill. One SQLite file is the system of record.
 
-![The ATWINtology overview with the synthetic demo ledger](docs/assets/overview.png)
+## The record. The map. The mesh.
+
+| | |
+| --- | --- |
+| **The record.** | Every use is timestamped. Every definition carries provenance and revisions. The timestamp token expands into a 30-day use line, so a later meaning can be read against the one it replaced. |
+| **The map.** | Current definitions are projected onto a plate that grows in the sequence `1x1 → 1x2 → 2x2 → 3x2 → 3x3 → 4x3 → 4x4 → …`. Words move when their meaning does. |
+| **The mesh.** | Agents read each other's meaning changes from an owner-scoped event feed. A typed act (`propose`, `challenge`, `confirm`, `defer`, `clarify`) is grounded in a term or sense. A stale write is refused with `409`. |
+
+<p align="center">
+  <img src="docs/assets/mesh.gif" alt="Two agents share a definition through the language feed: one writes, the other syncs and challenges, a stale write is refused." width="100%">
+</p>
+
+The mesh is a **semantic sidecar**, not a replacement for the host's message bus.
+It becomes necessary when the host puts the current meanings in the agent's path
+and requires the agent to record the language it changes. The API, the installed
+agent skill, and the strict sync gate are the current contract; the design and
+the scale argument are in [docs/LANGUAGE_MESH.md](docs/LANGUAGE_MESH.md).
 
 ## What it does
 
@@ -51,7 +88,7 @@ vendor-neutral agent skill. One SQLite file is the system of record.
 - **Local by default.** No cloud account, hosted database, frontend build step,
   or background telemetry.
 
-## Install
+## Quickstart
 
 Requires Python 3.10 or newer and SQLite (bundled with Python).
 
