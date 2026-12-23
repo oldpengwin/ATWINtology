@@ -68,6 +68,13 @@ runs at two lifecycle points:
 - **after a completed turn**, it queues both sides of the conversation as
   observations through the async inbox, preserving the human and agent lanes.
 
+It also registers five tools the model can call: `atwintology_look`,
+`atwintology_search`, `atwintology_sync`, `atwintology_define`, and
+`atwintology_act`. A successful define or act re-reads and acknowledges the
+feed, and returns the fresh language context in the tool result, so the next
+write and the turn-end capture do not start on a stale cursor. The server's
+`409` gate still applies to every write.
+
 The plugin fails open: if the service is down, the turn proceeds without the
 block and the failure is logged; the next turn reads the delta again. The
 server still enforces the `409` gate on agent writes. This is the honest boundary: the host can make
