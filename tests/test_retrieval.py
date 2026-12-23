@@ -105,6 +105,23 @@ def test_detail_returns_history_evidence_and_entropy(fake_runtime):
         fake_runtime.retrieval.detail("alice", term="not-a-word")
 
 
+def test_detail_has_timeline_morphology_and_pragmatics(fake_runtime):
+    _seed(fake_runtime)
+    detail = fake_runtime.retrieval.detail("alice", term="rigorous")
+    # A dense 30-day series, not just the compact timestamp token.
+    assert len(detail["timeline"]) == 30
+    assert sum(point["count"] for point in detail["timeline"]) == 4
+    assert len(detail["activity"]["spark"]) == 30
+    assert detail["stem"] == "rigorous"
+    assert detail["variants"][0]["surface"] == "rigorous"
+    pragmatics = detail["pragmatics"]
+    assert pragmatics["roles"][0]["role"] == "user"
+    assert pragmatics["roles"][0]["uses"] == 4
+    assert pragmatics["sources"][0]["source"] == "chat"
+    assert pragmatics["authors"][0]["author_kind"] == "human"
+    assert pragmatics["authors"][0]["uses"] == 4
+
+
 def test_grid_has_every_term_and_expands(fake_runtime):
     _seed(fake_runtime)
     grid = fake_runtime.retrieval.grid("alice")

@@ -27,6 +27,13 @@ def test_translate_custom_terms_between_people(fake_runtime):
     assert result["mappings"][0]["kind"] == "equivalent"
     assert result["mappings"][0]["score"] == 1.0
     assert not result["unmapped"]
+    reverse = fake_runtime.translation.translate(
+        "Use blorp with the backlog.",
+        source_owner="bob",
+        target_owner="alice",
+    )
+    assert reverse["output"] == "Use gabagoo with the backlog."
+    assert reverse["mappings"][0]["kind"] == "equivalent"
 
 
 def test_identity_wins_for_a_compatible_shared_word(fake_runtime):

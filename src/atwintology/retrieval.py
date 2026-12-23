@@ -15,15 +15,7 @@ from .grid import build_grid
 from .lexicon import LexiconService, LexiconView, _unpack
 from .timeutil import now_ms
 from .tokenize import content_tokens, normalize_term, tokenize
-from .trends import (
-    DAY_MS,
-    first_minute_for,
-    sparkline,
-    stamp_token,
-    term_activity,
-    term_timeline,
-    trending,
-)
+from .trends import stamp_token, term_activity, trending
 
 RRF_K = 60
 CANDIDATE_LIMIT = 500
@@ -562,6 +554,7 @@ class RetrievalService:
                 "lexicon_label": str(row["lexicon_label"]),
                 "model": str(row["model"]) if row["model"] is not None else None,
                 "term": str(row["display"]),
+                "stem": str(row["stem"]) if row["stem"] else None,
                 "weight": round(weight, 4),
                 "activity": activity,
                 "timestamp_token": stamp,
@@ -601,6 +594,10 @@ class RetrievalService:
         total_activity = _merge_activities([lane["activity"] for lane in lanes])
         usage_counts = [int(sense["usage_count"] or 0) for sense in flat_senses]
         ambiguity = _normalized_entropy(usage_counts) if len(usage_counts) > 1 else 0.0
+        timeline = [
+            {"bucket": str(point["day"]), "count": int(point["count"])}
+            for point in total_activity["spark"]
+        ]
         return {
             "owner_id": view.owner_id,
             "ambiguity": round(ambiguity, 4),
@@ -608,11 +605,13 @@ class RetrievalService:
             "model": view.model,
             "norm": norm,
             "term": primary["term"],
+            "stem": primary.get("stem"),
             "stamp_total": primary["timestamp_token"]["total"],
             "timestamp_token": primary["timestamp_token"],
             "primary_term_id": primary["term_id"],
             "primary_lexicon_id": primary["lexicon_id"],
             "activity": total_activity,
+            "pragmatics": self._pragmatics(conn, term_ids),
             "lanes": lanes,
             "senses": flat_senses,
             "occurrences": occurrences,
@@ -621,10 +620,8 @@ class RetrievalService:
             "clarifications": clarifications,
             "related": related,
             "lexicons": [self._lexicon_ref(row) for row in view.lexicons],
-            "timeline": term_timeline(
-                conn, primary["term_id"], bucket="day", start_ms=now - 29 * DAY_MS
-            ),
-            "spark": sparkline(conn, primary["term_id"], now_ms=now, days=30),
+            "timeline": timeline,
+            "spark": total_activity["spark"],
         }
 
     def _lexicon_ref(self, row: Any) -> dict[str, Any]:
@@ -702,6 +699,66 @@ class RetrievalService:
             ).fetchall()
             result.extend(dict(row) for row in rows)
         return result
+
+    def _pragmatics(
+        self, conn: sqlite3.Connection, term_ids: Sequence[int]
+    ) -> dict[str, list[dict[str, Any]]]:
+        roles: dict[str, int] = {}
+        sources: dict[str, int] = {}
+        authors: dict[tuple[str, str, str | None], int] = {}
+        for chunk in _chunks(term_ids, 300):
+            placeholders = _placeholders(len(chunk))
+            rows = conn.execute(
+                "SELECT ob.role AS role, ob.source AS source, ob.author_kind AS author_kind, "
+                "ob.author_name AS author_name, ob.model AS model, SUM(o.count) AS uses "
+                "FROM occurrences o JOIN observations ob ON ob.id = o.observation_id "
+                "WHERE o.term_id IN (" + placeholders + ") "
+                "GROUP BY ob.role, ob.source, ob.author_kind, ob.author_name, ob.model",
+                tuple(chunk),
+            ).fetchall()
+            for row in rows:
+                uses = int(row["uses"] or 0)
+                if uses <= 0:
+                    continue
+                role = str(row["role"] or "unknown")
+                source = str(row["source"] or "unknown")
+                authors_key = (
+                    str(row["author_kind"] or "unknown"),
+                    str(row["author_name"] or ""),
+                    str(row["model"]) if row["model"] is not None else None,
+                )
+                roles[role] = roles.get(role, 0) + uses
+                sources[source] = sources.get(source, 0) + uses
+                authors[authors_key] = authors.get(authors_key, 0) + uses
+        return {
+            "roles": [
+                {"role": role, "uses": uses}
+                for role, uses in sorted(roles.items(), key=lambda item: (-item[1], item[0]))
+            ],
+            "sources": [
+                {"source": source, "uses": uses}
+                for source, uses in sorted(
+                    sources.items(), key=lambda item: (-item[1], item[0])
+                )
+            ],
+            "authors": [
+                {
+                    "author_kind": author_kind,
+                    "author_name": author_name,
+                    "model": model,
+                    "uses": uses,
+                }
+                for (author_kind, author_name, model), uses in sorted(
+                    authors.items(),
+                    key=lambda item: (
+                        -item[1],
+                        item[0][0],
+                        item[0][1],
+                        item[0][2] or "",
+                    ),
+                )
+            ],
+        }
 
     def _occurrences(
         self, conn: sqlite3.Connection, term_ids: Sequence[int], *, limit: int
