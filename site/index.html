@@ -189,7 +189,7 @@
             </div>
             <div class="score-cell">
               <dt>Definitions of <code>safe</code></dt>
-              <dd><span class="score-before">3 private</span> <span class="score-arrow" aria-hidden="true">→</span> <span class="score-after">1 confirmed</span></dd>
+              <dd><span class="score-before">3</span> <span class="score-arrow" aria-hidden="true">→</span> <span class="score-after">1 shared</span></dd>
             </div>
             <div class="score-cell">
               <dt>Strict 409 gate check</dt>
@@ -267,11 +267,11 @@
               <h3>Inject bounded delta</h3>
             </div>
             <p class="step-desc">Before a model turn, the host adapter reads the owner feed and injects only the relevant confirmed terms — no linguistic metadata noise.</p>
-            <pre class="code-block"><code><span class="tok-dim"># injected before turn (cursor 414)</span>
-<span class="tok-key">safe</span>: reversible, zero data loss, covered by tests
-      <span class="tok-dim">(confirmed by you · #414)</span>
-<span class="tok-key">ship</span>: CI green, changelog updated, tagged release
-      <span class="tok-dim">(confirmed by you · #398)</span></code></pre>
+            <pre class="code-block" tabindex="0"><code><span class="tok-dim"># injected before turn (#414)</span>
+<span class="tok-key">safe</span>: reversible, zero data loss,
+      covered by tests <span class="tok-dim">(you · #414)</span>
+<span class="tok-key">ship</span>: CI green, changelog updated,
+      tagged release <span class="tok-dim">(you · #398)</span></code></pre>
           </article>
 
           <article class="step-card">
@@ -280,12 +280,12 @@
               <h3>Enforce 409 on stale writes</h3>
             </div>
             <p class="step-desc">If an agent writes from an outdated cursor, the server refuses the write with <code>409</code> and returns the latest cursor so it must sync first.</p>
-            <pre class="code-block"><code><span class="tok-rose">HTTP/1.1 409 Conflict</span>
+            <pre class="code-block" tabindex="0"><code><span class="tok-rose">HTTP/1.1 409 Conflict</span>
 {
   <span class="tok-key">"error"</span>: <span class="tok-str">"language_sync_required"</span>,
   <span class="tok-key">"agent_cursor"</span>: 0,
   <span class="tok-key">"latest_seq"</span>: 412,
-  <span class="tok-key">"action"</span>: <span class="tok-str">"GET /api/v1/language/updates?since=0"</span>
+  <span class="tok-key">"sync"</span>: <span class="tok-str">"/api/v1/language/updates"</span>
 }</code></pre>
           </article>
 
@@ -295,12 +295,12 @@
               <h3>Human resolves conflicts</h3>
             </div>
             <p class="step-desc">Near-duplicate meanings enter the clarification queue instead of silently merging. Humans keep write authority over the human lane.</p>
-            <pre class="code-block"><code><span class="tok-dim">$ atwintology clarify list --owner alex</span>
-<span class="tok-cyan">Q-19</span>  "roaming" vs "wandering"  <span class="tok-dim">(sim 0.89)</span>
-      → same meaning, or distinct?
+            <pre class="code-block" tabindex="0"><code><span class="tok-dim">$ atwintology clarify list</span>
+<span class="tok-cyan">Q-19</span> "roaming" vs "wandering" <span class="tok-dim">(0.89)</span>
+     same meaning, or distinct?
 
-<span class="tok-dim">$ atwintology clarify answer Q-19 different \
-  --note "roaming is deliberate; wandering is not"</span></code></pre>
+<span class="tok-dim">$ atwintology clarify answer Q-19 \
+  different --note "deliberate"</span></code></pre>
           </article>
         </div>
       </div>
@@ -362,7 +362,7 @@
               </div>
             </header>
             <div class="record-body map-body">
-              <div class="semantic-grid" id="semantic-grid" role="grid" aria-label="Interactive semantic word grid"></div>
+              <div class="semantic-grid" id="semantic-grid" role="group" aria-label="Interactive semantic word grid"></div>
               <div class="map-caption">
                 <span id="map-caption-size">3 × 3 · nine words</span>
                 <span class="map-hint">Click any cell to inspect</span>
@@ -430,7 +430,7 @@
               </div>
               <button id="copy-command" class="copy-button" type="button">Copy</button>
             </div>
-            <pre><code id="install-command"></code></pre>
+            <pre tabindex="0"><code id="install-command"></code></pre>
             <p class="terminal-note" id="install-tab-note">Clones the repo, installs the <code>atwintology</code> CLI, and launches the local browser UI on <code>127.0.0.1:8755</code>.</p>
           </div>
         </div>
