@@ -314,7 +314,7 @@ def _delete_owner(runtime: Runtime, owner: str) -> None:
             (owner,),
         )
         conn.execute("DELETE FROM owners WHERE id = ?", (owner,))
-        conn.execute("DELETE FROM meta WHERE key LIKE ?", (f"demo_owner:{owner}",))
+        conn.execute("DELETE FROM meta WHERE key = ?", (f"demo_owner:{owner}",))
     runtime.service.clear_caches()
 
 
@@ -333,12 +333,12 @@ def _ensure_safe(runtime: Runtime, owner: str, reset: bool) -> None:
     ).fetchone()
     if exists is None:
         return
+    if not _demo_owner_flag(runtime, owner):
+        raise ConflictError(
+            "Refusing to seed or reset an owner that is not marked as synthetic",
+            hint="Choose another --owner or seed a fresh demo.",
+        )
     if reset:
-        if _owner_has_data(runtime, owner) and not _demo_owner_flag(runtime, owner):
-            raise ConflictError(
-                "Refusing to reset an owner that is not marked as synthetic",
-                hint="Choose another --owner or seed a fresh demo.",
-            )
         return
     if _owner_has_data(runtime, owner):
         raise ConflictError(
