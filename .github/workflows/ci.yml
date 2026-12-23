@@ -52,6 +52,23 @@ jobs:
           CHROME_PATH: /usr/bin/google-chrome
         run: python tests/ui/run_smoke.py
 
+  npm-audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [tests/ui, integrations/dsh-atwintology]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Audit ${{ matrix.directory }}
+        working-directory: ${{ matrix.directory }}
+        run: npm audit --audit-level=high
+
   mcp:
     runs-on: ubuntu-latest
     steps:
@@ -63,8 +80,8 @@ jobs:
           enable-cache: true
       - name: Install from the hash-pinned lock
         run: uv sync --frozen --extra mcp --extra dev
-      - name: Full suite plus MCP
-        run: uv run --extra mcp --extra dev pytest -q
+      - name: Full suite plus MCP with coverage
+        run: uv run --extra mcp --extra dev pytest --cov=atwintology --cov-report=term-missing --cov-fail-under=70
 
   static:
     runs-on: ubuntu-latest
