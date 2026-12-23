@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
 import time
@@ -12,6 +13,7 @@ from typing import Iterator
 
 from .errors import StorageBusy, StorageError
 
+LOG = logging.getLogger(__name__)
 CURRENT_SCHEMA = 4
 BEGIN_RETRIES = 3
 BEGIN_BACKOFF_SECONDS = 0.05
@@ -43,6 +45,9 @@ class Database:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self._local = threading.local()
+        self._conns: set[sqlite3.Connection] = set()
+        self._conns_lock = threading.Lock()
+        self.journal_mode: str = "unknown"
 
     def _open(self) -> sqlite3.Connection:
         try:
@@ -54,10 +59,20 @@ class Database:
                 check_same_thread=False,
             )
             conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL")
+            row = conn.execute("PRAGMA journal_mode=WAL").fetchone()
+            mode = str(row[0]).lower() if row else "unknown"
+            self.journal_mode = mode
+            if mode != "wal":
+                LOG.warning(
+                    "SQLite journal_mode is %r instead of 'wal' for %s; concurrent writers may contend",
+                    mode,
+                    self.path,
+                )
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("PRAGMA busy_timeout=8000")
+            with self._conns_lock:
+                self._conns.add(conn)
             return conn
         except (OSError, sqlite3.Error) as exc:
             raise StorageError(
@@ -72,11 +87,20 @@ class Database:
             self._local.conn = conn
         return conn
 
+    def in_transaction(self) -> bool:
+        return bool(getattr(self._local, "depth", 0))
+
     def close(self) -> None:
-        conn = getattr(self._local, "conn", None)
-        if conn is not None:
-            conn.close()
-            self._local.conn = None
+        with self._conns_lock:
+            conns = list(self._conns)
+            self._conns.clear()
+        for conn in conns:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+        self._local.conn = None
+        self._local.depth = 0
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
@@ -130,7 +154,15 @@ class Database:
     def initialize(self) -> None:
         conn = self.connection()
         try:
-            conn.execute("PRAGMA journal_mode=WAL")
+            row = conn.execute("PRAGMA journal_mode=WAL").fetchone()
+            mode = str(row[0]).lower() if row else "unknown"
+            self.journal_mode = mode
+            if mode != "wal":
+                LOG.warning(
+                    "SQLite WAL mode could not be enabled (got %r) for %s",
+                    mode,
+                    self.path,
+                )
             with self.transaction():
                 version = int(conn.execute("PRAGMA user_version").fetchone()[0])
                 if version == 0:
@@ -264,18 +296,28 @@ class Database:
         return int(self.meta_get("mutation_epoch", "0") or "0")
 
     def bump_epoch(self) -> int:
-        value = self.mutation_epoch() + 1
-        self.meta_set("mutation_epoch", str(value))
-        return value
+        row = self.connection().execute(
+            "INSERT INTO meta (key, value) VALUES ('mutation_epoch', '1') "
+            "ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
+            "RETURNING CAST(value AS INTEGER)"
+        ).fetchone()
+        return int(row[0]) if row is not None else 1
 
     def backup(self, destination: str | Path) -> Path:
+        if self.in_transaction():
+            raise StorageError(
+                "Cannot back up the database while a transaction is open",
+                hint="Finish the active transaction before calling backup().",
+            )
         target_path = Path(destination).expanduser()
         target_path.parent.mkdir(parents=True, exist_ok=True)
+        source = sqlite3.connect(str(self.path), timeout=8.0)
         target = sqlite3.connect(str(target_path))
         try:
-            self.connection().backup(target)
+            source.backup(target)
         except sqlite3.Error as exc:
             raise StorageError("Could not write the database backup") from exc
         finally:
             target.close()
+            source.close()
         return target_path
