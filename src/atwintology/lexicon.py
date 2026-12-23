@@ -999,6 +999,7 @@ class LexiconService:
         reply_to: Any = None,
         request_key: Any = None,
         client_id: Any = None,
+        _validate_only: bool = False,
     ) -> dict[str, Any]:
         owner_id = _validate_owner(owner)
         self._check_owner_read(principal, owner_id)
@@ -1061,8 +1062,11 @@ class LexiconService:
                         "deduplicated": True,
                         "act": self._language_act_row(existing),
                     }
-            self._ensure_owner(conn, owner_id, None)
-            from_lexicon_id = self._ensure_lexicon(conn, owner_id, from_kind, from_model)
+            if _validate_only:
+                from_lexicon_id = self._lexicon_id(owner_id, from_kind, from_model)
+            else:
+                self._ensure_owner(conn, owner_id, None)
+                from_lexicon_id = self._ensure_lexicon(conn, owner_id, from_kind, from_model)
             term_rows = conn.execute(
                 "SELECT t.id, t.lexicon_id, t.display, s.id AS sense_id "
                 "FROM terms t JOIN lexicons l ON l.id = t.lexicon_id "
@@ -1098,6 +1102,26 @@ class LexiconService:
                 ).fetchone()
                 if reply_row is None:
                     raise ValidationError("reply_to does not name an act in this owner")
+            if _validate_only:
+                return {
+                    "id": None,
+                    "event_seq": None,
+                    "cursor": None,
+                    "deduplicated": False,
+                    "valid": True,
+                    "kind": kind,
+                    "term": str(chosen["display"]),
+                    "term_id": term_id,
+                    "sense_id": selected_sense,
+                    "to": {
+                        "owner": to_owner,
+                        "model": to_model,
+                        "client_id": to_client,
+                    },
+                    "from_lexicon_id": from_lexicon_id,
+                    "reply_to": reply_value,
+                    "request_key": request_value,
+                }
             act_id = f"lact_{secrets.token_hex(8)}"
             event_seq = self._emit_language_event(
                 conn,
@@ -1163,6 +1187,144 @@ class LexiconService:
             "cursor": event_seq,
             "deduplicated": False,
             "act": self._language_act_row(row) if row is not None else None,
+        }
+
+    def validate_language_act(
+        self,
+        *,
+        owner: Any,
+        term: Any,
+        act: str,
+        principal: Principal | None = None,
+        sense_id: Any = None,
+        text: Any = None,
+        to: Any = None,
+        reply_to: Any = None,
+        request_key: Any = None,
+        client_id: Any = None,
+    ) -> dict[str, Any]:
+        """Read-only grammar check using the same path as ``language_act``.
+
+        The act is validated, resolved, and sync-checked, but no act/event is
+        emitted and no owner/lexicon is auto-created. Policy failures are
+        returned as structured issues so a model can correct the act without a
+        write; authorization checks for the caller still belong to the boundary.
+        """
+        actor = self._language_actor(principal)
+        try:
+            result = self.language_act(
+                owner=owner,
+                term=term,
+                act=act,
+                principal=principal,
+                sense_id=sense_id,
+                text=text,
+                to=to,
+                reply_to=reply_to,
+                request_key=request_key,
+                client_id=client_id,
+                _validate_only=True,
+            )
+        except LanguageSyncRequired as exc:
+            return self._language_validation_failure(
+                owner=owner,
+                actor=actor,
+                exc=exc,
+                current_cursor=exc.latest_cursor,
+            )
+        except (ValidationError, NotFoundError, ForbiddenError) as exc:
+            return self._language_validation_failure(
+                owner=owner,
+                actor=actor,
+                exc=exc,
+                current_cursor=self._language_cursor(owner),
+            )
+        owner_id = _validate_owner(owner)
+        current_cursor = self._language_latest(self.db.connection(), owner_id)
+        if result.get("deduplicated"):
+            return {
+                "valid": True,
+                "read_only": True,
+                "deduplicated": True,
+                "issues": [],
+                "owner": owner_id,
+                "actor": actor,
+                "current_cursor": current_cursor,
+                "resolved": None,
+                "existing_act": result.get("act"),
+            }
+        return {
+            "valid": True,
+            "read_only": True,
+            "deduplicated": False,
+            "issues": [],
+            "owner": owner_id,
+            "actor": actor,
+            "current_cursor": current_cursor,
+            "resolved": {
+                "act": result.get("kind"),
+                "term": result.get("term"),
+                "term_id": result.get("term_id"),
+                "sense_id": result.get("sense_id"),
+                "to": result.get("to"),
+                "from_lexicon_id": result.get("from_lexicon_id"),
+                "reply_to": result.get("reply_to"),
+                "request_key": result.get("request_key"),
+            },
+            "existing_act": None,
+        }
+
+    def _language_actor(self, principal: Principal | None) -> dict[str, Any]:
+        if principal is not None and principal.kind == "agent":
+            kind = "agent"
+            model = principal.model
+        else:
+            kind = "human"
+            model = None
+        return {
+            "kind": kind,
+            "model": model,
+            "credential_id": self._language_credential(principal),
+        }
+
+    def _language_cursor(self, owner: Any) -> int | None:
+        try:
+            return self._language_latest(self.db.connection(), _validate_owner(owner))
+        except (ValidationError, sqlite3.Error):
+            return None
+
+    def _language_validation_failure(
+        self,
+        *,
+        owner: Any,
+        actor: dict[str, Any],
+        exc: AtwintologyError,
+        current_cursor: int | None,
+    ) -> dict[str, Any]:
+        issue: dict[str, Any] = {
+            "code": exc.code,
+            "message": exc.message,
+            "hint": exc.hint,
+        }
+        if isinstance(exc, LanguageSyncRequired):
+            issue.update(
+                {
+                    "cursor": exc.cursor,
+                    "latest_cursor": exc.latest_cursor,
+                    "max_lag": exc.max_lag,
+                    "client_id": exc.client_id,
+                }
+            )
+        return {
+            "valid": False,
+            "read_only": True,
+            "deduplicated": False,
+            "issues": [issue],
+            "owner": str(owner),
+            "actor": actor,
+            "current_cursor": current_cursor,
+            "resolved": None,
+            "existing_act": None,
         }
 
     def language_prune(self, *, owner: Any, keep: int = 10_000) -> dict[str, Any]:
