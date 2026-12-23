@@ -95,6 +95,16 @@ The benchmark script and the machine/time details are in
   inbox row and observation are not one transaction, so a crash after the
   observation commit replays the receipt check; model calls are not transactional
   and may be recomputed before commit.
+- **The language mesh is a cursor pull, not a push queue.** `language/updates`
+  reads one page (default 100, maximum 500) from the owner's event sequence; it
+  is an index lookup, not a full-lexicon poll. There is no long-poll, SSE, or
+  delivery guarantee while an agent is offline. A cursor below the pruned floor
+  gets `resync_required` and must read the current lexicon. The event log grows
+  with semantic changes and acts, not with observations; the master can prune it.
+  There is no per-agent rate limit or per-agent event quota. The strict sync gate
+  is a consistency control, not authentication. The default is on
+  (`ATWINTOLOGY_AGENT_SYNC=off` disables it) with a lag of 64 shown events. A
+  private meaning kept outside the feed cannot be detected.
 - **No web corpus or external lookup.** Nothing fetches an encyclopedia, a
   search result, or a citation. The store is what you and your agents put into
   it.

@@ -49,7 +49,7 @@
   --paper-4: #d8d0bc;
   --ink: #142019;
   --ink-2: #4d5a50;
-  --ink-3: #7a837a;
+  --ink-3: #5f6a61;
   --forest: #0f261d;
   --forest-2: #1b3a2c;
   --forest-3: #2b5140;
@@ -441,7 +441,7 @@ svg {
 }
 
 .rail-status .meta-label {
-  color: rgba(243, 238, 224, 0.48);
+  color: rgba(243, 238, 224, 0.65);
   font-size: 9px;
 }
 
@@ -471,7 +471,7 @@ svg {
 }
 
 .rail-version {
-  color: rgba(243, 238, 224, 0.38);
+  color: rgba(243, 238, 224, 0.65);
   font-family: var(--mono);
   font-size: 9px;
   letter-spacing: 0.04em;

@@ -45,6 +45,24 @@ saves, while a learned model avoids repeated round trips. Bursts above worker
 capacity grow the queue; the queue is durable and its oldest-pending age is
 visible.
 
+`python benchmarks/mesh_benchmark.py --terms 2000 --page 100 --keep 1000`:
+
+| Path | Measured |
+| --- | --- |
+| define 2,000 terms, with the language event in the same transaction | 5.26 s |
+| first 100-event feed page (payloads parsed) | ~1 ms |
+| tail 100-event feed page | ~1 ms |
+| strict sync check | 23 µs |
+| one typed act | under 1 ms |
+| prune to 1,000 events | 13 ms |
+| SQLite after prune / RSS | 10 MB / 58 MB |
+
+The feed page is a keyset query on `(owner_id, seq)`, so the 100-event delta is
+not a scan of the 2,000 terms. The benchmark measured a 2,000-term ledger with
+one agent client, kept 1,000 events, saw `has_more` on the page, and got
+`resync_required: true` with `min_cursor: 1001` for the old cursor after the
+prune. This is local host-load data, not a capacity guarantee.
+
 ## What changed
 
 - **Clarification scoring is vectorized and cached.** The service no longer
@@ -113,6 +131,7 @@ these paths, not 1,000x.
 ```sh
 python benchmarks/benchmark.py --terms 2000 --observations 2000 --queries 50
 python benchmarks/worker_benchmark.py --terms 2000 --observations 2000 --batch 64
+python benchmarks/mesh_benchmark.py --terms 2000 --page 100 --keep 1000
 python -m pytest -q
 python tests/ui/run_smoke.py
 ```
@@ -121,8 +140,10 @@ The tests include fail-to-pass probes for the defects this pass found: multiword
 usage, code-token tokenization, negation and morphological negation, sense
 abstention, matched-sense search, a search score floor, relation-aware
 translation, provenance-only revisions, per-owner clarification caps, measured
-confidence, worker retry/lease behavior, crash replay, receipt lookup, and
-read-path cache hygiene. Model-call batching in the worker is covered by a normal
+confidence, worker retry/lease behavior, crash replay, receipt lookup,
+read-path cache hygiene, language-mesh cursors, typed acts, strict sync refusal,
+owner scoping, idempotency, prune/resync, and schema 4 migration. Model-call
+batching in the worker is covered by a normal
 invariant test. One expected-fail probe remains for per-item SQL commits. The
 calibration record now stores the embedding space and a measured definition-pair
 baseline beside the configured thresholds; the thresholds are not auto-learned.

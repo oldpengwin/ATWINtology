@@ -1,11 +1,11 @@
 # Data model
 
 Storage is one SQLite database at `<home>/lexicon.db`, WAL mode, schema version
-3, with foreign keys enabled for every connection. All timestamps are UTC epoch
+4, with foreign keys enabled for every connection. All timestamps are UTC epoch
 milliseconds unless a column name ends in `_token` or `minute`.
 
-The schema is in `src/atwintology/schema.sql`. Initialization migrates schema 1
-and 2 forward to 3; an unknown `PRAGMA user_version` is refused rather than
+The schema is in `src/atwintology/schema.sql`. Initialization migrates schema 1,
+2, and 3 forward to 4; an unknown `PRAGMA user_version` is refused rather than
 guessed at. There is no down-migration.
 
 ## Ownership and lanes
@@ -147,6 +147,29 @@ after its lease. Only the holder of the current lease token can finish or fail
 the row. `observations.inbox_id` is unique, so a crash after the observation
 commit replays without creating a second observation. The inbox and observation
 are separate committed transactions; the model call is not transactional.
+
+## Language mesh
+
+| Table | Purpose |
+| --- | --- |
+| `language_events` | append-only semantic delta: sequence, owner, lane, kind, term/sense/revision ids, actor, JSON payload, time |
+| `language_acts` | typed agent act: id, owner, event sequence, sender lane/credential/kind/model, addressee owner/model/client, term/sense, act kind, short text, reply-to, request key, time |
+| `agent_cursors` | last acknowledged event sequence per credential and client id, with last-seen/acked times |
+
+A language event is inserted in the same transaction as the sense change,
+clarification, relation, or act it describes. A `sense.created`/`sense.revised`
+payload carries the term, definition, source, model, confidence, and provisional
+flag; a clarification/relation payload carries the two sense ids and the
+resolution; an act event carries the act id, kind, addressee, term/sense, and
+short text. An observation that adds no sense emits no language event. Reindexing
+emits none: it changes vectors, not meanings.
+
+The event sequence is global and monotonic; the owner index is
+`(owner_id, seq)`. Cursors are scoped to one credential plus one client id, so
+one model credential can run several independent agents. `language_floor:<owner>`
+in `meta` records the highest sequence removed by pruning; an older `since` is
+reported as `resync_required`. The event log is a semantic delta and is not the
+source of truth after pruning; the current lexicon is.
 
 ## FTS and embeddings
 

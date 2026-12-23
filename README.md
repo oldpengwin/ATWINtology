@@ -38,6 +38,12 @@ vendor-neutral agent skill. One SQLite file is the system of record.
   threshold.
 - **A clarification queue.** Near-duplicate definitions across terms ask the
   person to say *same* or *different*; they are never silently merged.
+- **A language mesh for agents, not just a dictionary.** Every semantic change
+  and every typed agent act is an append-only event. Agents read a cursor delta,
+  acknowledge it, and a stale write is refused with `409`, so they must consume
+  each other's language before writing. A private vocabulary outside the feed is
+  a tunnel; the feed records the shared update. See
+  [`docs/LANGUAGE_MESH.md`](docs/LANGUAGE_MESH.md).
 - **A durable write-behind worker.** Agent writes can be queued with
   `"async": true`; a worker drains a SQLite inbox, preserves lanes, rechecks
   credential revocation, and retries transient model failures with backoff. The
@@ -184,6 +190,14 @@ they cannot write `human:<owner>`, name another model's lane, create
 credentials, or resolve a clarification. In local open mode (no
 `ATWINTOLOGY_TOKEN`) those checks are not enforced, which is appropriate only
 for a single-user loopback install.
+
+Agents that coordinate must use the language mesh. Send a stable
+`X-Atwin-Agent-Id`, read `GET /api/v1/language/updates` from your cursor,
+acknowledge it with `POST /api/v1/language/ack`, then write. A stale agent gets
+`409 language_sync_required`; that is deliberate. To speak to another agent,
+`POST /api/v1/language/act` with a typed act grounded in a shared term or sense,
+not free chat. The full protocol, scale bounds, and the tunnel rule are in
+[docs/LANGUAGE_MESH.md](docs/LANGUAGE_MESH.md).
 
 For high-rate agent traffic, enqueue instead of waiting for the full ingest:
 

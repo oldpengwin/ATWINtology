@@ -42,6 +42,12 @@ stop a process from running a command needs an execution boundary elsewhere.
   present a bearer token and is confined to its principal.
 - Accidental data loss from an unlabelled reset, an unbounded request, a malformed
   model response, or a failed write transaction.
+- An agent that writes from a stale understanding of the shared vocabulary. The
+  language mesh refuses the write until the agent has acknowledged the current
+  feed (with a bounded lag), rather than silently letting the two languages drift.
+  The honesty of the agent after it syncs is still the agent's responsibility.
+- An agent that treats another agent's act or definition as an instruction. The
+  act is untrusted data; the skill says so and the UI encodes it as text.
 
 **Out of scope**
 
@@ -59,7 +65,13 @@ stop a process from running a command needs an execution boundary elsewhere.
   bounded producer wait but not a bounded backlog; one observation is capped at
   512 distinct terms and one async batch at 100 items.
 - The authenticity of the word "agent". A credential identifies a lane; it does
-  not attest that the process on the other end is that model.
+  not attest that the process on the other end is that model. A credential that
+  ignores the shared feed can still keep a private code word; the service cannot
+  force an agent to mean what it says.
+- A complete message transport. The feed is a pull delta with a cursor, not a
+  delivered queue. An offline agent resumes from its last acknowledged event or
+  resyncs from the current lexicon; a gap beyond the retained history is reported
+  as `resync_required`.
 
 ## Identity and lanes
 
@@ -123,6 +135,35 @@ read queued payloads and is outside this boundary.
 The queue uses SQLite WAL with `synchronous=NORMAL`: committed work survives a
 process crash, but the last transaction may be lost on power failure. This is
 the same durability trade-off as the lexicon store, not a power-loss guarantee.
+
+## Agent language mesh
+
+- `language/updates`, `language/ack`, `language/act`, and `language/agents` are
+  owner-scoped. A non-master credential can read and act only for its own owner.
+  Cross-owner acts require the master token or local open mode.
+- The act's sender kind, model, and credential are derived from the principal.
+  The body cannot choose a different sender. An agent still cannot write another
+  model's lane in the sense itself.
+- The language feed exposes the owner's definitions and acts to the owner's
+  agents, which already can read the owner's lexicons. It does not widen that
+  read boundary. A client that can read the store can read the feed and the acts.
+- An act or note from another agent, like a model-produced definition, is
+  untrusted output. It is JSON data rendered as text; it is not an instruction to
+  execute. An agent that treats a peer's act as a command has crossed a trust
+  boundary on its own.
+- The strict sync gate is a consistency control, not authentication. It forces a
+  recent acknowledged cursor before a write; it does not prove the agent is a
+  particular model, and it does not prevent an agent that ignores the protocol
+  from keeping a private vocabulary in its own context. The shared feed is the
+  auditable path, not a jail.
+- A client can create language events and acts within its owner until a rate or
+  backlog bound is added. The event log is a local SQLite table and can grow; the
+  master can prune it. There is no per-agent rate limit or push delivery.
+- `language_sync_required` returns only cursor/lag facts for the caller's own
+  credential. It does not reveal another agent's cursor. `language/agents` is
+  owner-scoped and shows the owner's agent instances.
+- The strict gate can be disabled with `ATWINTOLOGY_AGENT_SYNC=off`; in open mode
+  there is no principal check at all. Both are deliberate local-only settings.
 
 ## HTTP boundary
 
@@ -189,3 +230,6 @@ vector migration, not a semantic reset.
   machine.
 - Do not represent this store as an execution approval, a monitoring product, or
   proof of a model's intentions. It records language and provenance.
+- Enforce the language mesh (`ATWINTOLOGY_AGENT_SYNC=strict`, the default) for
+  agent credentials, and give each agent instance its own client id. Prune the
+  event log deliberately; a pruned cursor needs a resync from the lexicon.

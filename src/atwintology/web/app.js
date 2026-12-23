@@ -2271,6 +2271,7 @@ function openWordSheet(term) {
   const scrim = $("#sheet-scrim");
   sheet.classList.add("is-open");
   sheet.setAttribute("aria-hidden", "false");
+  sheet.inert = false;
   scrim.hidden = false;
   document.body.classList.add("sheet-open");
   $("#view").inert = true;
@@ -2286,6 +2287,7 @@ function closeSheet() {
   const scrim = $("#sheet-scrim");
   sheet.classList.remove("is-open");
   sheet.setAttribute("aria-hidden", "true");
+  sheet.inert = true;
   scrim.hidden = true;
   document.body.classList.remove("sheet-open");
   $("#view").inert = false;

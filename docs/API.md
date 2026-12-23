@@ -54,7 +54,7 @@ Most reads take:
 | --- | --- | --- |
 | GET | `/health` | name, version, and auth flag |
 | GET | `/me` | the caller's principal and auth state |
-| GET | `/status` | counts, model status, queue counts, and the calibration record; non-master callers get their owner only |
+| GET | `/status` | counts, model status, queue counts, the calibration record, and the language-mesh summary; non-master callers get their owner only |
 | GET | `/owners` | owners visible to the caller |
 | GET | `/lexicons?owner=` | lexicons and weights for an owner |
 | GET | `/overview?owner=&scope=&model=` | counts, movers, recent evidence, clarifications, grid summary |
@@ -66,6 +66,8 @@ Most reads take:
 | GET | `/queue?owner=` | inbox counts, total, oldest pending age, last finish |
 | GET | `/queue/{id}` | one inbox receipt: status, attempts, availability, error |
 | GET | `/credentials?owner=` | credential metadata, never a token; a scoped credential sees only itself |
+| GET | `/language/updates?owner=&since=&client=&limit=` | owner-scoped language-event delta; omit `since` to use the acknowledged cursor |
+| GET | `/language/agents?owner=` | each agent instance's cursor, lag, last-seen time, and revocation state |
 
 `sort` is `usage`, `recent`, or `alpha`. `limit` is 1–200 for term pages;
 `offset` is 0–100,000. A search query is capped at 500 characters. The search
@@ -232,6 +234,59 @@ Master or open mode only.
 synthetic ledger. Reset refuses to erase an owner that was not created by the
 demo seed.
 
+### The agent language mesh
+
+Agent credentials that write `ingest`, `define`, or `language/act` pass a sync
+gate by default. Send `X-Atwin-Agent-Id: <agent-id>` on every agent write and a
+read, ack, write loop:
+
+```
+GET  /api/v1/language/updates?owner=alex&client=agent-1
+POST /api/v1/language/ack  {"owner":"alex","client_id":"agent-1","cursor":42}
+POST /api/v1/ingest ...    (with X-Atwin-Agent-Id: agent-1)
+```
+
+`/language/updates` returns `events` (the delta), `cursor` (last returned event),
+`latest_cursor`, `has_more`, `min_cursor`, `resync_required`, and `since`. The
+events are `sense.created`, `sense.revised`, `clarification.opened`,
+`clarification.resolved`, `clarification.dismissed`, `relation.created`, and
+`act.<propose|challenge|confirm|defer|clarify>`. The default page is 100 events,
+maximum 500. A per-owner event carries its lane, actor, term/sense ids and the
+new definition or act payload.
+
+`/language/ack` records the last consumed cursor for that credential and client.
+The stored cursor only advances. A missing cursor with existing events, or a lag
+above `ATWINTOLOGY_AGENT_MAX_LAG` (default 64), makes an agent write return
+`409 language_sync_required` with `cursor`, `latest_cursor`, `max_lag`, and
+`client_id`. Sync, acknowledge, and retry once. `ATWINTOLOGY_AGENT_SYNC=off`
+disables the gate.
+
+`POST /api/v1/language/act` sends a typed, grounded act:
+
+```json
+{
+  "owner": "alex",
+  "term": "trace",
+  "sense_id": 7,
+  "act": "challenge",
+  "to": {"model": "atlas-4b", "client_id": "atlas-1"},
+  "text": "Which trace do you mean?",
+  "reply_to": "lact_...",
+  "request_id": "turn-9-act-1"
+}
+```
+
+The act must name an existing term in the owner's lexicons; use `ingest` or
+`define` first for a new meaning. The response is `201` with `id`, `event_seq`,
+`cursor`, `deduplicated`, and `act`. The `request_id` or `Idempotency-Key` makes
+a retry return the same act. Omit `to` to address the owner's agent set.
+
+`POST /api/v1/language/prune` (master or open mode) keeps the newest `keep`
+events (default 10,000) and records a floor. An older cursor then gets
+`resync_required: true`; the agent must read current meanings and acknowledge
+`latest_cursor`. See [LANGUAGE_MESH.md](LANGUAGE_MESH.md) for the protocol and
+scale argument.
+
 ## Errors
 
 Errors use fixed labels and a fixed shape:
@@ -249,6 +304,7 @@ Common codes and HTTP statuses:
 | `forbidden` | 403 | the principal's lane/owner does not own this operation |
 | `not_found` | 404 | no such route, term, sense, or credential |
 | `conflict` | 409 | a conflicting write |
+| `language_sync_required` | 409 | an agent write is behind the language feed; sync and acknowledge first |
 | `payload_too_large` | 413 | request body exceeds the cap |
 | `uri_too_long` | 414 | the request URI exceeds the server limit |
 | `model_output_invalid` | 502 | the chat model did not return the required JSON |
@@ -267,6 +323,9 @@ validated against the requested JSON shape before it is used.
 - Text: 20,000 characters by default; definitions 1,000; notes 500.
 - Queue: one durable inbox row per async item. A request key is scoped to one
   owner; the same key with a different normalized payload is `409`.
+- Language feed: page 1–500, default 100. Act text 500 characters; act/sense and
+  client ids bounded. Agent lag default 64 semantic events; `since` is a
+  non-negative sequence, never ahead of the latest event for an ack.
 - Credential labels: 80 characters; owner ids: 64 characters.
 - A malformed `Content-Type`, malformed JSON, or a missing `Content-Length` for
   a body is rejected before the service is called.
@@ -274,6 +333,8 @@ validated against the requested JSON shape before it is used.
   unexpected `Host` is `403`.
 - `Origin` on a browser write must match the service origin or
   `ATWINTOLOGY_ALLOWED_ORIGINS`. Requests without `Origin` are CLI/agent calls.
+- CORS preflights allow `Authorization`, `Content-Type`, `Idempotency-Key`, and
+  `X-Atwin-Agent-Id`.
 - Static UI responses carry a deny-by-default CSP, `nosniff`, no-referrer, and
   frame denial. The UI never uses `innerHTML` for user text.
 

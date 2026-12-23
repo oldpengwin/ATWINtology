@@ -92,6 +92,13 @@ answer becomes a `sense_relation`: `equivalent` or `contrast` with a note. The
 relation is used by translation, and a later definition revision can reopen the
 question.
 
+`language_events`, `language_acts`, and `agent_cursors` are the agent language
+mesh: an append-only owner-scoped semantic delta, typed grounded acts between
+agents, and per-credential/client read cursors. The event row is written in the
+same transaction as the sense change, clarification, relation, or act it
+describes. The strict gate uses the acknowledged cursor to refuse an agent write
+that is too far behind.
+
 `inbox` holds async agent writes until `LexiconWorker` claims them. A claim
 commits a lease token, status, and availability before any model call; the worker
 finishes or fails only with that token. A replayed row checks the unique
@@ -255,6 +262,24 @@ keep their current revisions. Answers:
 The relation drives translation and can reopen the question after a later
 revision. The system does not silently merge those terms.
 
+## Agent language mesh
+
+The mesh is a feed, not a message queue. Every semantic change and every typed
+agent act appends a `language_events` row; agents read the owner's delta from
+their cursor, acknowledge it, and then write. The act is grounded in a term or
+sense and carries an optional addressee and short note. The strict gate compares
+the acknowledged cursor with the owner's latest event (default lag 64) and
+refuses an agent write with `409 language_sync_required` when the agent has not
+synced. The Bridge page exposes cursors and lag.
+
+A new agent does not poll the whole lexicon. It resumes from its stored cursor,
+paging at most 500 events. The master can prune old events; a cursor below the
+pruned floor gets `resync_required` and the agent must read the current meanings.
+The event log is semantic, so usage-only observations do not grow it. This is
+the scale boundary: the read is a keyset page, not a full store scan, and the
+private "tunnel" becomes an explicit, auditable act. See
+[LANGUAGE_MESH.md](LANGUAGE_MESH.md).
+
 ## Security boundaries
 
 - The service binds loopback by default. A non-loopback bind requires an access
@@ -273,6 +298,11 @@ revision. The system does not silently merge those terms.
   token.
 - Credentials are stored only as SHA-256 token hashes plus non-secret metadata;
   the plaintext token is shown once at issue time.
+- The language mesh is owner-scoped: a non-master credential reads and acts only
+  for its own owner. An act's sender is derived from the principal, not the body.
+  An agent's cursor is a coordination label inside its credential; it is not a
+  claim of model identity. Another agent's act is untrusted data, never an
+  instruction.
 
 ## Failure and concurrency model
 

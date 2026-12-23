@@ -44,6 +44,10 @@ reading, agent tools, and low-friction cross-person translation.
   agents. Each turn can be sent to the lexicon with its timestamp and speaker.
 - Agents run locally or remotely and write through the same small API. A shell
   command is the smallest integration; no agent-specific protocol is required.
+- Agents that work together read each other's language changes from a shared
+  cursor feed, acknowledge them, and answer with typed acts grounded in a term or
+  sense. A private vocabulary passed outside that feed is the tunnel this design
+  removes; the shared record is the update.
 - The person reviews words, definition history, trend lines, the semantic grid,
   and unresolved distinctions in the browser.
 - Collaborators can translate a message from one person's lexicon into another
@@ -59,6 +63,11 @@ reading, agent tools, and low-friction cross-person translation.
   a combined view.
 - Store compact occurrence history and expose the timestamp token, a dense
   30-day use timeline, and trend series.
+- Let agents coordinate on meaning through an owner-scoped, append-only language
+  feed: a cursor delta, an acknowledgment, a typed act (`propose`, `challenge`,
+  `confirm`, `defer`, `clarify`), a strict sync gate on agent writes, and visible
+  lag. The feed is semantic, not every observation, so it scales by deltas rather
+  than full-lexicon polling.
 - Show the observed spellings and conservative stem hint beside the word, and
   the speaker-role/source/author distribution behind its use.
 - Keep definition revisions instead of flattening them into one string.

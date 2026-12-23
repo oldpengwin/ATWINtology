@@ -62,6 +62,22 @@ does not remove the worker's work. Model calls are prewarmed per chunk, but the
 SQL apply stays per item. See [../docs/PERFORMANCE.md](../docs/PERFORMANCE.md)
 for the ceiling and the 1,000x verdict.
 
+## Language mesh benchmark
+
+```sh
+python benchmarks/mesh_benchmark.py --terms 2000 --page 100 --keep 1000
+```
+
+This creates 2,000 definitions, then times the first feed page, a tail page from
+the last 100 events, the strict sync check, one typed act, and a prune that keeps
+1,000 events. On this machine: 5.26 s to define 2,000 terms (the language event
+is written in the same transaction), about 1 ms for either 100-event page (both
+with `has_more` and payload parsing), 23 µs for the strict check, one act in
+under a millisecond, 13 ms to prune, 10 MB SQLite file, 58 MB RSS. After the
+prune the old cursor reports `resync_required: true` and `min_cursor: 1001`.
+The feed page is a keyset read on `(owner_id, seq)`, not a scan of the 2,000
+terms. This is a local measurement, not a capacity guarantee.
+
 ## What the numbers mean
 
 - "Define" includes embedding one definition and the near-duplicate clarification

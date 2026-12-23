@@ -5,11 +5,35 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 let chromium;
+let AxeBuilder;
 try {
   ({ chromium } = require("playwright"));
+  ({ default: AxeBuilder } = require("@axe-core/playwright"));
 } catch (error) {
-  console.error("Playwright is not installed. Run `npm install` in tests/ui (or set NODE_PATH).");
+  console.error("Playwright or @axe-core/playwright is not installed. Run `npm install` in tests/ui (or set NODE_PATH).");
   throw error;
+}
+
+async function assertAccessible(page, label) {
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  const serious = results.violations.filter((violation) =>
+    ["critical", "serious"].includes(violation.impact)
+  );
+  assert.equal(
+    serious.length,
+    0,
+    `${label} has serious accessibility violations: ${serious
+      .map(
+        (violation) =>
+          `${violation.id} (${violation.nodes.length} nodes: ${violation.nodes
+            .slice(0, 4)
+            .map((node) => node.target.join(" "))
+            .join(", ")})`
+      )
+      .join(", ")}`
+  );
 }
 
 const base = process.env.BASE_URL;
@@ -58,6 +82,7 @@ async function main() {
     await page.getByRole("heading", { name: /A living record of how you mean/ }).waitFor();
     assert.ok(await page.locator(".ledger-strip").isVisible());
     assert.ok(await page.locator("#overview-map-canvas").isVisible());
+    await assertAccessible(page, "Overview");
     await screenshot(page, "01-overview.png");
 
     await page.getByRole("link", { name: "Lexicon", exact: true }).click();
@@ -192,6 +217,8 @@ async function main() {
     await page.locator("#credential-form").waitFor();
     assert.ok(await page.getByRole("heading", { name: "Background bot" }).isVisible());
     assert.ok(await page.getByText(/durable SQLite inbox/).isVisible());
+    assert.ok(await page.getByRole("heading", { name: "Agent mesh" }).isVisible());
+    await assertAccessible(page, "Bridge");
     await page.locator("#credential-model").fill("qa-model");
     await page.locator("#credential-label").fill("UI smoke");
     await page.locator("#credential-submit").click();
