@@ -54,7 +54,7 @@ Most reads take:
 | --- | --- | --- |
 | GET | `/health` | name, version, and auth flag |
 | GET | `/me` | the caller's principal and auth state |
-| GET | `/status` | counts, model status, and queue counts; non-master callers get their owner only |
+| GET | `/status` | counts, model status, queue counts, and the calibration record; non-master callers get their owner only |
 | GET | `/owners` | owners visible to the caller |
 | GET | `/lexicons?owner=` | lexicons and weights for an owner |
 | GET | `/overview?owner=&scope=&model=` | counts, movers, recent evidence, clarifications, grid summary |

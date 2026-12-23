@@ -181,6 +181,10 @@ Other metadata keys:
 
 - `mutation_epoch` — incremented on term/sense/vector mutations; used by the
   in-process vector and FTS caches.
+- `calibration` — the pinned embedding space, the configured merge/assign/
+  clarify/translation/retrieval thresholds, and a deterministic 256-definition
+  pair baseline (p50/p90/p99). It is a reference record; the thresholds are not
+  learned automatically.
 - `demo_owner:<owner>` — set to `1` when the owner was seeded by the synthetic
   demo. It is how reset refuses to erase a real owner.
 

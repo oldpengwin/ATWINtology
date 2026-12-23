@@ -287,6 +287,8 @@ class LexiconService:
         self._clarify_cache: dict[str, _ClarificationCache] = {}
         self._phrase_lock = threading.Lock()
         self._phrase_cache: dict[str, tuple[int, dict[str, list[str]]]] = {}
+        if self.db.meta_get("calibration") is None:
+            self._compute_calibration()
 
     # -- views and identities ---------------------------------------------------
 
@@ -554,6 +556,92 @@ class LexiconService:
             "error": error,
         }
 
+    def _compute_calibration(self) -> dict[str, Any]:
+        spec = self.models.spec
+        rows = self.db.connection().execute(
+            "SELECT definition_vector FROM senses "
+            "WHERE source != 'surface' ORDER BY id LIMIT 256"
+        ).fetchall()
+        baseline = None
+        measured = False
+        if len(rows) >= 2:
+            matrix = np.stack(
+                [
+                    np.frombuffer(row["definition_vector"], dtype=np.float32)
+                    for row in rows
+                ]
+            ).astype(np.float32, copy=False)
+            norms = np.linalg.norm(matrix, axis=1)
+            norms[norms == 0] = 1.0
+            matrix = matrix / norms[:, None]
+            similarities = matrix @ matrix.T
+            upper = np.triu_indices(len(rows), k=1)
+            values = similarities[upper]
+            baseline = {
+                "pairs": int(values.size),
+                "p50": round(float(np.percentile(values, 50)), 4),
+                "p90": round(float(np.percentile(values, 90)), 4),
+                "p99": round(float(np.percentile(values, 99)), 4),
+            }
+            measured = True
+        payload = {
+            "embedding_provider": spec.provider,
+            "embedding_model": spec.model,
+            "embedding_dim": spec.dim,
+            "configured": {
+                "sense_merge": self.config.sense_merge,
+                "sense_assign_min": self.config.sense_assign_min,
+                "sense_margin_min": self.config.sense_margin_min,
+                "clarify_min": self.config.clarify_min,
+                "translation_min": self.config.translation_min,
+                "retrieval_min": self.config.retrieval_min,
+            },
+            "baseline": baseline,
+            "measured": measured,
+            "note": (
+                "The baseline is a deterministic 256-definition sample of current "
+                "vector pairs; the thresholds remain configured, not learned."
+            ),
+        }
+        self.db.meta_set("calibration", json.dumps(payload, ensure_ascii=False))
+        return payload
+
+    def calibration(self) -> dict[str, Any]:
+        spec = self.models.spec
+        raw = self.db.meta_get("calibration")
+        stored: dict[str, Any] = {}
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    stored = parsed
+            except (TypeError, ValueError):
+                stored = {}
+        if not stored.get("measured"):
+            count = int(
+                self.db.connection().execute(
+                    "SELECT COUNT(*) FROM senses WHERE source != 'surface'"
+                ).fetchone()[0]
+            )
+            if count >= 2:
+                stored = self._compute_calibration()
+        return {
+            "embedding_provider": spec.provider,
+            "embedding_model": spec.model,
+            "embedding_dim": spec.dim,
+            "configured": {
+                "sense_merge": self.config.sense_merge,
+                "sense_assign_min": self.config.sense_assign_min,
+                "sense_margin_min": self.config.sense_margin_min,
+                "clarify_min": self.config.clarify_min,
+                "translation_min": self.config.translation_min,
+                "retrieval_min": self.config.retrieval_min,
+            },
+            "baseline": stored.get("baseline"),
+            "measured": bool(stored.get("measured")),
+            "note": str(stored.get("note") or ""),
+        }
+
     def queue_status(self, *, owner_id: str | None = None) -> dict[str, Any]:
         conn = self.db.connection()
         clauses: list[str] = []
@@ -650,6 +738,7 @@ class LexiconService:
                 "counts": counts,
                 "models": self.models.status(probe=probe),
                 "queue": self.queue_status(owner_id=owner_value),
+                "calibration": self.calibration(),
             }
 
         def count(table: str) -> int:
@@ -674,6 +763,7 @@ class LexiconService:
             },
             "models": self.models.status(probe=probe),
             "queue": self.queue_status(),
+            "calibration": self.calibration(),
             "config": self.config.public(),
         }
 
@@ -790,6 +880,7 @@ class LexiconService:
             conn.execute("DELETE FROM embedding_cache")
             self.db.bump_epoch()
         self.clear_caches()
+        self._compute_calibration()
         return {
             "provider": spec.provider,
             "model": spec.model,

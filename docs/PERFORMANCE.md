@@ -115,4 +115,7 @@ usage, code-token tokenization, negation and morphological negation, sense
 abstention, matched-sense search, a search score floor, relation-aware
 translation, provenance-only revisions, per-owner clarification caps, measured
 confidence, worker retry/lease behavior, crash replay, receipt lookup, and
-read-path cache hygiene.
+read-path cache hygiene. One expected-fail probe remains for worker model-call
+batching. The calibration record now stores the embedding space and a measured
+definition-pair baseline beside the configured thresholds; the thresholds are
+not auto-learned.

@@ -109,6 +109,13 @@ The benchmark script and the machine/time details are in
 - **The hash embedder is not semantics.** It is a deterministic baseline for
   tests and minimal installs. Do not treat hash-space neighbours as meaningful
   synonyms. Configure a local learned embedding model for real semantic use.
+- **Thresholds are configured, not learned.** `sense_merge`, `sense_assign_min`,
+  `sense_margin_min`, `clarify_min`, `translation_min`, and `retrieval_min` are
+  global defaults with environment overrides. The service records the pinned
+  embedding space and a measured definition-pair baseline (p50/p90/p99 of a
+  deterministic 256-definition sample) beside them, so a different embedding
+  space's distribution is visible, but it does not auto-tune the thresholds.
+  Treat a threshold change after switching spaces as a deliberate calibration.
 - **Embedding changes are explicit.** A store pins provider/model/dimension.
   Changing it requires `atwintology reindex` with the service stopped. Reindex
   is a single transaction over every vector and one backup; it is not an

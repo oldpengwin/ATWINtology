@@ -47,6 +47,17 @@ def test_search_candidate_pool_scales_with_the_requested_limit(fake_runtime, mon
     assert requested and requested[0] <= 64
 
 
+def test_calibration_records_the_embedding_space_and_a_measured_baseline(fake_runtime):
+    service = fake_runtime.service
+    service.define(owner="alice", term="alpha", definition="thorough")
+    service.define(owner="alice", term="beta", definition="walking")
+    calibration = service.status()["calibration"]
+    assert calibration["embedding_provider"] == "fake"
+    assert calibration["configured"]["clarify_min"] == service.config.clarify_min
+    assert calibration["measured"] is True
+    assert calibration["baseline"]["pairs"] >= 1
+
+
 def test_term_statistics_match_minutes_and_occurrences(fake_runtime):
     service = fake_runtime.service
     service.define(owner="alice", term="alpha", definition="thorough")

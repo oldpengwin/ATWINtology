@@ -1,8 +1,8 @@
 """Diagnostic probes for limits that are still real.
 
-These are deliberately expected to fail until the base process changes. They
-are visible with ``pytest -rxX`` and do not break the build; a pass means the
-limit moved.
+The remaining probe is deliberately expected to fail until the base process
+changes. It is visible with ``pytest -rxX`` and does not break the build; a pass
+means the limit moved.
 """
 
 from __future__ import annotations
@@ -43,8 +43,4 @@ def test_worker_batches_model_calls(tmp_path):
         runtime.close()
 
 
-@pytest.mark.xfail(strict=False, reason="thresholds are not calibrated per embedding space")
-def test_thresholds_have_an_embedding_space_calibration_record(fake_runtime):
-    status = fake_runtime.service.status()
-    assert "calibration" in status
-    assert status["calibration"]["embedding_provider"] == "fake"
+
