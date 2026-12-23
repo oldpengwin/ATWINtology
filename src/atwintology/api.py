@@ -57,6 +57,7 @@ class ApiServer(ThreadingHTTPServer):
 
     def __init__(self, runtime: Runtime, address: tuple[str, int]) -> None:
         self.runtime = runtime
+        self.translate_semaphore = threading.BoundedSemaphore(4)
         super().__init__(address, ApiHandler)
 
 
@@ -86,7 +87,8 @@ class ApiHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self._common_headers()
         self.end_headers()
-        self.wfile.write(raw)
+        if self.command != "HEAD":
+            self.wfile.write(raw)
 
     def _send_error_json(self, error: AtwintologyError) -> None:
         self._send_json(error.status, {"error": error.public()})
@@ -121,7 +123,8 @@ class ApiHandler(BaseHTTPRequestHandler):
         if csp:
             self.send_header("Content-Security-Policy", _CSP)
         self.end_headers()
-        self.wfile.write(raw)
+        if self.command != "HEAD":
+            self.wfile.write(raw)
 
     def _send_text(self, status: int, text: str, content_type: str = "text/plain; charset=utf-8") -> None:
         self._send_bytes(status, text.encode("utf-8"), content_type)
@@ -137,14 +140,13 @@ class ApiHandler(BaseHTTPRequestHandler):
             host = (urlsplit(f"//{host_header}").hostname or "").lower()
         except ValueError:
             return False
-        if runtime.config.host in {"0.0.0.0", "::"}:
-            return True
         allowed = {
             "127.0.0.1",
             "localhost",
             "::1",
-            runtime.config.host.lower(),
         }
+        if runtime.config.host not in {"0.0.0.0", "::"}:
+            allowed.add(runtime.config.host.lower())
         for origin in runtime.config.allowed_origins:
             try:
                 allowed.add((urlsplit(origin).hostname or "").lower())
@@ -152,12 +154,18 @@ class ApiHandler(BaseHTTPRequestHandler):
                 continue
         return host in allowed
 
+    def _request_scheme(self) -> str:
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
+        return "https" if proto == "https" else "http"
+
     def _cors_allowed(self, origin: str) -> bool:
+        # Allowlisted origins receive ACAO + Authorization access; keep
+        # ATWINTOLOGY_ALLOWED_ORIGINS restricted to trusted local frontends.
         runtime = self._runtime()
         if origin in runtime.config.allowed_origins:
             return True
         host_header = self.headers.get("Host", "")
-        return _same_host(origin, host_header, scheme="http")
+        return _same_host(origin, host_header, scheme=self._request_scheme())
 
     def _same_origin_for_write(self) -> bool:
         origin = self.headers.get("Origin")
@@ -165,7 +173,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             return True
         runtime = self._runtime()
         return origin in runtime.config.allowed_origins or _same_host(
-            origin, self.headers.get("Host", ""), scheme="http"
+            origin, self.headers.get("Host", ""), scheme=self._request_scheme()
         )
 
     def _agent_client(self) -> str | None:
@@ -192,6 +200,8 @@ class ApiHandler(BaseHTTPRequestHandler):
         return None
 
     def _has_declared_body(self) -> bool:
+        if self.headers.get("Transfer-Encoding") is not None:
+            return True
         length_header = self.headers.get("Content-Length")
         if length_header is None:
             return False
@@ -264,6 +274,9 @@ class ApiHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         self._handle("GET")
 
+    def do_HEAD(self) -> None:
+        self._handle("HEAD")
+
     def do_POST(self) -> None:
         self._handle("POST")
 
@@ -279,6 +292,9 @@ class ApiHandler(BaseHTTPRequestHandler):
         # next request; close instead of attempting to resynchronise.
         self._body_consumed = False
         try:
+            if self.headers.get("Transfer-Encoding") is not None:
+                self.close_connection = True
+                raise ValidationError("Transfer-Encoding is not supported")
             if not self._host_allowed():
                 raise ForbiddenError("This host is not allowed")
             split = urlsplit(self.path)
@@ -286,8 +302,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             query = parse_qs(split.query, keep_blank_values=True)
             if path.startswith(API_PREFIX):
                 self._enforce_origin()
-                status = self._handle_api(method, path, query)
-            elif method == "GET":
+                status = self._handle_api("GET" if method == "HEAD" else method, path, query)
+            elif method in {"GET", "HEAD"}:
                 status = self._handle_static(path)
             else:
                 raise NotFoundError("Route not found")
@@ -356,7 +372,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             raw,
             content_type,
             cache="no-cache" if target.suffix in {".html", ".js", ".css"} else "public, max-age=3600",
-            csp=target.suffix == ".html",
+            csp=target.suffix in {".html", ".svg"},
         )
         return 200
 
@@ -365,15 +381,21 @@ class ApiHandler(BaseHTTPRequestHandler):
     def _handle_api(self, method: str, path: str, query: dict[str, list[str]]) -> int:
         runtime = self._runtime()
         if path == f"{API_PREFIX}/health" and method == "GET":
-            self._send_json(
-                200,
-                {
-                    "ok": True,
-                    "name": "ATWINtology",
-                    "version": __version__,
-                    "auth_required": bool(runtime.config.token),
-                },
-            )
+            auth_required = bool(runtime.config.token)
+            payload: dict[str, Any] = {
+                "ok": True,
+                "name": "ATWINtology",
+                "auth_required": auth_required,
+            }
+            if not auth_required:
+                payload["version"] = __version__
+            else:
+                try:
+                    if self._authenticate() is not None:
+                        payload["version"] = __version__
+                except AuthError:
+                    pass
+            self._send_json(200, payload)
             return 200
         principal = self._authenticate()
         if method == "GET":
@@ -620,15 +642,25 @@ class ApiHandler(BaseHTTPRequestHandler):
             target_owner = _required_body(body, "target_owner")
             _require_owner_read(principal, source_owner)
             _require_owner_read(principal, target_owner)
-            result = runtime.translation.translate(
-                _required_body(body, "text"),
-                source_owner=source_owner,
-                target_owner=target_owner,
-                source_scope=_body_choice(body, "source_scope", "human"),
-                target_scope=_body_choice(body, "target_scope", "human"),
-                source_model=body.get("source_model"),
-                target_model=body.get("target_model"),
-            )
+            sem = self.server.translate_semaphore  # type: ignore[attr-defined]
+            if not sem.acquire(timeout=2.0):
+                raise AtwintologyError(
+                    "Translation service is busy; retry shortly",
+                    code="busy",
+                    status=503,
+                )
+            try:
+                result = runtime.translation.translate(
+                    _required_body(body, "text"),
+                    source_owner=source_owner,
+                    target_owner=target_owner,
+                    source_scope=_body_choice(body, "source_scope", "human"),
+                    target_scope=_body_choice(body, "target_scope", "human"),
+                    source_model=body.get("source_model"),
+                    target_model=body.get("target_model"),
+                )
+            finally:
+                sem.release()
             self._send_json(200, result)
             return 200
         if path.startswith(f"{API_PREFIX}/clarifications/"):
@@ -664,7 +696,7 @@ class ApiHandler(BaseHTTPRequestHandler):
         if path.startswith(f"{API_PREFIX}/credentials/"):
             if principal is not None and not principal.is_master:
                 raise ForbiddenError("Only the master credential may revoke credentials")
-            credential_id = path[len(f"{API_PREFIX}/credentials/"):]
+            credential_id = unquote(path[len(f"{API_PREFIX}/credentials/"):])
             if not credential_id:
                 raise NotFoundError("Credential not found")
             runtime.service.revoke_credential(credential_id)
@@ -913,12 +945,23 @@ def _body_choice(body: dict[str, Any], name: str, default: str) -> str:
     return value
 
 
+def _opt_str(body: dict[str, Any], name: str, default: str = "") -> str:
+    value = body.get(name)
+    if value is None:
+        return default
+    if not isinstance(value, str):
+        raise ValidationError(f"body field '{name}' must be a string")
+    return value or default
+
+
 def _prepare_ingest(body: dict[str, Any], principal: Principal | None) -> dict[str, Any]:
     if not isinstance(body, dict):
         raise ValidationError("each observation must be an object")
     owner = body.get("owner")
     author_kind = body.get("author_kind")
     model = body.get("model")
+    if author_kind is not None and not isinstance(author_kind, str):
+        raise ValidationError("body field 'author_kind' must be a string")
     if owner in (None, ""):
         if principal is not None and principal.owner_id:
             owner = principal.owner_id
@@ -947,10 +990,10 @@ def _prepare_ingest(body: dict[str, Any], principal: Principal | None) -> dict[s
         "owner": owner,
         "text": _required_body(body, "text"),
         "author_kind": author_kind or "human",
-        "author_name": str(body.get("author_name") or ""),
+        "author_name": _opt_str(body, "author_name", ""),
         "model": model,
-        "role": str(body.get("role") or "user"),
-        "source": str(body.get("source") or "chat"),
+        "role": _opt_str(body, "role", "user"),
+        "source": _opt_str(body, "source", "chat"),
         "conversation_id": body.get("conversation_id"),
         "observed_at": body.get("observed_at"),
         "definitions": body.get("definitions"),
