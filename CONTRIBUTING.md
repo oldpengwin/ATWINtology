@@ -5,11 +5,18 @@ unrequested network behavior.
 
 ## Development setup
 
+The project uses uv. The MCP and development extras are separate from the
+runtime dependency (numpy + SQLite):
+
 ```sh
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-# macOS / Linux: . .venv/bin/activate
-python -m pip install -e ".[dev]"
+uv sync --extra mcp --extra dev
+uv run --extra mcp --extra dev pytest -q
+```
+
+The pip path still works for the core package; install the extras explicitly:
+
+```sh
+python -m pip install -e ".[dev,mcp]"
 python -m pytest -q
 ```
 
@@ -22,6 +29,21 @@ npm install
 cd ../..
 python tests/ui/run_smoke.py
 ```
+
+Run the hardening gates before opening a pull request:
+
+```sh
+uv run --extra mcp --extra dev ruff check src tests
+uv run --extra mcp --extra dev mypy src/atwintology
+uv run --extra mcp --extra dev bandit -c pyproject.toml -r src/atwintology -q
+uv lock --check
+uv export --frozen --no-emit-project --extra mcp --extra dev \
+  --format requirements-txt --output-file requirements-audit.txt
+uv run --extra mcp --extra dev pip-audit --strict -r requirements-audit.txt
+uv run --extra mcp --extra dev pytest tests/test_fuzz.py -q
+```
+
+`requirements-audit.txt` is generated and ignored; do not commit it.
 
 The smoke uses a system Chrome. Set `CHROME_PATH` if it is installed outside the
 usual locations and Playwright cannot find it.
@@ -54,6 +76,9 @@ usual locations and Playwright cannot find it.
   a visual system; match it rather than adding a new one.
 - The visual tokens are documented in [DESIGN.md](DESIGN.md). The product
   boundary is in [PRODUCT.md](PRODUCT.md).
+- Keep the ruff, mypy, bandit, and Hypothesis gates clean. Use the configured
+  rules; do not add a broad ignore where a scoped fix or a documented invariant
+  is possible.
 
 ## Security and privacy
 
@@ -65,6 +90,10 @@ usual locations and Playwright cannot find it.
 - Keep model error text out of API responses and logs. Use the fixed labels in
   `errors.py`.
 - The master token must never be requested from an agent or placed in a prompt.
+- Do not put an MCP token in a command line. Use `ATWINTOLOGY_MCP_TOKEN`; the
+  MCP is read-only and is not an OS sandbox ([docs/MCP.md](docs/MCP.md)).
+- Dependency changes update `uv.lock`; releases are tag-driven and signed by
+  GitHub's artifact attestation. See [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Commits
 

@@ -223,9 +223,13 @@ Run `atwintology <command> --help` for flags (`--json` is supported across data 
 python -m pytest -q
 uv run --extra mcp --extra dev pytest -q
 python tests/ui/run_smoke.py
+uv run --extra mcp --extra dev ruff check src tests
+uv run --extra mcp --extra dev mypy src/atwintology
+uv run --extra mcp --extra dev bandit -c pyproject.toml -r src/atwintology -q
+uv run --extra mcp --extra dev pytest tests/test_fuzz.py -q
 ```
 
-The test suite covers tokenization, Unicode, timestamp timelines, revision lineage, lanes, scoped auth, CSRF/origin checks, hostile inputs, concurrent writers, async inbox receipts/idempotency/crash replay, and a Playwright + axe-core browser smoke suite across `360px`, `390px`, `720px`, and `1440px` viewports.
+The test suite covers tokenization, Unicode, timestamp timelines, revision lineage, lanes, scoped auth, CSRF/origin checks, hostile inputs, concurrent writers, async inbox receipts/idempotency/crash replay, worker lease expiry/fencing, secret handling, backup/restore, MCP stdio and lane parity, Hypothesis properties, and a Playwright + axe-core browser smoke suite across `360px`, `390px`, `720px`, and `1440px` viewports. CI also runs the CVE audit from the hash-pinned lock and a tag-driven signed release workflow (see [docs/RELEASE.md](docs/RELEASE.md)).
 
 ```text
 src/atwintology/   Engine, HTTP API, CLI, bundled web UI, agent skill, and read-only MCP adapter

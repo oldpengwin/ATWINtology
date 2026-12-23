@@ -4,6 +4,24 @@
 
 First public release.
 
+- **Read-only MCP attachment (stdio):** `atwintology-mcp` binds one owner and
+  default lane, re-authenticates on every call, and exposes lookup, search,
+  suggest, stats, and a no-write language-act grammar check on the same engine
+  as HTTP. Lane/owner parity, revocation, structured grammar issues, and a real
+  stdio handshake are covered by tests.
+- **Worker recovery:** lease expiry/fencing, the stale-retry lease-token bug,
+  exhaustion, requeue limits, and batch chunk-boundary recovery are covered by
+  real-SQLite tests.
+- **Security hardening:** missing/uninitialized backups fail closed, backup-to-
+  self and missing sources are refused, provider URL secrets are redacted from
+  diagnostics, and non-ASCII bearer tokens return 401 instead of 500.
+- **CI and supply chain:** ruff, mypy, bandit, Hypothesis fuzzing, hash-pinned
+  uv sync, `pip-audit` CVE scanning, Dependabot, pinned actions, and branch
+  protection requiring the checks.
+- **Release engineering:** tag-driven builds, a tag/version check, GitHub/
+  Sigstore artifact provenance attestations, a GitHub release with the sdist
+  and wheel, and `gh attestation verify`.
+
 - A local-first, single-file lexicon: timestamped observations, definition
   revisions, multiple senses, provenance, use-frequency trends, and a growing
   semantic grid.

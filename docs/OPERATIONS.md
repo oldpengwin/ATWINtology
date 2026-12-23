@@ -54,3 +54,19 @@ re-check credentials after a restore.
   parameter is accepted for the provider call, but diagnostics show the same
   URL without userinfo, query, or fragment. Rotate any credential that has ever
   been stored in a URL and move it to `ATWINTOLOGY_OPENAI_KEY`.
+
+## Static gates, dependency audit, and release
+
+- `uv run --extra mcp --extra dev ruff check src tests`
+- `uv run --extra mcp --extra dev mypy src/atwintology`
+- `uv run --extra mcp --extra dev bandit -c pyproject.toml -r src/atwintology -q`
+- `uv lock --check`
+- `uv export --frozen --no-emit-project --extra mcp --extra dev --format requirements-txt --output-file requirements-audit.txt`
+- `uv run --extra mcp --extra dev pip-audit --strict -r requirements-audit.txt`
+- `uv run --extra mcp --extra dev pytest tests/test_fuzz.py -q`
+
+The CI runs these gates and requires the checks on `main`. A release is a tag;
+the workflow tests the tagged commit, builds the sdist/wheel, creates
+GitHub/Sigstore build-provenance attestations, and attaches the artifacts to a
+GitHub release. It does not publish to PyPI. See
+[RELEASE.md](RELEASE.md) for the tag flow and verification commands.
