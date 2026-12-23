@@ -46,8 +46,13 @@ vendor-neutral agent skill. One SQLite file is the system of record.
 The mesh is a **semantic sidecar**, not a replacement for the host's message bus.
 It becomes necessary when the host puts the current meanings in the agent's path
 and requires the agent to record the language it changes. The API, the installed
-agent skill, and the strict sync gate are the current contract; the design and
-the scale argument are in [docs/LANGUAGE_MESH.md](docs/LANGUAGE_MESH.md).
+agent skill, and the strict sync gate are the portable contract; the first-party
+host adapter is the Cordis plugin in
+[integrations/dsh-atwintology](integrations/dsh-atwintology/README.md), which
+reads the delta before a model request, injects a bounded block, and captures
+both sides of a completed turn through the async queue. The server still enforces
+the 409 gate on the agent's writes. The design and the scale argument are in
+[docs/LANGUAGE_MESH.md](docs/LANGUAGE_MESH.md).
 
 ## What it does
 

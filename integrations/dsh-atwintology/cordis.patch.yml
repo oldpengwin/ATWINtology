@@ -1,0 +1,4 @@
+# ATWINtology at the DeepSeek Harness turn boundary.
+- insert:
+    - id: atwintology-mesh
+      name: '@local/atwintology-mesh'

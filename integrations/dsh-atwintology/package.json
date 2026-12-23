@@ -1,0 +1,20 @@
+{
+  "name": "@local/atwintology-mesh",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ATWINtology at the DeepSeek Harness turn boundary: pre-turn recall and post-turn capture.",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
