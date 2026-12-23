@@ -1632,6 +1632,8 @@ class SemanticMap {
     this.hoverNode = null;
     this.tooltip = null;
     this.raf = null;
+    this.animation = null;
+    this.animationT = 1;
     this.destroyed = false;
     this.observer = null;
     this.boundMove = (event) => this.handleMove(event);
@@ -1754,26 +1756,22 @@ class SemanticMap {
     const fontFamily = colors.serif || "Georgia, serif";
     for (let row = 0; row < this.data.height; row += 1) {
       for (let column = 0; column < this.data.width; column += 1) {
-        const node = this.nodeMap.get(`${column},${row}`);
         const x = this.pad + column * this.cellSize;
         const y = this.pad + row * this.cellSize;
-        if (node) {
-          const intensity = Math.log1p(Number(node.usage || 0)) / Math.log1p(this.maxUsage);
-          if (node.provisional) {
-            ctx.fillStyle = colors.paper2;
-          } else {
-            ctx.fillStyle = rgba(colors.leaf, 0.13 + intensity * 0.26);
-          }
-          ctx.fillRect(x, y, this.cellSize, this.cellSize);
-        }
         ctx.lineWidth = 1;
         ctx.strokeStyle = colors.ruleSoft;
         ctx.strokeRect(x + 0.5, y + 0.5, this.cellSize - 1, this.cellSize - 1);
       }
     }
     for (const node of this.nodeMap.values()) {
-      const x = this.pad + node.column * this.cellSize;
-      const y = this.pad + node.row * this.cellSize;
+      const { x, y } = this.nodePosition(node);
+      const intensity = Math.log1p(Number(node.usage || 0)) / Math.log1p(this.maxUsage);
+      if (node.provisional) {
+        ctx.fillStyle = colors.paper2;
+      } else {
+        ctx.fillStyle = rgba(colors.leaf, 0.13 + intensity * 0.26);
+      }
+      ctx.fillRect(x, y, this.cellSize, this.cellSize);
       if (!node.provisional) {
         ctx.lineWidth = this.topIds.has(node.id) ? 2 : 1;
         ctx.strokeStyle = this.topIds.has(node.id) ? colors.signal : colors.rule;
@@ -1802,8 +1800,7 @@ class SemanticMap {
       ctx.restore();
     }
     if (this.hoverNode) {
-      const x = this.pad + this.hoverNode.column * this.cellSize;
-      const y = this.pad + this.hoverNode.row * this.cellSize;
+      const { x, y } = this.nodePosition(this.hoverNode);
       ctx.save();
       ctx.lineWidth = 2;
       ctx.strokeStyle = colors.leaf;
@@ -1884,11 +1881,81 @@ class SemanticMap {
   }
 
   setData(data) {
+    const previous =
+      this.mode === "full" && this.data?.nodes?.length
+        ? new Map(
+            this.data.nodes.map((node) => [
+              node.id,
+              { column: node.column, row: node.row },
+            ])
+          )
+        : null;
     this.data = data;
+    this.hoverNode = null;
     this.build();
     this.layout();
+    if (previous) this.startAnimation(previous);
     this.draw();
     this.tooltip?.classList.remove("is-visible");
+  }
+
+  startAnimation(previous) {
+    const reduceMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduceMotion) {
+      this.animation = null;
+      this.animationT = 1;
+      return;
+    }
+    const positions = new Map();
+    let moved = false;
+    for (const node of this.data.nodes || []) {
+      const before = previous.get(node.id);
+      if (!before) continue;
+      if (before.column !== node.column || before.row !== node.row) {
+        positions.set(node.id, before);
+        moved = true;
+      }
+    }
+    if (!moved) return;
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.animation = { positions };
+    this.animationT = 0;
+    const started = performance.now();
+    const duration = 560;
+    const tick = (now) => {
+      if (this.destroyed) return;
+      const progress = Math.min(1, (now - started) / duration);
+      this.animationT = progress;
+      this.draw();
+      if (progress < 1) {
+        this.raf = requestAnimationFrame(tick);
+      } else {
+        this.raf = null;
+        this.animationT = 1;
+        this.animation = null;
+        this.draw();
+      }
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  nodePosition(node) {
+    const before = this.animation?.positions.get(node.id);
+    if (!before) {
+      return {
+        x: this.pad + node.column * this.cellSize,
+        y: this.pad + node.row * this.cellSize,
+      };
+    }
+    const eased = 1 - Math.pow(1 - Math.min(1, this.animationT), 3);
+    const column = before.column + (node.column - before.column) * eased;
+    const row = before.row + (node.row - before.row) * eased;
+    return {
+      x: this.pad + column * this.cellSize,
+      y: this.pad + row * this.cellSize,
+    };
   }
 
   refresh() {
@@ -1899,6 +1966,8 @@ class SemanticMap {
 
   destroy() {
     this.destroyed = true;
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.animation = null;
     this.canvas.removeEventListener("pointermove", this.boundMove);
     this.canvas.removeEventListener("pointerleave", this.boundLeave);
     this.canvas.removeEventListener("click", this.boundClick);
@@ -1925,6 +1994,27 @@ function rgba(hex, alpha) {
   }
   if ([r, g, b].some((channel) => Number.isNaN(channel))) return `rgba(100,120,100,${alpha})`;
   return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function cellList(data) {
+  return h(
+    "div",
+    { class: "cell-list", id: "map-cell-list" },
+    ...data.nodes
+      .slice()
+      .sort((a, b) => Number(b.usage || 0) - Number(a.usage || 0))
+      .map((node) =>
+        h(
+          "button",
+          {
+            type: "button",
+            title: node.provisional ? "No definition yet." : node.definition,
+            onClick: () => openWordSheet(node.norm),
+          },
+          node.term
+        )
+      )
+  );
 }
 
 function renderMap() {
@@ -2066,24 +2156,7 @@ function buildMapPage(data) {
     ),
     scroll
   );
-  const cells = h(
-    "div",
-    { class: "cell-list" },
-    ...data.nodes
-      .slice()
-      .sort((a, b) => Number(b.usage || 0) - Number(a.usage || 0))
-      .map((node) =>
-        h(
-          "button",
-          {
-            type: "button",
-            title: node.provisional ? "No definition yet." : node.definition,
-            onClick: () => openWordSheet(node.norm),
-          },
-          node.term
-        )
-      )
-  );
+  const cells = cellList(data);
   const side = h(
     "aside",
     { class: "map-side" },
@@ -2091,9 +2164,9 @@ function buildMapPage(data) {
       "section",
       { class: "panel panel-pad" },
       h("h3", { class: "meta-label", text: "This plate" }),
-      h("div", { class: "map-stat" }, h("span", { text: "Dimensions" }), h("strong", { text: `${data.width} × ${data.height}` })),
-      h("div", { class: "map-stat" }, h("span", { text: "Words" }), h("strong", { text: numeric(data.count) })),
-      h("div", { class: "map-stat" }, h("span", { text: "Open cells" }), h("strong", { text: numeric(data.empty) })),
+      h("div", { class: "map-stat" }, h("span", { text: "Dimensions" }), h("strong", { id: "map-dimensions", text: `${data.width} × ${data.height}` })),
+      h("div", { class: "map-stat" }, h("span", { text: "Words" }), h("strong", { id: "map-words", text: numeric(data.count) })),
+      h("div", { class: "map-stat" }, h("span", { text: "Open cells" }), h("strong", { id: "map-open-cells", text: numeric(data.empty) })),
       h("div", { class: "map-stat" }, h("span", { text: "Projection" }), h("strong", { text: data.projection })),
       h(
         "details",
@@ -2129,11 +2202,14 @@ async function reflowMap() {
     const data = await apiFetch(`/grid?${viewParams()}`);
     state.map.data = data;
     state.map.view.setData(data);
-    const stage = document.querySelector(".map-stage");
-    if (stage) {
-      const count = stage.querySelector(".map-stat:nth-of-type(2) strong");
-      if (count) count.textContent = numeric(data.count);
-    }
+    const dimensions = $("#map-dimensions");
+    if (dimensions) dimensions.textContent = `${data.width} × ${data.height}`;
+    const words = $("#map-words");
+    if (words) words.textContent = numeric(data.count);
+    const openCells = $("#map-open-cells");
+    if (openCells) openCells.textContent = numeric(data.empty);
+    const list = $("#map-cell-list");
+    if (list) list.replaceWith(cellList(data));
     toast("Reflown from the current definitions.", "success", 2600);
   } catch (error) {
     if (error.code !== "unauthorized") toast(errorMessage(error), "error");
@@ -2538,7 +2614,7 @@ function buildSheet(data) {
     h(
       "section",
       { class: "sheet-section" },
-      h("h3", { text: "Add a meaning" }),
+      h("h3", { text: "Refine or add a meaning" }),
       form
     )
   );
