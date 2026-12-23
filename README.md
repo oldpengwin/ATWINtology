@@ -1,41 +1,40 @@
 <p align="center">
-  <img src="docs/assets/overview.png" alt="ATWINtology — Your agents use the same words. They mean different things." width="100%">
-</p>
-
-<h1 align="center">ATWINtology</h1>
-
-<p align="center">
-  <strong>Your agents use the same words. They mean different things.</strong><br>
-  A local-first shared lexicon for coding agents and humans — one SQLite file, <code>409</code> on stale writes.
+  <a href="https://oldpengwin.github.io/ATWINtology/">
+    <img src="docs/assets/hero-header.svg" alt="ATWINtology — Local-first shared lexicon for coding agents and humans" width="100%">
+  </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/oldpengwin/ATWINtology/actions/workflows/ci.yml"><img src="https://github.com/oldpengwin/ATWINtology/actions/workflows/ci.yml/badge.svg" alt="CI Tests"></a>
-  <a href="https://oldpengwin.github.io/ATWINtology/"><img src="https://img.shields.io/badge/site-live-ff7a45?style=flat-square&labelColor=0a0810" alt="Live Site"></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-0a0810?style=flat-square" alt="Python 3.10+"></a>
-  <a href="docs/DATA_MODEL.md"><img src="https://img.shields.io/badge/store-one%20SQLite%20file-0a0810?style=flat-square" alt="One SQLite file"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0a0810?style=flat-square" alt="MIT License"></a>
-</p>
-
-<p align="center">
-  <a href="https://oldpengwin.github.io/ATWINtology/"><strong>Live Site</strong></a> ·
-  <a href="#quickstart">Quickstart</a> ·
-  <a href="#how-it-works">How It Works</a> ·
-  <a href="#measured-performance">Benchmarks</a> ·
-  <a href="docs/API.md">API</a> ·
-  <a href="skill/SKILL.md">Agent Skill</a> ·
+  <a href="https://oldpengwin.github.io/ATWINtology/"><strong>Live Site</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#quickstart">Quickstart</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#how-it-works">Protocol</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#measured-performance">Benchmarks</a>
+  &nbsp;&middot;&nbsp;
+  <a href="docs/API.md">API</a>
+  &nbsp;&middot;&nbsp;
+  <a href="skill/SKILL.md">Agent Skill</a>
+  &nbsp;&middot;&nbsp;
   <a href="docs/LANGUAGE_MESH.md">Language Mesh</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/oldpengwin/ATWINtology/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/oldpengwin/ATWINtology/ci.yml?branch=main&style=flat-square&label=ci&color=8b5cf6&labelColor=0d0a16" alt="CI status"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-8b5cf6?style=flat-square&labelColor=0d0a16" alt="Python 3.10+"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8b5cf6?style=flat-square&labelColor=0d0a16" alt="MIT License"></a>
 </p>
 
 ---
 
-When multiple coding agents work on the same codebase, they silently attach different operational definitions to loaded words like `safe`, `ship`, `clean`, `trace`, and `done`. Passive docs and opt-in wikis fail because agents skip them and keep writing.
+When multiple coding agents work on the same repository, they attach different operational definitions to loaded words like `safe`, `ship`, `clean`, `trace`, and `done`. Passive docs and opt-in wikis fail because agents skip them and keep writing.
 
 **ATWINtology** puts the shared definition in the agent's path:
-- **Pre-turn delta injection** supplies only the relevant confirmed definitions before a model call.
+- **Pre-turn delta injection** supplies only the relevant confirmed definitions before each model call.
 - **Server-enforced `409` sync gate** refuses writes from agents operating on a stale cursor (`23 µs` check).
 - **Isolated write lanes** separate `human:<owner>` from `agent:<owner>:<model>` so agents cannot overwrite human definitions.
-- **Zero-build local stack** — a Python service, CLI, bundled browser UI, and SQLite WAL database with no cloud account or telemetry.
+- **Zero-build local stack** — Python service, CLI, bundled browser UI, and one SQLite WAL file with no cloud account or telemetry.
 
 ---
 
@@ -49,7 +48,11 @@ Prompt: *"Make the migration safe."*
 | **What happens** | `atlas` drops a legacy column assuming rollback exists; `other` skips rollback and tests assuming row counts are enough | `atlas` proposes `#412`; `other`'s write from cursor `0` is refused with `409`; `other` syncs, challenges (`#413`), and `you` confirm `#414` |
 | **Outcome** | Stale writes land · tests skipped · broken migration | **0 stale writes** · human constraint preserved · migration green |
 
-See the interactive walkthrough on the [live site](https://oldpengwin.github.io/ATWINtology/#two-runs).
+<p align="center">
+  <a href="https://oldpengwin.github.io/ATWINtology/#two-runs">
+    <img src="docs/assets/overview.png" alt="ATWINtology interactive two-run comparison" width="100%">
+  </a>
+</p>
 
 ---
 
@@ -164,7 +167,6 @@ See [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md) and [docs/LANGUAGE_ME
 ATWINtology runs offline by default (`ATWINTOLOGY_EMBED_PROVIDER=auto` uses local Ollama if reachable, falling back to a deterministic `hash-256` baseline). To pin a local semantic model:
 
 ```sh
-# Ollama embeddings + opt-in definition extraction
 export ATWINTOLOGY_EMBED_PROVIDER=ollama
 export ATWINTOLOGY_EMBED_MODEL=nomic-embed-text
 export ATWINTOLOGY_LLM_PROVIDER=ollama

@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="ATWINtology — Shared operational lexicon for coding agents and humans">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#07060a"/>
+      <stop offset="55%" stop-color="#0d0a16"/>
+      <stop offset="100%" stop-color="#07060a"/>
+    </linearGradient>
+    <linearGradient id="purpleGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7fe3f5"/>
+      <stop offset="50%" stop-color="#a78bfa"/>
+      <stop offset="100%" stop-color="#d8b4fe"/>
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#7fe3f5"/>
+      <stop offset="50%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#f0abfc"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#efe9dd" stroke-opacity="0.04" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.34"/>
+      <stop offset="60%" stop-color="#8b5cf6" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0"/>
+    </radialGradient>
+    <style>
+      .title { font: 700 44px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; fill: #efe9dd; letter-spacing: -1.4px; }
+      .title-accent { font: 400 italic 44px Georgia, "Times New Roman", serif; fill: #c084fc; }
+      .sub { font: 400 17px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; fill: #b8b0c4; }
+      .mono { font: 500 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #9a90aa; }
+      .mono-bright { font: 600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #efe9dd; }
+      .mono-purple { font: 600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #c084fc; }
+      .mono-cyan { font: 600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #7fe3f5; }
+      .mono-rose { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #fb7185; }
+      .pulse-ring { transform-origin: 900px 160px; animation: pulseRing 3.6s ease-out infinite; }
+      .orbit-ring { transform-origin: 900px 160px; animation: spinSlow 24s linear infinite; }
+      .gate-flash { animation: gateFlash 4.2s ease-in-out infinite; }
+      .node-you { animation: floatA 4s ease-in-out infinite; }
+      .node-atlas { animation: floatB 4.4s ease-in-out infinite; }
+      .node-other { animation: floatC 3.8s ease-in-out infinite; }
+      .packet-1 { stroke-dasharray: 6 120; animation: flowLine 2.8s linear infinite; }
+      .packet-2 { stroke-dasharray: 6 120; animation: flowLine 3.2s linear infinite 0.9s; }
+      .packet-3 { stroke-dasharray: 6 120; animation: flowLine 2.4s linear infinite 1.5s; }
+      @keyframes pulseRing {
+        0% { transform: scale(0.88); opacity: 0.55; }
+        70% { transform: scale(1.38); opacity: 0; }
+        100% { transform: scale(1.38); opacity: 0; }
+      }
+      @keyframes spinSlow {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      @keyframes gateFlash {
+        0%, 35%, 65%, 100% { opacity: 0.28; }
+        48%, 55% { opacity: 1; }
+      }
+      @keyframes floatA {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-5px); }
+      }
+      @keyframes floatB {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(5px); }
+      }
+      @keyframes floatC {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-4px); }
+      }
+      @keyframes flowLine {
+        from { stroke-dashoffset: 126; }
+        to { stroke-dashoffset: 0; }
+      }
+    </style>
+  </defs>
+
+  <!-- Base frame -->
+  <rect width="1200" height="320" rx="16" fill="url(#bgGrad)"/>
+  <rect width="1200" height="320" rx="16" fill="url(#grid)"/>
+  <rect x="0.5" y="0.5" width="1199" height="319" rx="15.5" fill="none" stroke="#a78bfa" stroke-opacity="0.22"/>
+
+  <!-- Left: Brand & Narrative -->
+  <g transform="translate(56, 72)">
+    <!-- Brand emblem -->
+    <rect x="0" y="0" width="38" height="38" rx="19" fill="#07060a" stroke="url(#ringGrad)" stroke-width="2.2"/>
+    <text x="19" y="25" text-anchor="middle" font-family="Georgia, serif" font-size="20" fill="#efe9dd">A</text>
+    <text x="52" y="25" class="mono-purple" letter-spacing="1.6">LOCAL-FIRST SEMANTIC MESH</text>
+
+    <!-- Title -->
+    <text x="0" y="92" class="title">ATWIN<tspan class="title-accent">tology</tspan></text>
+    <text x="0" y="130" class="sub">Your agents use the same words. They mean different things.</text>
+    <text x="0" y="156" class="sub">Inject confirmed definitions, refuse stale writes with 409, keep every revision.</text>
+
+    <!-- Minimal stat strip -->
+    <g transform="translate(0, 186)">
+      <rect x="0" y="0" width="124" height="30" rx="15" fill="#13101d" stroke="#a78bfa" stroke-opacity="0.35"/>
+      <text x="62" y="19" text-anchor="middle" class="mono-cyan">23 µs · 409 gate</text>
+
+      <rect x="136" y="0" width="136" height="30" rx="15" fill="#13101d" stroke="#a78bfa" stroke-opacity="0.25"/>
+      <text x="204" y="19" text-anchor="middle" class="mono-bright">1 SQLite file</text>
+
+      <rect x="284" y="0" width="132" height="30" rx="15" fill="#13101d" stroke="#a78bfa" stroke-opacity="0.25"/>
+      <text x="350" y="19" text-anchor="middle" class="mono-purple">cursor #414</text>
+    </g>
+  </g>
+
+  <!-- Right: Animated Semantic Consensus Mesh -->
+  <g>
+    <circle cx="900" cy="160" r="135" fill="url(#coreGlow)"/>
+    <circle cx="900" cy="160" r="102" fill="none" stroke="#a78bfa" stroke-opacity="0.16" stroke-dasharray="4 7" class="orbit-ring"/>
+    <circle cx="900" cy="160" r="56" fill="none" stroke="#a78bfa" stroke-opacity="0.45" stroke-width="1.5" class="pulse-ring"/>
+
+    <!-- Connection paths from 3 agents to shared core -->
+    <path d="M 745 88 Q 820 108 864 142" fill="none" stroke="#efe9dd" stroke-opacity="0.12" stroke-width="1.5"/>
+    <path d="M 745 88 Q 820 108 864 142" fill="none" stroke="#f0abfc" stroke-width="2.2" stroke-linecap="round" class="packet-1"/>
+
+    <path d="M 738 232 Q 818 214 864 178" fill="none" stroke="#efe9dd" stroke-opacity="0.12" stroke-width="1.5"/>
+    <path d="M 738 232 Q 818 214 864 178" fill="none" stroke="#a78bfa" stroke-width="2.2" stroke-linecap="round" class="packet-2"/>
+
+    <path d="M 1058 160 L 952 160" fill="none" stroke="#efe9dd" stroke-opacity="0.12" stroke-width="1.5"/>
+    <path d="M 1058 160 L 952 160" fill="none" stroke="#7fe3f5" stroke-width="2.2" stroke-linecap="round" class="packet-3"/>
+
+    <!-- 409 Gate indicator on right path -->
+    <g class="gate-flash" transform="translate(972, 134)">
+      <rect x="0" y="0" width="54" height="22" rx="11" fill="#2a0f1a" stroke="#fb7185" stroke-opacity="0.7"/>
+      <text x="27" y="15" text-anchor="middle" class="mono-rose">409 sync</text>
+    </g>
+
+    <!-- Core shared definition node -->
+    <circle cx="900" cy="160" r="46" fill="#0d0a16" stroke="url(#ringGrad)" stroke-width="2.2"/>
+    <text x="900" y="156" text-anchor="middle" font-family="Georgia, serif" font-size="24" fill="#efe9dd">safe</text>
+    <text x="900" y="176" text-anchor="middle" class="mono-cyan">#414 · synced</text>
+
+    <!-- Agent 1: YOU -->
+    <g class="node-you">
+      <rect x="660" y="62" width="116" height="44" rx="10" fill="#120f1c" stroke="#f0abfc" stroke-opacity="0.45"/>
+      <circle cx="676" cy="79" r="3.5" fill="#f0abfc"/>
+      <text x="686" y="83" class="mono-bright">YOU</text>
+      <text x="674" y="98" class="mono">tested</text>
+    </g>
+
+    <!-- Agent 2: ATLAS -->
+    <g class="node-atlas">
+      <rect x="652" y="212" width="116" height="44" rx="10" fill="#120f1c" stroke="#a78bfa" stroke-opacity="0.45"/>
+      <circle cx="668" cy="229" r="3.5" fill="#a78bfa"/>
+      <text x="678" y="233" class="mono-bright">ATLAS</text>
+      <text x="666" y="248" class="mono">reversible</text>
+    </g>
+
+    <!-- Agent 3: OTHER -->
+    <g class="node-other">
+      <rect x="1038" y="138" width="116" height="44" rx="10" fill="#120f1c" stroke="#7fe3f5" stroke-opacity="0.45"/>
+      <circle cx="1054" cy="155" r="3.5" fill="#7fe3f5"/>
+      <text x="1064" y="159" class="mono-bright">OTHER</text>
+      <text x="1052" y="174" class="mono">0 data loss</text>
+    </g>
+  </g>
+</svg>
