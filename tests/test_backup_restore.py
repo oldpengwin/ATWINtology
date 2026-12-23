@@ -28,6 +28,28 @@ def _load_drill():
     return module
 
 
+def _content_snapshot(path: Path) -> dict[str, object]:
+    """Read the content that must survive a backup and restore."""
+    conn = sqlite3.connect(str(path))
+    try:
+        integrity = [
+            str(row[0]) for row in conn.execute("PRAGMA integrity_check").fetchall()
+        ]
+        snapshot: dict[str, object] = {"integrity": integrity}
+        for table in (
+            "observations",
+            "credentials",
+            "language_events",
+            "sense_revisions",
+        ):
+            snapshot[table] = conn.execute(
+                f"SELECT * FROM {table} ORDER BY rowid"
+            ).fetchall()
+        return snapshot
+    finally:
+        conn.close()
+
+
 def test_backup_requires_an_existing_initialized_source_and_refuses_self(tmp_path):
     missing = tmp_path / "missing.db"
     target = tmp_path / "backup.db"
@@ -246,3 +268,78 @@ def test_missing_and_corrupt_backups_fail_closed(tmp_path):
     assert not (corrupt_home / "lexicon.db").exists()
     with pytest.raises(StorageError):
         Database(corrupt).initialize()
+
+
+def test_corrupt_snapshot_copy_is_rejected_while_the_valid_backup_restores(tmp_path):
+    drill = _load_drill()
+    source_home = tmp_path / "source-home"
+    runtime = make_runtime(source_home)
+    try:
+        service = runtime.service
+        service.create_owner("alice")
+        service.ingest(
+            owner="alice",
+            text="The lantern keeps its provenance.",
+            definitions=[
+                {
+                    "term": "provenance",
+                    "definition": "the source and history of a record",
+                }
+            ],
+        )
+        identity = service.create_credential(
+            "alice", kind="agent", model="atlas-4b", label="backup copy"
+        )
+        token = identity["token"]
+        backup = service.db.backup(tmp_path / "backup.db")
+    finally:
+        runtime.close()
+
+    source_snapshot = _content_snapshot(source_home / "lexicon.db")
+    backup_snapshot = _content_snapshot(backup)
+    assert backup_snapshot["integrity"] == ["ok"]
+    assert backup_snapshot["language_events"]
+    assert backup_snapshot["sense_revisions"]
+    assert backup_snapshot == source_snapshot
+    assert token.encode("utf-8") not in backup.read_bytes()
+
+    corrupt_copy = tmp_path / "corrupt-copy.db"
+    shutil.copyfile(backup, corrupt_copy)
+    raw = bytearray(corrupt_copy.read_bytes())
+    page_size = int.from_bytes(raw[16:18], "big")
+    if page_size == 1:
+        page_size = 65_536
+    assert page_size >= 512
+    assert len(raw) >= page_size * 2
+    # Flip a whole allocated page while keeping the header and file size, so
+    # this is a silently damaged snapshot rather than an obviously empty file.
+    raw[page_size:page_size * 2] = b"\xa5" * page_size
+    corrupt_copy.write_bytes(raw)
+
+    with pytest.raises(drill.BackupDrillError):
+        drill.validate_backup(corrupt_copy)
+    invalid_home = tmp_path / "invalid-restore-home"
+    with pytest.raises(drill.BackupDrillError):
+        drill.restore_backup(corrupt_copy, invalid_home)
+    assert not (invalid_home / "lexicon.db").exists()
+
+    restored_home = tmp_path / "restored-home"
+    restored_target = drill.restore_backup(backup, restored_home)
+    assert restored_target == restored_home / "lexicon.db"
+    restored_snapshot = _content_snapshot(restored_target)
+    assert restored_snapshot == backup_snapshot
+
+    restored = make_runtime(restored_home)
+    try:
+        assert restored.service.status()["counts"]["observations"] == 1
+        assert restored.service.status()["counts"]["credentials"] == 1
+        assert [row["id"] for row in restored.service.list_credentials("alice")] == [
+            identity["id"]
+        ]
+        assert restored.service.authenticate(token) is not None
+        observations = restored.retrieval.observations(
+            "alice", scope="human", limit=10
+        )
+        assert observations[0]["text"] == "The lantern keeps its provenance."
+    finally:
+        restored.close()

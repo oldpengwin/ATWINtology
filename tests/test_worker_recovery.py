@@ -8,13 +8,91 @@ lease can expire without sleeping.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
 from atwintology import worker as worker_module
 from atwintology.errors import ProviderUnavailable
 from atwintology.worker import MAX_WORKER_ATTEMPTS, LexiconWorker
+from conftest import make_runtime
+
+ROOT = Path(__file__).resolve().parents[1]
+
+_CHAOS_CHILD = r"""
+import sys
+import time
+from pathlib import Path
+
+from atwintology.app import build_runtime
+from atwintology.config import load_config
+from atwintology.worker import LexiconWorker
+
+home = Path(sys.argv[1])
+marker = Path(sys.argv[2])
+count = int(sys.argv[3])
+runtime = build_runtime(
+    load_config(
+        home=home,
+        env={
+            "ATWINTOLOGY_HOME": str(home),
+            "ATWINTOLOGY_EMBED_PROVIDER": "hash",
+            "ATWINTOLOGY_HASH_DIM": "64",
+            "ATWINTOLOGY_LLM_PROVIDER": "none",
+        },
+    )
+)
+try:
+    service = runtime.service
+    service.create_owner("alice")
+    for index in range(count):
+        service.enqueue_ingest(
+            owner="alice", text=f"The lantern number {index} is bright."
+        )
+    worker = LexiconWorker(service, batch_size=3, lease_seconds=30)
+    # The constructor clamps a requested lease to 30 seconds. The child lowers
+    # its own instance lease so the parent does not sleep for 30 seconds after
+    # the kill. The process kill, not the clock, is the failure under test.
+    worker.lease_seconds = 1
+    first = worker.run_once()
+    second = worker.run_once()
+    if first["done"] != 3 or second["done"] != 3:
+        raise AssertionError(
+            f"expected two committed chunks before the boundary, got {first}, {second}"
+        )
+    original_ingest = service.ingest
+
+    def pause_inside_transaction(**kwargs):
+        result = original_ingest(**kwargs)
+        marker.write_text("ready", encoding="utf-8")
+        while True:
+            time.sleep(60)
+
+    service.ingest = pause_inside_transaction
+    worker.run_once()
+    raise AssertionError("the child returned after arming the crash boundary")
+finally:
+    runtime.close()
+"""
+
+
+def _wait_for_child_boundary(process, marker, timeout: float = 60.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if marker.exists():
+            return
+        if process.poll() is not None:
+            stdout, stderr = process.communicate(timeout=5)
+            pytest.fail(
+                f"child exited before the crash boundary (rc={process.returncode})\n"
+                f"stdout:\n{stdout}\nstderr:\n{stderr}"
+            )
+        time.sleep(0.05)
+    pytest.fail("timed out waiting for the child crash boundary")
 
 
 class FakeClock:
@@ -310,3 +388,105 @@ def test_crash_at_batch_chunk_boundary_leaves_no_duplicate_or_lost_item(
     recovered = _inbox_row(service, leftover["id"])
     assert recovered["status"] == "done"
     assert recovered["attempts"] == 2
+
+
+def test_real_process_kill_mid_transaction_recovers_every_queued_item(tmp_path):
+    home = tmp_path / "chaos-home"
+    marker = tmp_path / "crash-boundary.marker"
+    count = 7
+    env = os.environ.copy()
+    env.update(
+        {
+            "ATWINTOLOGY_HOME": str(home),
+            "ATWINTOLOGY_EMBED_PROVIDER": "hash",
+            "ATWINTOLOGY_HASH_DIM": "64",
+            "ATWINTOLOGY_LLM_PROVIDER": "none",
+            "PYTHONPATH": os.pathsep.join(
+                [str(ROOT / "src"), env.get("PYTHONPATH", "")]
+            ),
+        }
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", _CHAOS_CHILD, str(home), str(marker), str(count)],
+        cwd=str(ROOT),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    try:
+        _wait_for_child_boundary(process, marker)
+        assert process.poll() is None
+        # SIGKILL on POSIX, TerminateProcess on Windows. No graceful shutdown.
+        process.kill()
+        process.wait(timeout=15)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=15)
+    assert process.returncode is not None
+
+    runtime = make_runtime(home)
+    try:
+        service = runtime.service
+        assert service.db.journal_mode == "wal"
+        # Two chunks committed; the third claim committed but its observation
+        # was still inside the open transaction when the process died.
+        assert _status_counts(service) == {"done": 6, "processing": 1}
+        assert _observation_total(service) == 6
+        expected_texts = {
+            f"The lantern number {index} is bright." for index in range(count)
+        }
+        committed = {
+            str(row[0])
+            for row in service.db.connection().execute("SELECT text FROM observations")
+        }
+        assert len(committed) == 6
+        assert committed < expected_texts
+        leftover = service.db.connection().execute(
+            "SELECT attempts, lease_token FROM inbox WHERE status = 'processing'"
+        ).fetchone()
+        assert leftover is not None
+        assert leftover["attempts"] == 1
+        assert leftover["lease_token"]
+
+        worker = LexiconWorker(service, batch_size=3, lease_seconds=30)
+        worker.lease_seconds = 1
+        deadline = time.monotonic() + 10
+        summary = {"claimed": 0}
+        while time.monotonic() < deadline:
+            summary = worker.run_once()
+            if summary["claimed"]:
+                break
+            time.sleep(0.1)
+        assert summary["claimed"] == 1
+        assert summary["done"] == 1
+        assert worker.run_once()["claimed"] == 0
+
+        assert _status_counts(service) == {"done": count}
+        assert _observation_total(service) == count
+        per_item = service.db.connection().execute(
+            "SELECT i.status, COUNT(o.id) AS n FROM inbox i "
+            "LEFT JOIN observations o ON o.inbox_id = i.id GROUP BY i.id"
+        ).fetchall()
+        assert len(per_item) == count
+        assert {str(row["status"]) for row in per_item} == {"done"}
+        assert {int(row["n"]) for row in per_item} == {1}
+        final_texts = {
+            str(row[0])
+            for row in service.db.connection().execute("SELECT text FROM observations")
+        }
+        assert final_texts == expected_texts
+        assert service.queue_status()["counts"] == {
+            "pending": 0,
+            "processing": 0,
+            "done": count,
+            "error": 0,
+        }
+        assert (
+            service.db.connection().execute("PRAGMA integrity_check").fetchone()[0]
+            == "ok"
+        )
+    finally:
+        runtime.close()
