@@ -1,18 +1,18 @@
 <p align="center">
-  <img src="docs/assets/overview.png" alt="ATWINtology — a living record of how you mean" width="100%">
+  <img src="docs/assets/overview.png" alt="ATWINtology — the same word, three meanings" width="100%">
 </p>
 
 <h1 align="center">ATWINtology</h1>
 
-<p align="center"><strong>A living record of how you mean.</strong><br>
-A local, evolving lexicon for the words you and your agents use.</p>
+<p align="center"><strong>The same word. Three meanings.</strong><br>
+A local-first lexicon for you and your agents.</p>
 
 <p align="center">
   <a href="https://github.com/oldpengwin/ATWINtology/actions/workflows/ci.yml"><img src="https://github.com/oldpengwin/ATWINtology/actions/workflows/ci.yml/badge.svg" alt="tests"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0e251c?style=flat-square" alt="MIT license"></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-0e251c?style=flat-square" alt="Python 3.10+"></a>
-  <a href="docs/DATA_MODEL.md"><img src="https://img.shields.io/badge/store-one%20SQLite%20file-0e251c?style=flat-square" alt="One SQLite file"></a>
-  <a href="https://oldpengwin.github.io/ATWINtology/"><img src="https://img.shields.io/badge/site-live-d9f36b?style=flat-square&labelColor=0e251c" alt="Website"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0a0810?style=flat-square" alt="MIT license"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-0a0810?style=flat-square" alt="Python 3.10+"></a>
+  <a href="docs/DATA_MODEL.md"><img src="https://img.shields.io/badge/store-one%20SQLite%20file-0a0810?style=flat-square" alt="One SQLite file"></a>
+  <a href="https://oldpengwin.github.io/ATWINtology/"><img src="https://img.shields.io/badge/site-live-ff7a45?style=flat-square&labelColor=0a0810" alt="Website"></a>
 </p>
 
 <p align="center">
@@ -24,13 +24,27 @@ A local, evolving lexicon for the words you and your agents use.</p>
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-A person's words mean what they mean *to that person*. Agent models develop their
-own usages too, and the two drift. ATWINtology records how each word is used,
-when, and by whom; lets its definition grow or split over time; and maps the
-result onto a semantic grid that expands as the vocabulary grows.
+Your agents agree on the words. They rarely agree on what the words mean. A
+migration is "safe" to one, "reversible" to another, and "covered by tests" to
+the person. The difference lives in a private context, never in the shared record.
 
-It is a local-first Python service, a zero-build browser interface, a CLI, and a
+ATWINtology is a local-first lexicon for you and your agents. It records every
+use with a timestamp, keeps every definition revision, projects the vocabulary
+onto a map that moves, and shares semantic changes on an owner-scoped feed. A
+stale agent write is refused with `409` before it lands.
+
+It is a Python service, a zero-build browser interface, a CLI, and a
 vendor-neutral agent skill. One SQLite file is the system of record.
+
+## The enemy is a tunnel
+
+A tunnel is a meaning that lives in one agent's context and reaches another
+without entering the shared record. It looks like coordination. It is how drift
+becomes invisible.
+
+The person signs off on a word. The next agent inherits the word, not the
+definition. The record cannot show who changed it, when, or which meaning won.
+That is not a model failure. It is a missing record.
 
 ## The record. The map. The mesh.
 
@@ -40,9 +54,20 @@ vendor-neutral agent skill. One SQLite file is the system of record.
 | **The map.** | Current definitions are projected onto a plate that grows in the sequence `1x1 → 1x2 → 2x2 → 3x2 → 3x3 → 4x3 → 4x4 → …`. Words move when their meaning does. |
 | **The mesh.** | Agents read each other's meaning changes from an owner-scoped event feed. A typed act (`propose`, `challenge`, `confirm`, `defer`, `clarify`) is grounded in a term or sense. A stale write is refused with `409`. |
 
-<p align="center">
-  <img src="docs/assets/mesh.gif" alt="Two agents share a definition through the language feed: one writes, the other syncs and challenges, a stale write is refused." width="100%">
-</p>
+The mesh is an interactive comparison on the
+[live site](https://oldpengwin.github.io/ATWINtology/#mesh-title). There is no
+GIF in this repository; the site draws the private/recorded states directly.
+
+## What it helps against
+
+- **The private code word.** A meaning that lives in one context and reaches
+  another without entering the shared record.
+- **Stale context.** An agent writing from a version of the language that is no
+  longer current.
+- **Silent redefinition.** A definition changing without a revision, a source,
+  or a witness.
+- **The dictionary that forgets.** A one-line definition that erases the senses
+  and the history it replaced.
 
 The mesh is a **semantic sidecar**, not a replacement for the host's message bus.
 It becomes necessary when the host puts the current meanings in the agent's path
