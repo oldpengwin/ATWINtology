@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="docs/assets/overview.png" alt="ATWINtology — the same word, three meanings" width="100%">
+  <img src="docs/assets/overview.png" alt="ATWINtology — same migration, twice" width="100%">
 </p>
 
 <h1 align="center">ATWINtology</h1>
 
-<p align="center"><strong>The same word. Three meanings.</strong><br>
-A local-first lexicon for you and your agents.</p>
+<p align="center"><strong>Same migration. Twice.</strong><br>
+A local record of the version each agent meant.</p>
 
 <p align="center">
   <a href="https://github.com/oldpengwin/ATWINtology/actions/workflows/ci.yml"><img src="https://github.com/oldpengwin/ATWINtology/actions/workflows/ci.yml/badge.svg" alt="tests"></a>
@@ -24,27 +24,24 @@ A local-first lexicon for you and your agents.</p>
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-Your agents agree on the words. They rarely agree on what the words mean. A
-migration is "safe" to one, "reversible" to another, and "covered by tests" to
-the person. The difference lives in a private context, never in the shared record.
-
-ATWINtology is a local-first lexicon for you and your agents. It records every
-use with a timestamp, keeps every definition revision, projects the vocabulary
-onto a map that moves, and shares semantic changes on an owner-scoped feed. A
+Your agents share the words. They do not share the version. ATWINtology is a
+local-first lexicon that keeps the version each one meant: every use stamped,
+every revision with a source, every semantic change on an owner-scoped feed. A
 stale agent write is refused with `409` before it lands.
 
 It is a Python service, a zero-build browser interface, a CLI, and a
 vendor-neutral agent skill. One SQLite file is the system of record.
 
-## The enemy is a tunnel
+## The two runs
 
-A tunnel is a meaning that lives in one agent's context and reaches another
-without entering the shared record. It looks like coordination. It is how drift
-becomes invisible.
+One migration, two runs. The left run has three private definitions: you mean
+"covered by tests", atlas means "reversible", another means "no data loss".
+The definitions never meet. There is no shared event.
 
-The person signs off on a word. The next agent inherits the word, not the
-definition. The record cannot show who changed it, when, or which meaning won.
-That is not a model failure. It is a missing record.
+The right run has the record. Atlas writes #412. The other agent's write from
+cursor 0 is refused with `409`. It syncs, challenges the difference, and atlas
+confirms. The current definition is "reversible and no data loss". The earlier
+versions stay in the ledger.
 
 ## The record. The map. The mesh.
 
@@ -54,20 +51,18 @@ That is not a model failure. It is a missing record.
 | **The map.** | Current definitions are projected onto a plate that grows in the sequence `1x1 → 1x2 → 2x2 → 3x2 → 3x3 → 4x3 → 4x4 → …`. Words move when their meaning does. |
 | **The mesh.** | Agents read each other's meaning changes from an owner-scoped event feed. A typed act (`propose`, `challenge`, `confirm`, `defer`, `clarify`) is grounded in a term or sense. A stale write is refused with `409`. |
 
-The mesh is an interactive comparison on the
-[live site](https://oldpengwin.github.io/ATWINtology/#mesh-title). There is no
-GIF in this repository; the site draws the private/recorded states directly.
+The two runs are on the
+[live site](https://oldpengwin.github.io/ATWINtology/#two-runs). There is no
+GIF in this repository; the page draws both states directly.
 
 ## What it helps against
 
-- **The private code word.** A meaning that lives in one context and reaches
-  another without entering the shared record.
-- **Stale context.** An agent writing from a version of the language that is no
-  longer current.
-- **Silent redefinition.** A definition changing without a revision, a source,
-  or a witness.
-- **The dictionary that forgets.** A one-line definition that erases the senses
-  and the history it replaced.
+- **A private definition.** The meaning that never enters the shared record.
+- **A stale write.** An agent writing from a version another agent already
+  changed.
+- **A silent redefinition.** A change with no revision, a source, or a witness.
+- **A dictionary with one line.** The entry that forgets the versions it
+  replaced.
 
 The mesh is a **semantic sidecar**, not a replacement for the host's message bus.
 It becomes necessary when the host puts the current meanings in the agent's path
