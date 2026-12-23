@@ -10,6 +10,7 @@ import sqlite3
 import threading
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Callable, Iterable, Sequence
 
 import numpy as np
@@ -190,6 +191,8 @@ def _validate_label(label: Any, field: str = "label") -> str:
     value = unicodedata.normalize("NFC", label).strip()
     if not value or len(value) > 80:
         raise ValidationError(f"{field} must be 1-80 characters")
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise ValidationError(f"{field} must not contain control characters or newlines")
     return value
 
 
@@ -270,11 +273,19 @@ def _pack(vector: Sequence[float]) -> bytes:
     return np.asarray(vector, dtype=np.float32).tobytes()
 
 
-def _unpack(blob: bytes | None, dim: int) -> np.ndarray:
+def _read_vector(blob: bytes | None, dim: int) -> np.ndarray:
     if blob is None:
         return np.zeros(dim, dtype=np.float32)
+    expected_bytes = dim * 4
+    if len(blob) != expected_bytes:
+        raise StorageError(
+            f"Stored vector blob size ({len(blob)} bytes) does not match expected dimension ({dim})"
+        )
     array = np.frombuffer(blob, dtype=np.float32)
     return array.astype(np.float32, copy=False)
+
+
+_unpack = _read_vector
 
 
 def _cosine(a: np.ndarray, b: np.ndarray) -> float:
@@ -291,6 +302,7 @@ def _chunks(values: Sequence[str], size: int = 400) -> Iterable[Sequence[str]]:
         yield values[start:start + size]
 
 
+@lru_cache(maxsize=4096)
 def _phrase_pattern(norm: str) -> re.Pattern[str]:
     return re.compile(
         r"(?<!\w)" + re.escape(norm).replace(r"\ ", r"\s+") + r"(?!\w)",
@@ -799,7 +811,23 @@ class LexiconService:
                 "language": self.language_status(owner_id=owner_value),
             }
 
+        _ALLOWED_COUNT_TABLES = frozenset(
+            {
+                "owners",
+                "lexicons",
+                "terms",
+                "senses",
+                "observations",
+                "credentials",
+                "language_events",
+                "language_acts",
+                "agent_cursors",
+            }
+        )
+
         def count(table: str) -> int:
+            if table not in _ALLOWED_COUNT_TABLES:
+                raise StorageError(f"Invalid table for count: {table}")
             row = conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()
             return int(row["n"])
         open_clarifications = conn.execute(
@@ -878,7 +906,7 @@ class LexiconService:
             "latest_cursor": latest,
             "min_cursor": floor,
             "has_more": has_more,
-            "resync_required": since_value < floor,
+            "resync_required": floor > 0 and since_value < floor - 1,
             "events": events,
         }
 
@@ -1156,7 +1184,7 @@ class LexiconService:
                 "DELETE FROM language_events WHERE owner_id = ? AND seq <= ?",
                 (owner_id, cutoff),
             ).rowcount
-            new_floor = max(floor, cutoff)
+            new_floor = max(floor, cutoff + 1)
             self.db.meta_set(f"language_floor:{owner_id}", str(new_floor))
         return {
             "owner_id": owner_id,
@@ -1447,6 +1475,8 @@ class LexiconService:
                 )
             conn.execute("DELETE FROM sense_vector_log")
             conn.execute("INSERT INTO sense_vector_log (sense_id) SELECT id FROM senses")
+            # Invalidate stored calibration baseline so it recomputes on the new embedding space.
+            conn.execute("DELETE FROM meta WHERE key = 'calibration'")
             for start in range(0, len(revisions), 64):
                 batch = revisions[start:start + 64]
                 vectors = self.models.embed(
@@ -1631,6 +1661,7 @@ class LexiconService:
     def authenticate(self, token: str | None) -> Principal | None:
         if not token:
             return None
+        # secrets.compare_digest provides constant-time master token comparison.
         if self.config.token and secrets.compare_digest(token, self.config.token):
             return Principal("master", None, None, None)
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -1649,11 +1680,15 @@ class LexiconService:
             if should_touch:
                 self._credential_seen[credential_id] = now
         if should_touch:
-            with self.db.transaction():
-                self.db.connection().execute(
-                    "UPDATE credentials SET last_used_at = ? WHERE id = ?",
-                    (now, credential_id),
-                )
+            # Best-effort touch: avoid failing authenticated reads under write contention.
+            try:
+                with self.db.transaction():
+                    self.db.connection().execute(
+                        "UPDATE credentials SET last_used_at = ? WHERE id = ?",
+                        (now, credential_id),
+                    )
+            except (StorageBusy, sqlite3.Error):
+                pass
         return Principal(
             str(row["kind"]),
             str(row["owner_id"]),
@@ -1853,14 +1888,15 @@ class LexiconService:
                         now,
                     ),
                 )
-        except sqlite3.IntegrityError:
-            existing = self.db.connection().execute(
-                "SELECT id, owner_id, lexicon_id, status, request_hash FROM inbox "
-                "WHERE owner_id = ? AND request_key = ?",
-                (inputs["owner_id"], request_value),
-            ).fetchone()
+        except sqlite3.IntegrityError as exc:
+            with self.db.transaction():
+                existing = self.db.connection().execute(
+                    "SELECT id, owner_id, lexicon_id, status, request_hash FROM inbox "
+                    "WHERE owner_id = ? AND request_key = ?",
+                    (inputs["owner_id"], request_value),
+                ).fetchone()
             if existing is None:
-                raise
+                raise ConflictError("Concurrent inbox write conflict; please retry") from exc
             if str(existing["request_hash"] or "") != request_hash:
                 raise ConflictError(
                     "This request_key was already used with a different payload"
@@ -1988,9 +2024,13 @@ class LexiconService:
                         if item.term_norm not in explicit_norms:
                             prepared.append(item)
                 if len(prepared) > MAX_DEFINITIONS:
-                    raise ValidationError(
-                        f"At most {MAX_DEFINITIONS} definitions may be attached to one observation"
+                    dropped = len(prepared) - MAX_DEFINITIONS
+                    prepared = prepared[:MAX_DEFINITIONS]
+                    warnings.append(
+                        f"Truncated {dropped} inferred definition(s) to stay within the "
+                        f"{MAX_DEFINITIONS}-definition limit."
                     )
+                    degraded = True
         for item in prepared:
             if item.term_norm not in occurrence_items:
                 phrase = self._phrase_occurrence(text_value, item.term_norm)
@@ -2036,23 +2076,45 @@ class LexiconService:
                 self._ensure_lexicon(conn, owner_id, "human", None)
             else:
                 self._ensure_lexicon(conn, owner_id, "agent", model_value)
-            observation_id = self._insert_observation(
-                conn,
-                owner_id=owner_id,
-                lexicon_id=lexicon_id,
-                author_kind=kind,
-                author_name=author_value,
-                model=model_value,
-                role=role_value,
-                text=text_value,
-                source=source_value,
-                conversation_id=conversation_value,
-                observed_at=observed_at_value,
-                created_at=now,
-                context_vector=context_vector,
-                metadata=stored_metadata,
-                inbox_id=inbox_value,
-            )
+            try:
+                observation_id = self._insert_observation(
+                    conn,
+                    owner_id=owner_id,
+                    lexicon_id=lexicon_id,
+                    author_kind=kind,
+                    author_name=author_value,
+                    model=model_value,
+                    role=role_value,
+                    text=text_value,
+                    source=source_value,
+                    conversation_id=conversation_value,
+                    observed_at=observed_at_value,
+                    created_at=now,
+                    context_vector=context_vector,
+                    metadata=stored_metadata,
+                    inbox_id=inbox_value,
+                )
+            except sqlite3.IntegrityError:
+                if inbox_value is not None:
+                    existing = conn.execute(
+                        "SELECT id, owner_id, lexicon_id, timestamp_token FROM observations "
+                        "WHERE inbox_id = ?",
+                        (inbox_value,),
+                    ).fetchone()
+                    if existing is not None:
+                        return {
+                            "observation_id": int(existing["id"]),
+                            "owner_id": str(existing["owner_id"]),
+                            "lexicon_id": str(existing["lexicon_id"]),
+                            "timestamp_token": str(existing["timestamp_token"]),
+                            "terms": [],
+                            "definitions": 0,
+                            "changed_senses": 0,
+                            "warnings": ["This inbox item was already processed."],
+                            "degraded": False,
+                            "duplicate": True,
+                        }
+                raise
             term_ids: dict[str, int] = {}
             for norm, item in occurrence_items.items():
                 term_id = self._ensure_term(
@@ -2869,8 +2931,14 @@ class LexiconService:
             return
         previous = int(row["context_count"]) if row["context_count"] is not None else 0
         vector = np.asarray(context_vector, dtype=np.float32)
+        v_norm = float(np.linalg.norm(vector))
+        if v_norm > 0:
+            vector = vector / v_norm
         if previous > 0 and row["context_vector"] is not None:
             old = _unpack(row["context_vector"], vector.size)
+            old_norm = float(np.linalg.norm(old))
+            if old_norm > 0:
+                old = old / old_norm
             merged = old * previous + vector * new_count
             norm = float(np.linalg.norm(merged))
             if norm > 0:
@@ -3045,23 +3113,31 @@ class LexiconService:
                 "The clarification queue is full; new near-duplicate pairs were not queued."
             )
             return
-        state = self._clarification_state(conn, lexicon_id)
-        if state.count < 2:
-            return
+        with self._clarify_lock:
+            state = self._clarification_state(conn, lexicon_id)
+            if state.count < 2:
+                return
+            state_count = state.count
+            state_ids = state.ids[:state_count].copy()
+            state_term_ids = state.term_ids[:state_count].copy()
+            state_vectors = state.vectors[:state_count].copy()
+            state_displays = list(state.displays[:state_count])
+            state_definitions = list(state.definitions[:state_count])
+            state_positions = dict(state.positions)
         created = 0
         for changed_id in changed:
-            position = state.positions.get(int(changed_id))
+            position = state_positions.get(int(changed_id))
             if position is None:
                 continue
-            target_display = state.displays[position]
+            target_display = state_displays[position]
             if target_display.strip() == "":
                 continue
-            target_term = int(state.term_ids[position])
-            target_vector = state.vectors[position]
-            scores = state.vectors[: state.count] @ target_vector
+            target_term = int(state_term_ids[position])
+            target_vector = state_vectors[position]
+            scores = state_vectors @ target_vector
             eligible = (
-                (state.ids[: state.count] != int(changed_id))
-                & (state.term_ids[: state.count] != target_term)
+                (state_ids != int(changed_id))
+                & (state_term_ids != target_term)
                 & (scores >= self.config.clarify_min)
             )
             indices = np.flatnonzero(eligible)
@@ -3071,15 +3147,15 @@ class LexiconService:
             candidates = [
                 (
                     float(scores[index]),
-                    int(state.ids[int(index)]),
-                    str(state.displays[int(index)]),
-                    str(state.definitions[int(index)]),
+                    int(state_ids[int(index)]),
+                    str(state_displays[int(index)]),
+                    str(state_definitions[int(index)]),
                 )
                 for index in order
             ]
             for _, other_id, other_display, other_definition in candidates:
                 if definitions_contradict(
-                    str(state.definitions[position]), other_definition
+                    str(state_definitions[position]), other_definition
                 ):
                     continue
                 pair = tuple(sorted((int(changed_id), other_id)))
