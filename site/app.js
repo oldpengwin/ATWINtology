@@ -20,6 +20,11 @@ function writeMotion(value) {
 const storedMotion = readMotion();
 const motion = {
   paused: storedMotion === "off" ? true : storedMotion === "on" ? false : motionQuery.matches,
+  listeners: new Set(),
+  setPaused(next) {
+    this.paused = next;
+    this.listeners.forEach((fn) => fn(next));
+  },
 };
 
 function el(tag, className, text) {
@@ -29,7 +34,7 @@ function el(tag, className, text) {
   return node;
 }
 
-function trackVisibility(target, onChange) {
+function trackVisibility(target, onChange, threshold = 0.12) {
   if (!target) return;
   if (!("IntersectionObserver" in window)) {
     onChange(true);
@@ -37,7 +42,7 @@ function trackVisibility(target, onChange) {
   }
   const observer = new IntersectionObserver(
     (entries) => onChange(entries.some((entry) => entry.isIntersecting)),
-    { threshold: 0.15 },
+    { threshold },
   );
   observer.observe(target);
 }
@@ -55,13 +60,13 @@ function setupMotion() {
   };
   apply();
   button.addEventListener("click", () => {
-    motion.paused = !motion.paused;
+    motion.setPaused(!motion.paused);
     writeMotion(motion.paused ? "off" : "on");
     apply();
   });
   motionQuery.addEventListener?.("change", (event) => {
     if (readMotion() === null) {
-      motion.paused = event.matches;
+      motion.setPaused(event.matches);
       apply();
     }
   });
@@ -90,7 +95,165 @@ function setupNav() {
 }
 
 /* --------------------------------------------------------------------------
-   Two-Runs Interactive Step-Through
+   1. Ambient Semantic-Mesh Hero Field (Ponytail-style subtle canvas)
+   -------------------------------------------------------------------------- */
+
+const FIELD_TOKENS = [
+  "safe · #414", "409 sync", "cursor:412", "human:alex", "agent:atlas",
+  "FTS5 + RRF", "23 µs gate", "ship · #398", "trace · 2 senses", "clean",
+  "done", "rollback", "0.14 ms queue", "WAL · 17 MB", "clarify:Q-19",
+  "confirm · #414", "propose · #412", "challenge · #413", "lane:human",
+];
+
+function setupHeroField() {
+  const canvas = document.getElementById("hero-field");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  let width = 0;
+  let height = 0;
+  let visible = true;
+  let rafId = 0;
+
+  const particles = Array.from({ length: 24 }, (_, idx) => ({
+    text: FIELD_TOKENS[idx % FIELD_TOKENS.length],
+    x: ((idx * 173) % 100) / 100,
+    y: ((idx * 41 + 9) % 88) / 100,
+    vx: 0.000018 + (idx % 4) * 0.000007,
+    hue: idx % 5 === 0 ? "cyan" : idx % 7 === 0 ? "lav" : idx % 11 === 0 ? "pink" : "dim",
+    phase: idx * 0.7,
+  }));
+
+  const resize = () => {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    width = rect.width;
+    height = rect.height;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+
+  const renderFrame = (timeMs) => {
+    if (!width || !height) return;
+    ctx.clearRect(0, 0, width, height);
+
+    // Subtle coordinate grid
+    ctx.strokeStyle = "rgba(239, 233, 221, 0.035)";
+    ctx.lineWidth = 1;
+    const step = 48;
+    for (let x = 0; x < width; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, height);
+      ctx.stroke();
+    }
+    for (let y = 0; y < height; y += step) {
+      ctx.beginPath();
+      ctx.moveTo(0, y + 0.5);
+      ctx.lineTo(width, y + 0.5);
+      ctx.stroke();
+    }
+
+    ctx.font = '400 11px "Azeret Mono", Consolas, monospace';
+    ctx.textBaseline = "middle";
+
+    for (const p of particles) {
+      const px = ((p.x + timeMs * p.vx) % 1.12 - 0.06) * width;
+      const py = p.y * height;
+      const pulse = 0.65 + 0.35 * Math.sin(timeMs * 0.0012 + p.phase);
+
+      if (p.hue === "cyan") {
+        ctx.fillStyle = `rgba(127, 227, 245, ${(0.24 * pulse).toFixed(3)})`;
+      } else if (p.hue === "lav") {
+        ctx.fillStyle = `rgba(180, 156, 255, ${(0.28 * pulse).toFixed(3)})`;
+      } else if (p.hue === "pink") {
+        ctx.fillStyle = `rgba(255, 159, 216, ${(0.22 * pulse).toFixed(3)})`;
+      } else {
+        ctx.fillStyle = `rgba(239, 233, 221, ${(0.12 * pulse).toFixed(3)})`;
+      }
+      ctx.fillText(p.text, px, py);
+    }
+  };
+
+  const tick = (now) => {
+    renderFrame(now);
+    if (!motion.paused && visible) {
+      rafId = window.requestAnimationFrame(tick);
+    } else {
+      rafId = 0;
+    }
+  };
+
+  const syncLoop = () => {
+    if (!motion.paused && visible) {
+      if (!rafId) rafId = window.requestAnimationFrame(tick);
+    } else {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      renderFrame(1200);
+    }
+  };
+
+  resize();
+  renderFrame(1200);
+  window.addEventListener("resize", () => {
+    resize();
+    renderFrame(performance.now());
+  });
+  trackVisibility(canvas, (isVis) => {
+    visible = isVis;
+    syncLoop();
+  });
+  motion.listeners.add(syncLoop);
+  syncLoop();
+}
+
+/* --------------------------------------------------------------------------
+   2. One-Shot ASCII Glyph-Decode Subtitle (Ponytail-inspired)
+   -------------------------------------------------------------------------- */
+
+function setupHeroDecode() {
+  const target = document.getElementById("hero-decode");
+  if (!target || motion.paused) return;
+  const finalText = target.dataset.final || target.textContent || "";
+  const glyphs = "#+*=%/:~";
+  const duration = 520;
+  const start = performance.now();
+
+  const frame = (now) => {
+    if (motion.paused) {
+      target.textContent = finalText;
+      return;
+    }
+    const progress = Math.min(1, (now - start) / duration);
+    const revealed = Math.floor(progress * finalText.length);
+    let out = "";
+    for (let i = 0; i < finalText.length; i += 1) {
+      const ch = finalText[i];
+      if (i < revealed || ch === " " || ch === ".") {
+        out += ch;
+      } else {
+        out += glyphs[(i + Math.floor(now / 36)) % glyphs.length];
+      }
+    }
+    target.textContent = out;
+    if (progress < 1) {
+      window.requestAnimationFrame(frame);
+    } else {
+      target.textContent = finalText;
+    }
+  };
+
+  window.requestAnimationFrame(frame);
+}
+
+/* --------------------------------------------------------------------------
+   3. Two-Runs Interactive Step-Through + Progress Rail
    -------------------------------------------------------------------------- */
 
 function setupTwoRuns() {
@@ -98,6 +261,7 @@ function setupTwoRuns() {
   const prevBtn = document.getElementById("runs-prev");
   const nextBtn = document.getElementById("runs-next");
   const label = document.getElementById("runs-step-label");
+  const progressFill = document.getElementById("runs-progress-fill");
   if (!root) return;
 
   const rows = Array.from(root.querySelectorAll("[data-run-step]"));
@@ -120,6 +284,9 @@ function setupTwoRuns() {
     if (label) {
       label.textContent = `Step ${step} / ${MAX_STEP}`;
     }
+    if (progressFill) {
+      progressFill.style.transform = `scaleX(${(step / MAX_STEP).toFixed(4)})`;
+    }
   };
 
   prevBtn?.addEventListener("click", () => {
@@ -134,16 +301,50 @@ function setupTwoRuns() {
     apply();
   });
 
+  rows.forEach((row) => {
+    row.addEventListener("click", () => {
+      const clickedStep = Number(row.dataset.runStep);
+      if (clickedStep >= 1 && clickedStep <= MAX_STEP) {
+        manualOverride = true;
+        step = clickedStep;
+        apply();
+      }
+    });
+  });
+
   apply();
   window.setInterval(() => {
     if (motion.paused || !visible || manualOverride) return;
     step = step >= MAX_STEP ? 1 : step + 1;
     apply();
-  }, 2800);
+  }, 2600);
 }
 
 /* --------------------------------------------------------------------------
-   Interactive Semantic Plate <-> Word Ledger
+   4. Scroll-Triggered Benchmark Bar Reveal
+   -------------------------------------------------------------------------- */
+
+function setupBenchReveal() {
+  const grid = document.getElementById("bench-grid");
+  if (!grid) return;
+  if (motion.paused || !("IntersectionObserver" in window)) {
+    grid.classList.add("is-visible");
+    return;
+  }
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        grid.classList.add("is-visible");
+        observer.disconnect();
+      }
+    },
+    { threshold: 0.2 },
+  );
+  observer.observe(grid);
+}
+
+/* --------------------------------------------------------------------------
+   5. Interactive Semantic Plate <-> Word Ledger (Stagger + scaleY Bars)
    -------------------------------------------------------------------------- */
 
 const LEXICON = [
@@ -368,7 +569,14 @@ function setupLedgerAndMap() {
 
   if (!grid || !wordTitle || !wordRevisions || !wordBars) return;
 
-  let activeSizeKey = 4; // 3x3 default
+  // Create persistent 30 bar nodes so height transitions smoothly via GPU scaleY
+  const barNodes = Array.from({ length: 30 }, () => {
+    const bar = el("span", "bar");
+    wordBars.append(bar);
+    return bar;
+  });
+
+  let activeSizeKey = 4;
   let selectedWord = "safe";
 
   const renderLedger = (entry) => {
@@ -391,16 +599,16 @@ function setupLedgerAndMap() {
       wordRevisions.append(row);
     });
 
-    wordBars.replaceChildren();
-    entry.bars.forEach((height) => {
-      const bar = el("span", "bar");
-      bar.style.height = `${Math.max(3, height * 10)}px`;
-      if (height > 0) bar.classList.add("is-on");
-      wordBars.append(bar);
+    entry.bars.forEach((height, idx) => {
+      const bar = barNodes[idx];
+      if (!bar) return;
+      const scale = height === 0 ? 0.08 : Math.min(1, height / 4);
+      bar.style.setProperty("--bar-scale", String(scale));
+      bar.classList.toggle("is-on", height > 0);
     });
   };
 
-  const renderGrid = () => {
+  const renderGrid = (animateEntrance = false) => {
     const spec = PLATE_SIZES[activeSizeKey] || PLATE_SIZES[4];
     const count = spec.cols * spec.rows;
     const visibleWords = LEXICON.slice(0, count);
@@ -412,7 +620,7 @@ function setupLedgerAndMap() {
     grid.style.gridTemplateColumns = `repeat(${spec.cols}, minmax(0, 1fr))`;
     grid.replaceChildren();
 
-    visibleWords.forEach((entry) => {
+    visibleWords.forEach((entry, idx) => {
       const isSelected = entry.word === selectedWord;
       const cell = el("button", `grid-cell${isSelected ? " is-selected" : ""}`);
       cell.type = "button";
@@ -421,9 +629,18 @@ function setupLedgerAndMap() {
         el("span", "grid-cell-word", entry.word),
         el("span", "grid-cell-meta", `${entry.uses} uses`),
       );
+      if (animateEntrance && !motion.paused) {
+        cell.classList.add("is-entering");
+        cell.style.transitionDelay = `${Math.min(idx * 18, 220)}ms`;
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            cell.classList.remove("is-entering");
+          });
+        });
+      }
       cell.addEventListener("click", () => {
         selectedWord = entry.word;
-        renderGrid();
+        renderGrid(false);
       });
       grid.append(cell);
     });
@@ -440,15 +657,15 @@ function setupLedgerAndMap() {
     btn.addEventListener("click", () => {
       activeSizeKey = Number(btn.dataset.plateSize);
       sizeButtons.forEach((b) => b.classList.toggle("is-active", b === btn));
-      renderGrid();
+      renderGrid(true);
     });
   });
 
-  renderGrid();
+  renderGrid(false);
 }
 
 /* --------------------------------------------------------------------------
-   Tabbed Install & Connect Terminal
+   6. Tabbed Install & Connect Terminal (Smooth Crossfade)
    -------------------------------------------------------------------------- */
 
 const INSTALL_TABS = {
@@ -495,10 +712,7 @@ function setupInstallTabs() {
 
   let activeKey = "cli";
 
-  const renderTab = (key) => {
-    const spec = INSTALL_TABS[key] || INSTALL_TABS.cli;
-    activeKey = key;
-
+  const populate = (spec) => {
     codeEl.replaceChildren();
     spec.lines.forEach((line, idx) => {
       if (!line.startsWith("#")) {
@@ -509,20 +723,34 @@ function setupInstallTabs() {
         codeEl.append(document.createTextNode("\n"));
       }
     });
-
     if (noteEl) {
       noteEl.textContent = spec.note;
     }
+  };
+
+  const renderTab = (key, animate = false) => {
+    const spec = INSTALL_TABS[key] || INSTALL_TABS.cli;
+    activeKey = key;
 
     tabs.forEach((tab) => {
       const selected = tab.dataset.installTab === key;
       tab.classList.toggle("is-active", selected);
       tab.setAttribute("aria-selected", String(selected));
     });
+
+    if (animate && !motion.paused) {
+      codeEl.classList.add("is-swapping");
+      window.setTimeout(() => {
+        populate(spec);
+        codeEl.classList.remove("is-swapping");
+      }, 90);
+    } else {
+      populate(spec);
+    }
   };
 
   tabs.forEach((tab) => {
-    tab.addEventListener("click", () => renderTab(tab.dataset.installTab));
+    tab.addEventListener("click", () => renderTab(tab.dataset.installTab, true));
   });
 
   copyBtn?.addEventListener("click", async () => {
@@ -540,13 +768,16 @@ function setupInstallTabs() {
     }, 1600);
   });
 
-  renderTab("cli");
+  renderTab("cli", false);
 }
 
 function init() {
   setupMotion();
   setupNav();
+  setupHeroField();
+  setupHeroDecode();
   setupTwoRuns();
+  setupBenchReveal();
   setupLedgerAndMap();
   setupInstallTabs();
 }
