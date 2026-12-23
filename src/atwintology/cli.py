@@ -17,7 +17,7 @@ from typing import Any
 from . import __version__
 from .api import make_server
 from .app import Runtime, build_runtime
-from .config import Config, is_loopback_host, load_config
+from .config import is_loopback_host, load_config
 from .db import Database
 from .errors import AtwintologyError, ConfigError, ValidationError
 from .lexicon import LexiconService
@@ -619,7 +619,8 @@ def _cmd_reindex(args: argparse.Namespace) -> int:
         db.meta_get("embed_dim"),
     )
     if args.provider is None and args.model is None and all(stored):
-        provider, model = stored[0], stored[1]
+        provider = stored[0] or config.embed_provider
+        model = stored[1]
     elif args.provider is not None:
         provider = args.provider
         model = args.model
@@ -692,7 +693,7 @@ def _cmd_demo(args: argparse.Namespace) -> int:
         else:
             print(f"demo owner {args.owner} ready")
             print(f"observations: {result['observations']}  terms: {result['terms']}  clarifications: {result['clarifications']}")
-            print(f"open: atwintology serve")
+            print("open: atwintology serve")
         return 0
     finally:
         runtime.close()

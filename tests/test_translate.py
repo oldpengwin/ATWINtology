@@ -12,7 +12,6 @@ def _define(runtime, owner, term, definition, **kwargs):
 
 
 def test_translate_custom_terms_between_people(fake_runtime):
-    alice = fake_runtime.service
     _define(fake_runtime, "alice", "gabagoo", "spawn twenty agents")
     _define(fake_runtime, "alice", "backlog", "work without a decision")
     _define(fake_runtime, "bob", "blorp", "spawn twenty agents")

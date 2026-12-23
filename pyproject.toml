@@ -26,7 +26,14 @@ classifiers = [
 dependencies = ["numpy>=1.24"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.4"]
+dev = [
+    "bandit>=1.9.4",
+    "hypothesis>=6.168.5",
+    "mypy>=2.5.0",
+    "pip-audit>=2.10.1",
+    "pytest>=7.4",
+    "ruff>=0.17.8",
+]
 mcp = [
     "mcp>=2.3.0",
     "pydantic>=2.14.4",
@@ -50,3 +57,27 @@ atwintology = ["schema.sql", "agent_skill.md", "web/*", "web/fonts/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/test_fuzz.py" = ["E402"]
+"tests/test_mcp.py" = ["E402"]
+"tests/test_mcp_stdio.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src/atwintology"]
+ignore_missing_imports = true
+
+[tool.bandit]
+# B104: the only 0.0.0.0/:: literals are loopback-host guards, not binds.
+# B105: the only match is the demo definition of the word "token".
+# B608: SQL is assembled from fixed fragments and placeholders; table/column
+# names come from bounded allow-lists and are covered by the injection tests.
+skips = ["B104", "B105", "B608"]

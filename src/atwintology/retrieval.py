@@ -194,7 +194,7 @@ class VectorIndex:
 
     def search(
         self,
-        query_vector: Sequence[float],
+        query_vector: Sequence[float] | np.ndarray,
         lexicon_ids: Sequence[str],
         weights: dict[str, float],
         *,
@@ -220,9 +220,9 @@ class VectorIndex:
             )
             scores = scores * factors
             take = min(len(scores), max(1, int(limit)))
-            order = np.argsort(-scores)[:take]
+            order = [int(position) for position in np.argsort(-scores)[:take]]
             if min_score is not None:
-                order = [position for position in order if scores[int(position)] >= min_score]
+                order = [position for position in order if scores[position] >= min_score]
             return [
                 {
                     "sense_id": int(self._sense_ids[positions[int(position)]]),
@@ -404,12 +404,16 @@ class RetrievalService:
                 ):
                     current["last_seen"] = row["last_seen"]
         if order.startswith("usage"):
-            key = lambda item: (-int(item["usage"]), -(item["last_seen"] or 0), item["norm"])
-        elif order.startswith("recent"):
-            key = lambda item: (-(item["last_seen"] or 0), -int(item["usage"]), item["norm"])
-        else:
-            key = lambda item: item["norm"]
-        return sorted(merged.values(), key=key)[offset:offset + limit]
+            return sorted(
+                merged.values(),
+                key=lambda item: (-int(item["usage"]), -(item["last_seen"] or 0), item["norm"]),
+            )[offset:offset + limit]
+        if order.startswith("recent"):
+            return sorted(
+                merged.values(),
+                key=lambda item: (-(item["last_seen"] or 0), -int(item["usage"]), item["norm"]),
+            )[offset:offset + limit]
+        return sorted(merged.values(), key=lambda item: item["norm"])[offset:offset + limit]
 
     def _count_norms(self, conn: sqlite3.Connection, view: LexiconView) -> int:
         if not view.ids:
@@ -711,7 +715,7 @@ class RetrievalService:
             weight = view.weights.get(str(row["lexicon_id"]), 1.0)
             activity = term_activity(conn, int(row["id"]), now_ms=now, window_days=14, spark_days=30)
             stamp = stamp_token(conn, int(row["id"]), limit=96)
-            lane = {
+            lane: dict[str, Any] = {
                 "term_id": int(row["id"]),
                 "lexicon_id": str(row["lexicon_id"]),
                 "lexicon_kind": str(row["lexicon_kind"]),
@@ -736,9 +740,10 @@ class RetrievalService:
                 len(primary_lane["senses"]),
             ):
                 primary_lane = lane
-        assert primary_lane is not None
-        primary = primary_lane if primary_lane["senses"] else max(
-            lanes, key=lambda lane: (len(lane["senses"]), lane["weight"])
+        primary = (
+            primary_lane
+            if primary_lane is not None and primary_lane["senses"]
+            else max(lanes, key=lambda lane: (len(lane["senses"]), lane["weight"]))
         )
         flat_senses = []
         for lane in lanes:

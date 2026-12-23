@@ -115,6 +115,12 @@ class StorageBusy(AtwintologyError):
     hint = "Another process is writing. Retry the same request once."
 
 
+class BusyError(AtwintologyError):
+    code = "busy"
+    status = 503
+    hint = "Retry the same request shortly."
+
+
 class StorageError(AtwintologyError):
     code = "storage_error"
     status = 500

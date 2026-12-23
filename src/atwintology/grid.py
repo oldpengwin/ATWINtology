@@ -85,8 +85,8 @@ def build_grid(points: list[dict[str, Any]]) -> dict[str, Any]:
                 coords[:, column] *= -1
     for column in range(2):
         values = coords[:, column]
-        low = float(values.min())
-        high = float(values.max())
+        low = float(np.min(values))
+        high = float(np.max(values))
         if high - low <= 1e-12:
             coords[:, column] = 0.5
         else:

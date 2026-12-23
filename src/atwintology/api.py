@@ -24,6 +24,7 @@ from . import __version__
 from .errors import (
     AtwintologyError,
     AuthError,
+    BusyError,
     ForbiddenError,
     NotFoundError,
     PayloadTooLarge,
@@ -284,7 +285,6 @@ class ApiHandler(BaseHTTPRequestHandler):
         self._handle("DELETE")
 
     def _handle(self, method: str) -> None:
-        runtime = self._runtime()
         started = time.monotonic()
         status = 500
         # An error raised before _read_json leaves the declared body on the
@@ -421,6 +421,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             )
             return 200
         if path == f"{API_PREFIX}/status":
+            data: Any
             if principal is not None and not principal.is_master:
                 data = runtime.service.status(owner_id=principal.owner_id)
             else:
@@ -644,11 +645,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             _require_owner_read(principal, target_owner)
             sem = self.server.translate_semaphore  # type: ignore[attr-defined]
             if not sem.acquire(timeout=2.0):
-                raise AtwintologyError(
-                    "Translation service is busy; retry shortly",
-                    code="busy",
-                    status=503,
-                )
+                raise BusyError("Translation service is busy; retry shortly")
             try:
                 result = runtime.translation.translate(
                     _required_body(body, "text"),

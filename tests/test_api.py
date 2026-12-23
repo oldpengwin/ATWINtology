@@ -6,7 +6,6 @@ import socket
 import threading
 from contextlib import contextmanager
 
-import pytest
 
 from atwintology.api import ApiServer, _same_host
 from atwintology.worker import LexiconWorker
@@ -250,8 +249,9 @@ def test_early_origin_rejection_closes_the_socket_without_parsing_the_body(fake_
                     break
                 chunks.append(chunk)
         response = b"".join(chunks)
-        assert b"403" in response
-        assert b"201" not in response
+        head, _, _ = response.partition(b"\r\n\r\n")
+        assert head.startswith(b"HTTP/1.1 403 ")
+        assert b"HTTP/1.1 201" not in response
         assert b"must-not-land" not in response
 
 
@@ -292,8 +292,10 @@ def test_successful_options_with_body_closes_before_parsing_the_next_request(fak
                     break
                 chunks.append(chunk)
         response = b"".join(chunks)
-        assert b"204" in response
-        assert b"201" not in response
+        head, _, body = response.partition(b"\r\n\r\n")
+        assert head.startswith(b"HTTP/1.1 204 ")
+        assert body == b""
+        assert b"HTTP/1.1 201" not in response
         assert b"must-not-land" not in response
     owners = fake_runtime.service.list_owners()
     assert "alice" not in {owner["id"] for owner in owners}
@@ -621,6 +623,37 @@ def test_agent_language_mesh_gate_ack_and_acts(tmp_path):
             assert "language_events" in status_payload["counts"]
     finally:
         runtime.close()
+
+
+def test_translate_busy_returns_typed_503(fake_runtime):
+    server = ApiServer(fake_runtime, ("127.0.0.1", 0))
+    permits = 0
+    try:
+        for _ in range(4):
+            assert server.translate_semaphore.acquire(blocking=False)
+            permits += 1
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            status, _, payload, _ = request(
+                server.server_address[1],
+                "POST",
+                "/api/v1/translate",
+                body={
+                    "text": "anything",
+                    "source_owner": "alice",
+                    "target_owner": "bob",
+                },
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+        assert status == 503
+        assert payload["error"]["code"] == "busy"
+    finally:
+        for _ in range(permits):
+            server.translate_semaphore.release()
 
 
 def test_master_can_cross_owner_translate(tmp_path):

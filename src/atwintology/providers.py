@@ -695,8 +695,9 @@ class ModelGateway:
         self.initialize()
         if not texts:
             return []
-        assert self._embedder is not None
-        assert self._spec is not None
+        embedder, spec = self._embedder, self._spec
+        if embedder is None or spec is None:
+            raise ProviderUnavailable("The embedding provider is not initialized")
         self._assert_spec_current()
         values = [str(text) for text in texts]
         hashes = [hashlib.sha256(value.encode("utf-8")).hexdigest() for value in values]
@@ -717,14 +718,14 @@ class ModelGateway:
             produced: list[list[float]] = []
             for start in range(0, len(missing_texts), 32):
                 batch = missing_texts[start:start + 32]
-                vectors = self._embedder.embed(batch)
+                vectors = embedder.embed(batch)
                 if len(vectors) != len(batch):
                     raise ProviderUnavailable("The embedding provider returned the wrong vector count")
                 produced.extend(_normalize(vector) for vector in vectors)
             if len(produced) != len(missing_indices):
                 raise ProviderUnavailable("The embedding provider returned the wrong vector count")
             for index, vector in zip(missing_indices, produced):
-                if len(vector) != self._spec.dim:
+                if len(vector) != spec.dim:
                     raise ProviderUnavailable("The embedding provider changed vector dimensions")
                 cached[hashes[index]] = vector
             if write_cache:
@@ -770,7 +771,7 @@ class ModelGateway:
             )
 
     def _cache_lookup(self, hashes: list[str], kind: str) -> dict[str, list[float]]:
-        assert self._spec is not None
+        spec = self.spec
         found: dict[str, list[float]] = {}
         unique = list(dict.fromkeys(hashes))
         for start in range(0, len(unique), 200):
@@ -780,10 +781,10 @@ class ModelGateway:
                 "SELECT sha256, vector, dim FROM embedding_cache "
                 "WHERE provider = ? AND model = ? AND kind = ? "
                 f"AND sha256 IN ({placeholders})",
-                (self._spec.provider, self._spec.model, kind, *batch),
+                (spec.provider, spec.model, kind, *batch),
             ).fetchall()
             for row in rows:
-                if int(row["dim"]) != self._spec.dim:
+                if int(row["dim"]) != spec.dim:
                     continue
                 vector = np.frombuffer(row["vector"], dtype=np.float32).tolist()
                 found[str(row["sha256"])] = vector
@@ -796,18 +797,18 @@ class ModelGateway:
         vectors: list[list[float]],
         kind: str,
     ) -> None:
-        assert self._spec is not None
+        spec = self.spec
         now = int(time.time() * 1000)
         rows = []
         for index, vector in zip(indices, vectors):
             blob = np.asarray(vector, dtype=np.float32).tobytes()
             rows.append(
                 (
-                    self._spec.provider,
-                    self._spec.model,
+                    spec.provider,
+                    spec.model,
                     kind,
                     hashes[index],
-                    self._spec.dim,
+                    spec.dim,
                     blob,
                     now,
                 )
@@ -837,8 +838,10 @@ class ModelGateway:
     @property
     def spec(self) -> EmbeddingSpec:
         self.initialize()
-        assert self._spec is not None
-        return self._spec
+        spec = self._spec
+        if spec is None:
+            raise ProviderUnavailable("The embedding provider is not initialized")
+        return spec
 
     @property
     def has_chat(self) -> bool:
@@ -856,13 +859,12 @@ class ModelGateway:
         return self._chat_error
 
     def status(self, *, probe: bool = False) -> dict[str, Any]:
-        self.initialize()
-        assert self._spec is not None
+        spec = self.spec
         embedding: dict[str, Any] = {
-            "provider": self._spec.provider,
-            "model": self._spec.model,
-            "dim": self._spec.dim,
-            "builtin": self._spec.builtin,
+            "provider": spec.provider,
+            "model": spec.model,
+            "dim": spec.dim,
+            "builtin": spec.builtin,
         }
         chat: dict[str, Any] = {
             "provider": self._chat.provider if self._chat is not None else None,

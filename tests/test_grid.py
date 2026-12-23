@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
 from atwintology.grid import build_grid, grid_dimensions

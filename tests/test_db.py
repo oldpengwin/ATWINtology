@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 
 from atwintology.db import CURRENT_SCHEMA, Database
-from atwintology.errors import StorageBusy, StorageError
+from atwintology.errors import StorageError
 
 
 def test_initialize_is_idempotent_and_creates_expected_tables(tmp_path):

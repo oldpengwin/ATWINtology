@@ -25,6 +25,8 @@ from .errors import (
     ModelOutputError,
     NotFoundError,
     ProviderUnavailable,
+    StorageBusy,
+    StorageError,
     ValidationError,
 )
 from .providers import ModelGateway
@@ -201,7 +203,9 @@ def _label_for(owner: str) -> str:
     return " ".join(part[:1].upper() + part[1:] for part in cleaned.split()) or owner
 
 
-def _code_field(value: Any, field: str, default: str, allowed: set[str] | None = None) -> str:
+def _code_field(
+    value: Any, field: str, default: str, allowed: set[str] | frozenset[str] | None = None
+) -> str:
     if value is None or value == "":
         value = default
     if not isinstance(value, str):
@@ -269,8 +273,15 @@ def _metadata(value: Any) -> dict[str, Any]:
     return value
 
 
-def _pack(vector: Sequence[float]) -> bytes:
+def _pack(vector: Sequence[float] | np.ndarray) -> bytes:
     return np.asarray(vector, dtype=np.float32).tobytes()
+
+
+def _last_row_id(cursor: sqlite3.Cursor) -> int:
+    row_id = cursor.lastrowid
+    if row_id is None:
+        raise StorageError("The database did not return an inserted row id")
+    return int(row_id)
 
 
 def _read_vector(blob: bytes | None, dim: int) -> np.ndarray:
@@ -1558,7 +1569,7 @@ class LexiconService:
                 now,
             ),
         )
-        return int(cursor.lastrowid)
+        return _last_row_id(cursor)
 
     def _emit_sense_event(
         self,
@@ -2177,16 +2188,16 @@ class LexiconService:
                     inferred = self._extract_definitions(
                         text_value, occurrence_items, context_rows
                     )
-                except (ProviderUnavailable, ModelOutputError) as exc:
+                except (ProviderUnavailable, ModelOutputError):
                     warnings.append(
                         "Local definition extraction did not complete; "
                         "the observation is stored without inferred definitions."
                     )
                     degraded = True
                 else:
-                    for item in inferred:
-                        if item.term_norm not in explicit_norms:
-                            prepared.append(item)
+                    for definition in inferred:
+                        if definition.term_norm not in explicit_norms:
+                            prepared.append(definition)
                 if len(prepared) > MAX_DEFINITIONS:
                     dropped = len(prepared) - MAX_DEFINITIONS
                     prepared = prepared[:MAX_DEFINITIONS]
@@ -2195,11 +2206,11 @@ class LexiconService:
                         f"{MAX_DEFINITIONS}-definition limit."
                     )
                     degraded = True
-        for item in prepared:
-            if item.term_norm not in occurrence_items:
-                phrase = self._phrase_occurrence(text_value, item.term_norm)
+        for definition in prepared:
+            if definition.term_norm not in occurrence_items:
+                phrase = self._phrase_occurrence(text_value, definition.term_norm)
                 if phrase is not None:
-                    occurrence_items[item.term_norm] = phrase
+                    occurrence_items[definition.term_norm] = phrase
         existing = self._existing_terms(
             self.db.connection(),
             lexicon_id,
@@ -2207,12 +2218,12 @@ class LexiconService:
         )
         definition_norms = {item.term_norm for item in prepared}
         provisional: list[tuple[_Occurrence, str]] = []
-        for norm, item in occurrence_items.items():
+        for norm, occurrence in occurrence_items.items():
             if norm in definition_norms:
                 continue
             info = existing.get(norm)
             if info is None or int(info["sense_count"]) == 0:
-                provisional.append((item, item.display))
+                provisional.append((occurrence, occurrence.display))
         context_vector = self.models.embed([text_value], kind="context")[0]
         definition_vectors = (
             self.models.embed([item.definition for item in prepared], kind="definition")
@@ -2280,41 +2291,43 @@ class LexiconService:
                         }
                 raise
             term_ids: dict[str, int] = {}
-            for norm, item in occurrence_items.items():
+            for norm, occurrence in occurrence_items.items():
                 term_id = self._ensure_term(
-                    conn, lexicon_id, norm, item.display, now
+                    conn, lexicon_id, norm, occurrence.display, now
                 )
                 term_ids[norm] = term_id
-                self._upsert_surfaces(conn, term_id, item.surface_counts, observed_at_value)
-            for item in prepared:
-                if item.term_norm not in term_ids:
+                self._upsert_surfaces(
+                    conn, term_id, occurrence.surface_counts, observed_at_value
+                )
+            for definition in prepared:
+                if definition.term_norm not in term_ids:
                     term_id = self._ensure_term(
-                        conn, lexicon_id, item.term_norm, item.term_display, now
+                        conn, lexicon_id, definition.term_norm, definition.term_display, now
                     )
-                    term_ids[item.term_norm] = term_id
+                    term_ids[definition.term_norm] = term_id
             changed_senses: set[int] = set()
-            for item, vector in zip(prepared, definition_vectors):
-                term_id = term_ids[item.term_norm]
+            for definition, vector in zip(prepared, definition_vectors):
+                term_id = term_ids[definition.term_norm]
                 self._apply_definition(
                     conn,
                     term_id=term_id,
                     lexicon_id=lexicon_id,
-                    definition=item,
+                    definition=definition,
                     vector=vector,
                     observation_id=observation_id,
                     observed_at=observed_at_value,
                     now=now,
                     changed=changed_senses,
                 )
-            for (item, _), vector in zip(provisional, provisional_vectors):
-                term_id = term_ids.get(item.norm)
-                if term_id is None:
+            for (occurrence, _), vector in zip(provisional, provisional_vectors):
+                provisional_term_id = term_ids.get(occurrence.norm)
+                if provisional_term_id is None:
                     continue
-                if self._sense_count(conn, term_id) > 0:
+                if self._sense_count(conn, provisional_term_id) > 0:
                     continue
                 self._insert_sense(
                     conn,
-                    term_id=term_id,
+                    term_id=provisional_term_id,
                     definition="",
                     vector=vector,
                     source="surface",
@@ -2325,28 +2338,28 @@ class LexiconService:
                     now=now,
                     lexicon_id=lexicon_id,
                 )
-            for item in occurrence_items.values():
-                term_id = term_ids.get(item.norm)
-                if term_id is None:
+            for occurrence in occurrence_items.values():
+                occurrence_term_id = term_ids.get(occurrence.norm)
+                if occurrence_term_id is None:
                     continue
                 sense_id, similarity, assigned_by = self._choose_sense(
-                    conn, term_id, context_vector
+                    conn, occurrence_term_id, context_vector
                 )
                 self._insert_occurrence(
                     conn,
                     observation_id=observation_id,
-                    term_id=term_id,
+                    term_id=occurrence_term_id,
                     sense_id=sense_id,
-                    item=item,
+                    item=occurrence,
                     observed_at=observed_at_value,
                     similarity=similarity,
                     assigned_by=assigned_by,
                 )
                 self._record_usage(
                     conn,
-                    term_id=term_id,
+                    term_id=occurrence_term_id,
                     sense_id=sense_id,
-                    item=item,
+                    item=occurrence,
                     observed_at=observed_at_value,
                     context_vector=context_vector,
                     now=now,
@@ -2567,6 +2580,7 @@ class LexiconService:
         )
         with self._phrase_lock:
             cached = self._phrase_cache.get(lexicon_id)
+        by_first: dict[str, list[str]]
         if cached is not None and cached[0] == max_id:
             by_first = cached[1]
         else:
@@ -2574,7 +2588,7 @@ class LexiconService:
                 "SELECT norm FROM terms WHERE lexicon_id = ? AND instr(norm, ' ') > 0",
                 (lexicon_id,),
             ).fetchall()
-            by_first: dict[str, list[str]] = {}
+            by_first = {}
             for row in rows:
                 norm = str(row["norm"])
                 by_first.setdefault(norm.split(" ", 1)[0], []).append(norm)
@@ -2666,7 +2680,7 @@ class LexiconService:
                 json.dumps(metadata, ensure_ascii=False),
             ),
         )
-        return int(cursor.lastrowid)
+        return _last_row_id(cursor)
 
     def _ensure_term(
         self, conn: sqlite3.Connection, lexicon_id: str, norm: str, display: str, now: int
@@ -2681,7 +2695,7 @@ class LexiconService:
             "VALUES (?, ?, ?, ?, ?, ?)",
             (lexicon_id, norm, display, _stem(display), now, now),
         )
-        return int(cursor.lastrowid)
+        return _last_row_id(cursor)
 
     def _upsert_surfaces(
         self, conn: sqlite3.Connection, term_id: int, surfaces: dict[str, int], first_seen: int
@@ -2886,7 +2900,7 @@ class LexiconService:
                 observed_at,
             ),
         )
-        sense_id = int(cursor.lastrowid)
+        sense_id = _last_row_id(cursor)
         if source != "surface":
             revision_id = self._insert_revision(
                 conn,
@@ -2946,7 +2960,7 @@ class LexiconService:
                 note,
             ),
         )
-        return int(cursor.lastrowid)
+        return _last_row_id(cursor)
 
     def _refresh_fts(
         self,
@@ -3347,7 +3361,7 @@ class LexiconService:
                         term_id=target_term,
                         sense_id=int(changed_id),
                         payload={
-                            "clarification_id": int(cursor.lastrowid),
+                            "clarification_id": _last_row_id(cursor),
                             "a_sense_id": pair[0],
                             "b_sense_id": pair[1],
                             "a_term": target_display,

@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 
 from .errors import ValidationError
-from .lexicon import LexiconService, LexiconView, _validate_model
+from .lexicon import LexiconService, LexiconView
 from .retrieval import RetrievalService
-from .tokenize import normalize_surface, tokenize
+from .tokenize import tokenize
 
 MAX_TRANSLATION_CHARS = 4_000
 MAX_NGRAM = 6
@@ -273,7 +273,7 @@ class TranslationService:
         rows: Sequence[sqlite3.Row],
         view: LexiconView,
         source_vector: np.ndarray,
-        context: Sequence[float],
+        context: np.ndarray,
     ) -> list[dict[str, Any]]:
         candidates = []
         for row in rows:
@@ -305,7 +305,7 @@ class TranslationService:
         self,
         match: _SourceMatch,
         target_view: LexiconView,
-        exact: dict[str, Sequence[sqlite3.Row]],
+        exact: Mapping[str, Sequence[sqlite3.Row]],
         context: Sequence[float],
     ) -> dict[str, Any] | None:
         source_vector = np.frombuffer(match.row["definition_vector"], dtype=np.float32)
