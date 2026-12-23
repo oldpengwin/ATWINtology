@@ -397,14 +397,14 @@ async function copyText(text) {
 function decideTheme() {
   const stored = localStorage.getItem(STORAGE.theme);
   if (stored === "light" || stored === "dark") return stored;
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return "dark";
 }
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   localStorage.setItem(STORAGE.theme, theme);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", theme === "dark" ? "#0b130e" : "#f1ede2");
+  if (meta) meta.setAttribute("content", theme === "dark" ? "#07060b" : "#f1ede2");
   const button = $("#theme-toggle");
   if (button) {
     button.replaceChildren(svgIcon(theme === "dark" ? "sun" : "moon"));
@@ -1043,7 +1043,7 @@ async function renderOverview() {
     if (token !== state.renderToken) return;
     state.overview = data;
     if (!data.counts.terms) {
-      renderEmptyOwnerView("A living record of how you mean.");
+      renderEmptyOwnerView("The same word. Three meanings.");
       return;
     }
     view.replaceChildren(buildOverview(data, grid));
@@ -1073,7 +1073,7 @@ function buildOverview(data, grid) {
   if (syntheticNote()) root.append(syntheticNote());
   root.append(
     pageHead({
-      title: "A living record of how you mean.",
+      title: "The same word. Three meanings.",
       lede:
         "Every word you and your agents use, when you use it, and what it comes to mean. The timestamp is kept; the definition is allowed to move.",
       aside: h(

@@ -79,7 +79,7 @@ async function main() {
     });
 
     await page.goto(base, { waitUntil: "domcontentloaded" });
-    await page.getByRole("heading", { name: /A living record of how you mean/ }).waitFor();
+    await page.getByRole("heading", { name: /The same word\. Three meanings\./ }).waitFor();
     assert.ok(await page.locator(".ledger-strip").isVisible());
     assert.ok(await page.locator("#overview-map-canvas").isVisible());
     await assertAccessible(page, "Overview");
@@ -245,7 +245,7 @@ async function main() {
     });
     mobilePage.on("pageerror", (error) => failures.push(`mobile pageerror: ${error.message}`));
     await mobilePage.goto(base, { waitUntil: "domcontentloaded" });
-    await mobilePage.getByRole("heading", { name: /A living record of how you mean/ }).waitFor();
+    await mobilePage.getByRole("heading", { name: /The same word\. Three meanings\./ }).waitFor();
     assert.ok(await mobilePage.locator(".rail").isVisible());
     assert.ok(await mobilePage.locator(".mobile-brand").isVisible());
     assert.equal(await mobilePage.locator(".rail-link").count(), 5);
@@ -284,7 +284,7 @@ async function main() {
       });
       layoutPage.on("pageerror", (error) => failures.push(`${name} pageerror: ${error.message}`));
       await layoutPage.goto(base, { waitUntil: "domcontentloaded" });
-      await layoutPage.getByRole("heading", { name: /A living record of how you mean/ }).waitFor();
+      await layoutPage.getByRole("heading", { name: /The same word\. Three meanings\./ }).waitFor();
       assert.equal(await layoutPage.locator(".rail-link").count(), 5);
       const layoutOverflow = await layoutPage.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth + 1
