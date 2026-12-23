@@ -294,7 +294,20 @@ async function fetchHealth() {
   return response.json();
 }
 
+function resetTranslationState() {
+  state.translate.targetOwner = "";
+  state.translate.targetScope = "human";
+  state.translate.targetModel = "";
+  state.translate.targetLexicons = [];
+  state.translate.text = "";
+  state.translate.result = null;
+  state.translate.loading = false;
+  state.translate.error = null;
+  state.translate.lexiconsByOwner = new Map();
+}
+
 function showAuthGate(message = "") {
+  resetTranslationState();
   $("#app").hidden = true;
   $("#auth-gate").hidden = false;
   const error = $("#auth-error");
@@ -584,6 +597,7 @@ async function init() {
 
 async function bootstrap() {
   state.bootError = null;
+  resetTranslationState();
   try {
     state.health = await fetchHealth();
     if (!state.health.auth_required) {
