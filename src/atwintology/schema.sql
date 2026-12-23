@@ -1,0 +1,220 @@
+-- ATWINtology local store, schema version 1.
+-- All timestamps are UTC epoch milliseconds unless a column is explicitly a
+-- compact YYYYMMDDHHMM minute string.
+
+CREATE TABLE meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE owners (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE lexicons (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('human', 'agent')),
+    model TEXT,
+    label TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX idx_lexicons_unique
+    ON lexicons (owner_id, kind, COALESCE(model, ''));
+
+CREATE INDEX idx_lexicons_owner ON lexicons (owner_id);
+
+CREATE TABLE terms (
+    id INTEGER PRIMARY KEY,
+    lexicon_id TEXT NOT NULL REFERENCES lexicons(id) ON DELETE CASCADE,
+    norm TEXT NOT NULL,
+    display TEXT NOT NULL,
+    stem TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (lexicon_id, norm)
+);
+
+CREATE INDEX idx_terms_norm ON terms (norm);
+CREATE INDEX idx_terms_lexicon ON terms (lexicon_id);
+CREATE INDEX idx_terms_stem ON terms (stem);
+
+CREATE TABLE term_surfaces (
+    term_id INTEGER NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+    surface TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 1,
+    first_seen INTEGER NOT NULL,
+    PRIMARY KEY (term_id, surface)
+) WITHOUT ROWID;
+
+CREATE TABLE senses (
+    id INTEGER PRIMARY KEY,
+    term_id INTEGER NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+    current_revision_id INTEGER,
+    definition TEXT NOT NULL,
+    definition_vector BLOB NOT NULL,
+    dim INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    model TEXT,
+    confidence REAL NOT NULL DEFAULT 0.5 CHECK (confidence BETWEEN 0 AND 1),
+    usage_count INTEGER NOT NULL DEFAULT 0,
+    context_vector BLOB,
+    context_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL
+);
+
+CREATE INDEX idx_senses_term ON senses (term_id);
+CREATE INDEX idx_senses_created ON senses (created_at);
+
+CREATE TABLE sense_revisions (
+    id INTEGER PRIMARY KEY,
+    sense_id INTEGER NOT NULL REFERENCES senses(id) ON DELETE CASCADE,
+    definition TEXT NOT NULL,
+    definition_vector BLOB NOT NULL,
+    dim INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    model TEXT,
+    confidence REAL NOT NULL CHECK (confidence BETWEEN 0 AND 1),
+    observation_id INTEGER,
+    observed_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    accepted INTEGER NOT NULL DEFAULT 1,
+    note TEXT
+);
+
+CREATE INDEX idx_revisions_sense ON sense_revisions (sense_id, observed_at, id);
+
+CREATE TABLE observations (
+    id INTEGER PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    lexicon_id TEXT NOT NULL REFERENCES lexicons(id) ON DELETE CASCADE,
+    author_kind TEXT NOT NULL CHECK (author_kind IN ('human', 'agent')),
+    author_name TEXT NOT NULL,
+    model TEXT,
+    role TEXT NOT NULL,
+    text TEXT NOT NULL,
+    source TEXT NOT NULL,
+    conversation_id TEXT,
+    observed_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    timestamp_token TEXT NOT NULL,
+    context_vector BLOB,
+    dim INTEGER,
+    metadata TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX idx_observations_lexicon_time
+    ON observations (lexicon_id, observed_at DESC);
+CREATE INDEX idx_observations_owner_time
+    ON observations (owner_id, observed_at DESC);
+
+CREATE TABLE occurrences (
+    id INTEGER PRIMARY KEY,
+    observation_id INTEGER NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+    term_id INTEGER NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+    sense_id INTEGER REFERENCES senses(id) ON DELETE SET NULL,
+    raw TEXT NOT NULL,
+    count INTEGER NOT NULL CHECK (count > 0),
+    timestamp_token TEXT NOT NULL,
+    observed_at INTEGER NOT NULL,
+    context TEXT NOT NULL,
+    similarity REAL,
+    assigned_by TEXT NOT NULL
+);
+
+CREATE INDEX idx_occurrences_term_time ON occurrences (term_id, observed_at DESC);
+CREATE INDEX idx_occurrences_observation ON occurrences (observation_id);
+CREATE INDEX idx_occurrences_sense ON occurrences (sense_id);
+
+CREATE TABLE term_minutes (
+    term_id INTEGER NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+    minute TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (term_id, minute)
+) WITHOUT ROWID;
+
+CREATE INDEX idx_term_minutes_minute ON term_minutes (minute);
+
+CREATE TABLE term_stats (
+    term_id INTEGER PRIMARY KEY REFERENCES terms(id) ON DELETE CASCADE,
+    count INTEGER NOT NULL DEFAULT 0,
+    first_seen INTEGER,
+    last_seen INTEGER,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE clarifications (
+    id INTEGER PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    lexicon_id TEXT NOT NULL REFERENCES lexicons(id) ON DELETE CASCADE,
+    a_sense_id INTEGER NOT NULL REFERENCES senses(id) ON DELETE CASCADE,
+    b_sense_id INTEGER NOT NULL REFERENCES senses(id) ON DELETE CASCADE,
+    question TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved', 'dismissed')),
+    resolution TEXT CHECK (resolution IN ('same', 'different', NULL)),
+    note TEXT,
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER,
+    CHECK (a_sense_id < b_sense_id)
+);
+
+CREATE UNIQUE INDEX idx_clarifications_pair
+    ON clarifications (a_sense_id, b_sense_id)
+    WHERE status = 'open';
+CREATE INDEX idx_clarifications_owner_status
+    ON clarifications (owner_id, status, created_at DESC);
+
+CREATE TABLE sense_relations (
+    id INTEGER PRIMARY KEY,
+    a_sense_id INTEGER NOT NULL REFERENCES senses(id) ON DELETE CASCADE,
+    b_sense_id INTEGER NOT NULL REFERENCES senses(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('equivalent', 'contrast')),
+    note TEXT,
+    created_at INTEGER NOT NULL,
+    CHECK (a_sense_id < b_sense_id),
+    UNIQUE (a_sense_id, b_sense_id, kind)
+);
+
+CREATE TABLE embedding_cache (
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    dim INTEGER NOT NULL,
+    vector BLOB NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (provider, model, kind, sha256)
+);
+
+CREATE VIRTUAL TABLE sense_fts USING fts5(
+    term,
+    definition,
+    lexicon_id UNINDEXED,
+    term_id UNINDEXED,
+    tokenize = 'porter unicode61 remove_diacritics 2'
+);
+
+-- Scoped client credentials. Plaintext tokens are never stored; the CLI shows
+-- a token once and keeps only its SHA-256 digest.
+CREATE TABLE credentials (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('human', 'agent')),
+    model TEXT,
+    label TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    token_prefix TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER,
+    revoked_at INTEGER,
+    CHECK ((kind = 'agent' AND model IS NOT NULL) OR (kind = 'human' AND model IS NULL))
+);
+
+CREATE INDEX idx_credentials_owner ON credentials (owner_id, created_at);

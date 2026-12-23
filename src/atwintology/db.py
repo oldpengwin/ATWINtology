@@ -1,0 +1,185 @@
+"""SQLite storage: one portable file, WAL, explicit transactions, no magic."""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from importlib.resources import files
+from pathlib import Path
+from typing import Iterator
+
+from .errors import StorageBusy, StorageError
+
+CURRENT_SCHEMA = 1
+BEGIN_RETRIES = 3
+BEGIN_BACKOFF_SECONDS = 0.05
+
+
+def _schema_statements() -> Iterator[str]:
+    sql = (files("atwintology") / "schema.sql").read_text(encoding="utf-8")
+    buffer: list[str] = []
+    for line in sql.splitlines(keepends=True):
+        buffer.append(line)
+        candidate = "".join(buffer)
+        if sqlite3.complete_statement(candidate):
+            statement = candidate.strip()
+            if statement:
+                yield statement
+            buffer.clear()
+    if "".join(buffer).strip():
+        raise StorageError("Embedded schema is incomplete")
+
+
+class Database:
+    """Thread-local SQLite connections over one file.
+
+    The service is the owner of the file. Every write runs in an immediate
+    transaction so two writers cannot both read a stale epoch and then write
+    contradictory rows. A read-only reader never takes a write lock.
+    """
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self._local = threading.local()
+
+    def _open(self) -> sqlite3.Connection:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(
+                str(self.path),
+                timeout=8.0,
+                isolation_level=None,
+                check_same_thread=False,
+            )
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA busy_timeout=8000")
+            return conn
+        except (OSError, sqlite3.Error) as exc:
+            raise StorageError(
+                "Could not open the lexicon database",
+                hint="Check that the data directory is writable.",
+            ) from exc
+
+    def connection(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = self._open()
+            self._local.conn = conn
+        return conn
+
+    def close(self) -> None:
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            conn.close()
+            self._local.conn = None
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Atomic write block. Nested calls participate in the outer block."""
+        conn = self.connection()
+        depth = getattr(self._local, "depth", 0)
+        if depth:
+            self._local.depth = depth + 1
+            try:
+                yield conn
+            finally:
+                self._local.depth = depth
+            return
+        self._begin(conn)
+        self._local.depth = 1
+        try:
+            yield conn
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            finally:
+                self._local.depth = 0
+            raise
+        else:
+            try:
+                conn.execute("COMMIT")
+            except sqlite3.Error as exc:
+                try:
+                    conn.execute("ROLLBACK")
+                finally:
+                    self._local.depth = 0
+                raise StorageError("Could not commit the transaction") from exc
+            self._local.depth = 0
+
+    def _begin(self, conn: sqlite3.Connection) -> None:
+        last: sqlite3.Error | None = None
+        for attempt in range(BEGIN_RETRIES):
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower():
+                    raise StorageError("Could not begin the transaction") from exc
+                last = exc
+                time.sleep(BEGIN_BACKOFF_SECONDS * (attempt + 1))
+        raise StorageBusy(
+            "The lexicon is being written by another process",
+            hint="Retry the same request once the other writer has finished.",
+        ) from last
+
+    def initialize(self) -> None:
+        conn = self.connection()
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            with self.transaction():
+                version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+                if version == 0:
+                    for statement in _schema_statements():
+                        conn.execute(statement)
+                    conn.execute(f"PRAGMA user_version = {CURRENT_SCHEMA}")
+                    conn.execute(
+                        "INSERT OR IGNORE INTO meta (key, value) VALUES ('mutation_epoch', '0')"
+                    )
+                elif version != CURRENT_SCHEMA:
+                    raise StorageError(
+                        f"Database schema {version} is not supported by this build",
+                        hint=f"This build reads schema {CURRENT_SCHEMA}.",
+                    )
+        except sqlite3.Error as exc:
+            raise StorageError("Could not initialize the lexicon database") from exc
+        conn.execute("PRAGMA foreign_keys=ON")
+
+    # -- small metadata helpers -------------------------------------------------
+
+    def meta_get(self, key: str, default: str | None = None) -> str | None:
+        row = self.connection().execute(
+            "SELECT value FROM meta WHERE key = ?", (key,)
+        ).fetchone()
+        return str(row["value"]) if row is not None else default
+
+    def meta_set(self, key: str, value: str) -> None:
+        self.connection().execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+
+    def mutation_epoch(self) -> int:
+        return int(self.meta_get("mutation_epoch", "0") or "0")
+
+    def bump_epoch(self) -> int:
+        value = self.mutation_epoch() + 1
+        self.meta_set("mutation_epoch", str(value))
+        return value
+
+    def backup(self, destination: str | Path) -> Path:
+        target_path = Path(destination).expanduser()
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target = sqlite3.connect(str(target_path))
+        try:
+            self.connection().backup(target)
+        except sqlite3.Error as exc:
+            raise StorageError("Could not write the database backup") from exc
+        finally:
+            target.close()
+        return target_path
