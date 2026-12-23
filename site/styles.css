@@ -55,7 +55,7 @@
   --ink: #efe9dd;
   --soft: #cfc8ba;
   --muted: #9a9284;
-  --faint: #6a6358;
+  --faint: #8a8275;
   --line: rgba(239, 233, 221, 0.11);
   --line-soft: rgba(239, 233, 221, 0.065);
   --line-bone: rgba(14, 13, 12, 0.14);
@@ -392,7 +392,9 @@ code {
 @media (hover: hover) and (pointer: fine) {
   .pill-cta:hover {
     transform: translateY(-1px);
-    box-shadow: 0 0 26px rgba(180, 156, 255, 0.28);
+    background:
+      linear-gradient(rgba(24, 22, 20, 0.96), rgba(24, 22, 20, 0.96)) padding-box,
+      var(--holo) border-box;
   }
 }
 

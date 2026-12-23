@@ -738,14 +738,14 @@ function setupInstallTabs() {
       tab.setAttribute("aria-selected", String(selected));
     });
 
+    populate(spec);
     if (animate && !motion.paused) {
       codeEl.classList.add("is-swapping");
-      window.setTimeout(() => {
-        populate(spec);
-        codeEl.classList.remove("is-swapping");
-      }, 90);
-    } else {
-      populate(spec);
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          codeEl.classList.remove("is-swapping");
+        });
+      });
     }
   };
 
