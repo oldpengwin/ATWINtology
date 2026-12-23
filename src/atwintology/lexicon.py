@@ -108,6 +108,16 @@ class _Occurrence:
     surface_counts: dict[str, int]
 
 
+@dataclass
+class _ClarificationCache:
+    last_seq: int
+    ids: np.ndarray
+    term_ids: np.ndarray
+    displays: list[str]
+    vectors: np.ndarray
+    positions: dict[int, int]
+
+
 def _validate_owner(owner: Any) -> str:
     if not isinstance(owner, str):
         raise ValidationError("owner must be a string")
@@ -269,6 +279,8 @@ class LexiconService:
         self._clock = clock or now_ms
         self._credential_seen: dict[str, int] = {}
         self._credential_seen_lock = threading.Lock()
+        self._clarify_lock = threading.RLock()
+        self._clarify_cache: dict[str, _ClarificationCache] = {}
 
     # -- views and identities ---------------------------------------------------
 
@@ -2049,6 +2061,118 @@ class LexiconService:
             (_pack(merged), previous + new_count, sense_id),
         )
 
+    def _build_clarification_cache(
+        self, conn: sqlite3.Connection, lexicon_id: str, last_seq: int
+    ) -> _ClarificationCache:
+        rows = conn.execute(
+            "SELECT s.id, s.term_id, s.definition_vector, t.display "
+            "FROM senses s JOIN terms t ON t.id = s.term_id "
+            "WHERE t.lexicon_id = ? AND s.source != 'surface' ORDER BY s.id",
+            (lexicon_id,),
+        ).fetchall()
+        if not rows:
+            return _ClarificationCache(
+                last_seq=last_seq,
+                ids=np.zeros(0, dtype=np.int64),
+                term_ids=np.zeros(0, dtype=np.int64),
+                displays=[],
+                vectors=np.zeros((0, 0), dtype=np.float32),
+                positions={},
+            )
+        matrix = np.stack(
+            [np.frombuffer(row["definition_vector"], dtype=np.float32) for row in rows]
+        ).astype(np.float32, copy=False)
+        norms = np.linalg.norm(matrix, axis=1)
+        norms[norms == 0] = 1.0
+        matrix = matrix / norms[:, None]
+        ids = np.asarray([int(row["id"]) for row in rows], dtype=np.int64)
+        return _ClarificationCache(
+            last_seq=last_seq,
+            ids=ids,
+            term_ids=np.asarray([int(row["term_id"]) for row in rows], dtype=np.int64),
+            displays=[str(row["display"]) for row in rows],
+            vectors=matrix,
+            positions={int(sense_id): index for index, sense_id in enumerate(ids)},
+        )
+
+    def _clarification_state(
+        self, conn: sqlite3.Connection, lexicon_id: str
+    ) -> _ClarificationCache:
+        max_seq = int(
+            conn.execute("SELECT COALESCE(MAX(seq), 0) FROM sense_vector_log").fetchone()[0]
+        )
+        count = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM senses s JOIN terms t ON t.id = s.term_id "
+                "WHERE t.lexicon_id = ? AND s.source != 'surface'",
+                (lexicon_id,),
+            ).fetchone()[0]
+        )
+        with self._clarify_lock:
+            state = self._clarify_cache.get(lexicon_id)
+            if state is not None and state.last_seq == max_seq and len(state.ids) == count:
+                return state
+            if state is not None and state.last_seq <= max_seq:
+                changed = conn.execute(
+                    "SELECT DISTINCT sense_id FROM sense_vector_log WHERE seq > ? "
+                    "ORDER BY seq",
+                    (state.last_seq,),
+                ).fetchall()
+                changed_ids = [int(row["sense_id"]) for row in changed]
+                rows: list[dict[str, Any]] = []
+                for start in range(0, len(changed_ids), 300):
+                    chunk = changed_ids[start:start + 300]
+                    marks = ",".join("?" for _ in chunk)
+                    found = conn.execute(
+                        "SELECT s.id, s.term_id, s.definition_vector, t.display "
+                        "FROM senses s JOIN terms t ON t.id = s.term_id "
+                        f"WHERE s.id IN ({marks}) AND t.lexicon_id = ? "
+                        "AND s.source != 'surface'",
+                        (*chunk, lexicon_id),
+                    ).fetchall()
+                    rows.extend(dict(row) for row in found)
+                new_ids: list[int] = []
+                new_terms: list[int] = []
+                new_displays: list[str] = []
+                new_vectors: list[np.ndarray] = []
+                for row in rows:
+                    vector = np.frombuffer(row["definition_vector"], dtype=np.float32)
+                    norm = float(np.linalg.norm(vector))
+                    if norm > 0:
+                        vector = vector / norm
+                    sense_id = int(row["id"])
+                    position = state.positions.get(sense_id)
+                    if position is not None:
+                        state.vectors[position] = vector
+                        state.term_ids[position] = int(row["term_id"])
+                        state.displays[position] = str(row["display"])
+                    else:
+                        new_ids.append(sense_id)
+                        new_terms.append(int(row["term_id"]))
+                        new_displays.append(str(row["display"]))
+                        new_vectors.append(vector)
+                if new_ids:
+                    start = len(state.ids)
+                    state.ids = np.concatenate(
+                        [state.ids, np.asarray(new_ids, dtype=np.int64)]
+                    )
+                    state.term_ids = np.concatenate(
+                        [state.term_ids, np.asarray(new_terms, dtype=np.int64)]
+                    )
+                    state.displays.extend(new_displays)
+                    if state.vectors.size == 0:
+                        state.vectors = np.stack(new_vectors)
+                    else:
+                        state.vectors = np.vstack([state.vectors, np.stack(new_vectors)])
+                    for offset, sense_id in enumerate(new_ids):
+                        state.positions[sense_id] = start + offset
+                state.last_seq = max_seq
+                if len(state.ids) == count:
+                    return state
+            state = self._build_clarification_cache(conn, lexicon_id, max_seq)
+            self._clarify_cache[lexicon_id] = state
+            return state
+
     def _create_clarifications(
         self,
         conn: sqlite3.Connection,
@@ -2074,56 +2198,45 @@ class LexiconService:
                 "The clarification queue is full; new near-duplicate pairs were not queued."
             )
             return
-        rows = conn.execute(
-            "SELECT s.id, s.term_id, s.definition_vector, t.display, t.norm "
-            "FROM senses s JOIN terms t ON t.id = s.term_id "
-            "WHERE t.lexicon_id = ? AND s.source != 'surface' ORDER BY s.id",
-            (lexicon_id,),
-        ).fetchall()
-        if len(rows) < 2:
+        state = self._clarification_state(conn, lexicon_id)
+        if len(state.ids) < 2:
             return
-        matrix = np.stack(
-            [
-                np.frombuffer(row["definition_vector"], dtype=np.float32)
-                for row in rows
-            ]
-        ).astype(np.float32, copy=False)
-        norms = np.linalg.norm(matrix, axis=1)
-        norms[norms == 0] = 1.0
-        matrix = matrix / norms[:, None]
-        row_ids = np.fromiter((int(row["id"]) for row in rows), dtype=np.int64, count=len(rows))
-        row_terms = np.fromiter(
-            (int(row["term_id"]) for row in rows), dtype=np.int64, count=len(rows)
-        )
-        by_id = {int(row["id"]): row for row in rows}
         created = 0
         for changed_id in changed:
-            target = by_id.get(changed_id)
-            if target is None or str(target["display"]).strip() == "":
+            position = state.positions.get(int(changed_id))
+            if position is None:
                 continue
-            target_vector = np.frombuffer(target["definition_vector"], dtype=np.float32)
-            target_norm = float(np.linalg.norm(target_vector))
-            if target_norm == 0:
+            target_display = state.displays[position]
+            if target_display.strip() == "":
                 continue
-            scores = matrix @ (target_vector / target_norm)
+            target_term = int(state.term_ids[position])
+            target_vector = state.vectors[position]
+            scores = state.vectors @ target_vector
             eligible = (
-                (row_ids != changed_id)
-                & (row_terms != int(target["term_id"]))
+                (state.ids != int(changed_id))
+                & (state.term_ids != target_term)
                 & (scores >= self.config.clarify_min)
             )
             indices = np.flatnonzero(eligible)
             if not indices.size:
                 continue
             order = indices[np.argsort(-scores[indices], kind="stable")][:3]
-            candidates = [(float(scores[index]), rows[int(index)]) for index in order]
-            for _, other in candidates:
-                pair = tuple(sorted((changed_id, int(other["id"]))))
+            candidates = [
+                (
+                    float(scores[index]),
+                    int(state.ids[int(index)]),
+                    str(state.displays[int(index)]),
+                )
+                for index in order
+            ]
+            for _, other_id, other_display in candidates:
+                pair = tuple(sorted((int(changed_id), other_id)))
                 if self._clarification_exists(conn, pair[0], pair[1]):
                     continue
                 if self._relation_exists(conn, pair[0], pair[1]):
                     continue
                 question = (
-                    f'Do "{target["display"]}" and "{other["display"]}" mean the same thing '
+                    f'Do "{target_display}" and "{other_display}" mean the same thing '
                     "to you here? If not, what separates them?"
                 )
                 cursor = conn.execute(

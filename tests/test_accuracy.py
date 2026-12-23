@@ -131,6 +131,31 @@ def test_clarification_cap_is_per_owner(monkeypatch, fake_runtime):
     assert after >= 1
 
 
+def test_clarification_cache_sees_an_external_writer(fake_runtime):
+    first = fake_runtime.service
+    _define(fake_runtime, "alice", "alpha", "a shared meaning")
+    _define(fake_runtime, "alice", "beta", "a shared meaning")
+    second = LexiconService(
+        fake_runtime.config,
+        embedder=FakeEmbedder(),
+        chat=FakeChat(),
+    )
+    try:
+        second.define(owner="alice", term="gamma", definition="a shared meaning")
+    finally:
+        second.db.close()
+    _define(fake_runtime, "alice", "delta", "a shared meaning")
+    rows = first.db.connection().execute(
+        "SELECT c.a_sense_id, c.b_sense_id FROM clarifications c "
+        "JOIN senses a ON a.id = c.a_sense_id JOIN terms ta ON ta.id = a.term_id "
+        "JOIN senses b ON b.id = c.b_sense_id JOIN terms tb ON tb.id = b.term_id "
+        "WHERE c.owner_id = 'alice' AND ("
+        "(ta.norm = 'delta' AND tb.norm IN ('alpha', 'beta', 'gamma')) OR "
+        "(tb.norm = 'delta' AND ta.norm IN ('alpha', 'beta', 'gamma')))"
+    ).fetchall()
+    assert rows, "the cache did not notice the externally inserted sense"
+
+
 def test_sense_confidence_is_recalibrated_by_evidence(fake_runtime):
     _define(fake_runtime, "alice", "rigorous", "thorough", confidence=0.9)
     before = fake_runtime.retrieval.detail("alice", term="rigorous")["senses"][0]
