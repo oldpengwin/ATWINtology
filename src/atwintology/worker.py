@@ -56,28 +56,51 @@ class LexiconWorker:
         now = now_ms()
         stale_before = now - self.lease_seconds * 1000
         lease_token = f"lease_{secrets.token_hex(8)}"
+        lease_exhausted_payload = json.dumps(
+            {
+                "code": "lease_exhausted",
+                "message": "The background item exceeded the maximum lease-loss retries.",
+                "hint": "Inspect the worker log and requeue errors if needed.",
+            },
+            ensure_ascii=False,
+        )
         with self.service.db.transaction():
             conn = self.service.db.connection()
+            # Fail items that repeatedly lost their lease instead of ping-ponging forever.
+            conn.execute(
+                "UPDATE inbox SET status = 'error', finished_at = ?, lease_token = NULL, "
+                "error = ? WHERE status = 'processing' AND started_at IS NOT NULL "
+                "AND started_at < ? AND attempts >= ?",
+                (now, lease_exhausted_payload, stale_before, MAX_WORKER_ATTEMPTS),
+            )
             conn.execute(
                 "UPDATE inbox SET status = 'pending', started_at = NULL, "
                 "lease_token = NULL, available_at = 0 "
                 "WHERE status = 'processing' AND started_at IS NOT NULL AND started_at < ?",
                 (stale_before,),
             )
-            rows = conn.execute(
-                "SELECT id, payload, attempts FROM inbox "
+            candidates = conn.execute(
+                "SELECT id FROM inbox "
                 "WHERE status = 'pending' AND available_at <= ? "
                 "ORDER BY created_at, id LIMIT ?",
                 (now, self.batch_size),
             ).fetchall()
-            if rows:
-                conn.executemany(
-                    "UPDATE inbox SET status = 'processing', started_at = ?, "
-                    "lease_token = ?, attempts = attempts + 1 "
-                    "WHERE id = ? AND status = 'pending'",
-                    [(now, lease_token, str(row["id"])) for row in rows],
-                )
-        return list(rows), lease_token
+            if not candidates:
+                return [], lease_token
+            conn.executemany(
+                "UPDATE inbox SET status = 'processing', started_at = ?, "
+                "lease_token = ?, attempts = attempts + 1 "
+                "WHERE id = ? AND status = 'pending'",
+                [(now, lease_token, str(row["id"])) for row in candidates],
+            )
+            # Re-select strictly by lease_token so two workers never process the same row.
+            claimed = conn.execute(
+                "SELECT id, payload, attempts FROM inbox "
+                "WHERE lease_token = ? AND status = 'processing' "
+                "ORDER BY created_at, id",
+                (lease_token,),
+            ).fetchall()
+        return list(claimed), lease_token
 
     def _queued_credential_active(self, payload: dict[str, Any]) -> bool:
         principal = payload.get("principal")
@@ -171,7 +194,10 @@ class LexiconWorker:
                 "hint": "Inspect the worker log and retry the item.",
             }
         )
-        transient = isinstance(error, AtwintologyError) and _is_transient(error)
+        transient = (
+            (isinstance(error, AtwintologyError) and _is_transient(error))
+            or not isinstance(error, AtwintologyError)
+        )
         if transient and attempts < MAX_WORKER_ATTEMPTS:
             delay_ms = int(min(60.0, 0.5 * (2 ** max(0, attempts - 1))) * 1000)
             with self.service.db.transaction():
@@ -203,7 +229,7 @@ class LexiconWorker:
                 conn.execute(
                     f"UPDATE inbox SET status = 'pending', started_at = NULL, "
                     f"finished_at = NULL, lease_token = NULL, available_at = 0, "
-                    f"error = NULL WHERE id IN ({marks})",
+                    f"attempts = 0, error = NULL WHERE id IN ({marks})",
                     ids,
                 )
             return len(ids)
@@ -221,59 +247,68 @@ class LexiconWorker:
         for start in range(0, len(rows), 64):
             chunk = rows[start:start + 64]
             self._prewarm(chunk)
-            for row in chunk:
-                inbox_id = str(row["id"])
-                attempts = int(row["attempts"]) + 1
-                try:
-                    payload = json.loads(str(row["payload"]))
-                    if not isinstance(payload, dict):
-                        raise ValueError("inbox payload is not an object")
-                    principal_data = payload.pop("principal", None)
-                    principal = None
-                    if principal_data is not None:
-                        principal = Principal(
-                            kind=str(principal_data.get("kind") or "human"),
-                            owner_id=principal_data.get("owner_id"),
-                            model=principal_data.get("model"),
-                            credential_id=principal_data.get("credential_id"),
-                        )
-                    if (
-                        principal is not None
-                        and principal.credential_id
-                        and not principal.is_master
-                    ):
-                        credential = self.service.db.connection().execute(
-                            "SELECT revoked_at FROM credentials WHERE id = ?",
-                            (principal.credential_id,),
-                        ).fetchone()
-                        if credential is None or credential["revoked_at"] is not None:
-                            raise ForbiddenError(
-                                "The credential for this queued item was revoked before processing"
+            with self.service.db.transaction():
+                conn = self.service.db.connection()
+                for idx, row in enumerate(chunk):
+                    inbox_id = str(row["id"])
+                    attempts = int(row["attempts"])
+                    sp = f"sp_inbox_{idx}"
+                    conn.execute(f"SAVEPOINT {sp}")
+                    try:
+                        payload = json.loads(str(row["payload"]))
+                        if not isinstance(payload, dict):
+                            raise ValueError("inbox payload is not an object")
+                        principal_data = payload.pop("principal", None)
+                        principal = None
+                        if principal_data is not None:
+                            principal = Principal(
+                                kind=str(principal_data.get("kind") or "human"),
+                                owner_id=principal_data.get("owner_id"),
+                                model=principal_data.get("model"),
+                                credential_id=principal_data.get("credential_id"),
                             )
-                    result = self.service.ingest(
-                        **payload,
-                        inbox_id=inbox_id,
-                        principal=principal,
-                    )
-                except AtwintologyError as error:
-                    if self._fail(inbox_id, lease_token, attempts, error):
-                        summary["retries"] += 1
+                        if (
+                            principal is not None
+                            and principal.credential_id
+                            and not principal.is_master
+                        ):
+                            credential = conn.execute(
+                                "SELECT revoked_at FROM credentials WHERE id = ?",
+                                (principal.credential_id,),
+                            ).fetchone()
+                            if credential is None or credential["revoked_at"] is not None:
+                                raise ForbiddenError(
+                                    "The credential for this queued item was revoked before processing"
+                                )
+                        result = self.service.ingest(
+                            **payload,
+                            inbox_id=inbox_id,
+                            principal=principal,
+                        )
+                    except AtwintologyError as error:
+                        conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                        conn.execute(f"RELEASE SAVEPOINT {sp}")
+                        if self._fail(inbox_id, lease_token, attempts, error):
+                            summary["retries"] += 1
+                        else:
+                            summary["errors"] += 1
+                    except Exception:
+                        conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                        conn.execute(f"RELEASE SAVEPOINT {sp}")
+                        LOG.exception("inbox item %s failed", inbox_id)
+                        if self._fail(inbox_id, lease_token, attempts, None):
+                            summary["retries"] += 1
+                        else:
+                            summary["errors"] += 1
                     else:
-                        summary["errors"] += 1
-                except Exception:
-                    LOG.exception("inbox item %s failed", inbox_id)
-                    if self._fail(inbox_id, lease_token, attempts, None):
-                        summary["retries"] += 1
-                    else:
-                        summary["errors"] += 1
-                else:
-                    duplicate = bool(result.get("duplicate"))
-                    if self._finish(inbox_id, lease_token):
-                        summary["done"] += 1
-                        if duplicate:
-                            summary["duplicates"] += 1
-                    else:
-                        summary["lost"] += 1
+                        conn.execute(f"RELEASE SAVEPOINT {sp}")
+                        duplicate = bool(result.get("duplicate"))
+                        if self._finish(inbox_id, lease_token):
+                            summary["done"] += 1
+                            if duplicate:
+                                summary["duplicates"] += 1
+                        else:
+                            summary["lost"] += 1
                 self._heartbeat(lease_token)
         return summary
 
