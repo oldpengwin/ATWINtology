@@ -44,6 +44,26 @@ OBSERVATION_SOURCES = frozenset(
     {"chat", "code", "doc", "manual", "import", "api", "other", "demo"}
 )
 EXTERNAL_DEFINITION_SOURCES = frozenset({"manual", "agent", "import"})
+
+
+def _check_definition_source(principal: "Principal | None", source: str) -> None:
+    """A credential may not forge the provenance of the lane it is writing."""
+    if principal is None or principal.is_master:
+        return
+    if principal.kind == "agent" and source not in {"agent", "llm"}:
+        raise ForbiddenError("An agent credential cannot label a definition as manual or imported")
+    if principal.kind == "human" and source not in {"manual", "import"}:
+        raise ForbiddenError("A human credential cannot label a definition as agent-written")
+
+
+def _check_observation_source(principal: "Principal | None", source: str) -> None:
+    """An observation source is provenance too; an agent cannot claim the person's or a seed's."""
+    if principal is None or principal.is_master:
+        return
+    if principal.kind == "agent" and source in {"manual", "import", "demo"}:
+        raise ForbiddenError(
+            "An agent credential cannot label an observation as manual, imported, or demo"
+        )
 EXTRACTION_TEXT_LIMIT = 8_000
 MAX_DEFINITIONS = 64
 MAX_OPEN_CLARIFICATIONS = 250
@@ -1674,6 +1694,7 @@ class LexiconService:
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
         source_value = _code_field(source, "source", "chat", OBSERVATION_SOURCES)
+        _check_observation_source(principal, source_value)
         role_value = _code_field(role, "role", "user")
         conversation_value = _text_field(
             conversation_id, "conversation_id", "", max_chars=128
@@ -1686,7 +1707,9 @@ class LexiconService:
             max_chars=80,
         )
         metadata_value = _metadata(metadata)
-        prepared = self._prepare_definitions(definitions, default_source, model_value)
+        prepared = self._prepare_definitions(
+            definitions, default_source, model_value, principal
+        )
         return {
             "owner_id": owner_id,
             "kind": kind,
@@ -2119,6 +2142,7 @@ class LexiconService:
         definitions: Any,
         default_source: str,
         model: str | None,
+        principal: "Principal | None" = None,
     ) -> list[_Definition]:
         if definitions is None:
             return []
@@ -2141,6 +2165,7 @@ class LexiconService:
             source_value = str(raw.get("source") or default_source).strip().lower()
             if source_value not in EXTERNAL_DEFINITION_SOURCES:
                 raise ValidationError("definition source must be manual, agent, or import")
+            _check_definition_source(principal, source_value)
             confidence_value = _confidence(
                 raw.get("confidence"), 0.9 if source_value == "manual" else 0.8
             )
@@ -3129,7 +3154,7 @@ class LexiconService:
         model: Any = None,
         term: Any,
         definition: Any,
-        source: str = "manual",
+        source: str | None = None,
         confidence: Any = None,
         observed_at: Any = None,
         note: Any = None,
@@ -3179,6 +3204,7 @@ class LexiconService:
         source_value = str(source or default_source).strip().lower()
         if source_value not in EXTERNAL_DEFINITION_SOURCES:
             raise ValidationError("definition source must be manual, agent, or import")
+        _check_definition_source(principal, source_value)
         confidence_value = _confidence(confidence, 0.9 if source_value == "manual" else 0.8)
         note_value = _clean_note(note) if note is not None else None
         observed_at_value = parse_timestamp(observed_at)
