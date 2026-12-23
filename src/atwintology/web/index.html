@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f1ede2">
+  <meta name="description" content="A local, evolving lexicon for people and their agents.">
+  <title>ATWINtology</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/libre-caslon-display-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/public-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="icon-overview" viewBox="0 0 24 24"><path d="M4 13h6V4H4v9Zm0 7h6v-4H4v4Zm10 0h6v-9h-6v9Zm0-16v4h6V4h-6Z"/></symbol>
+    <symbol id="icon-lexicon" viewBox="0 0 24 24"><path d="M5 4.5h9.5A2.5 2.5 0 0 1 17 7v12.5H7.5A2.5 2.5 0 0 1 5 17V4.5Z"/><path d="M7.5 19.5A2.5 2.5 0 0 1 10 17h7"/><path d="M8.5 8h5M8.5 11h4"/></symbol>
+    <symbol id="icon-map" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M9.33 4v16M14.67 4v16M4 9.33h16M4 14.67h16"/></symbol>
+    <symbol id="icon-translate" viewBox="0 0 24 24"><path d="M4 7h11M9 4v3M6.5 7c1.8 4 4.8 7 9.5 9.5M13.5 7c-1.1 3.1-2.7 5.5-4.8 7.3"/><path d="M14 20l3.5-9 3.5 9M15.2 17h4.6"/></symbol>
+    <symbol id="icon-bridge" viewBox="0 0 24 24"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0V7Z"/><path d="M12 16v5"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="1"/><path d="M16 8V5H5v11h3"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+    <symbol id="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z"/></symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.7L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.7L20 16M20 20v-4h-4"/></symbol>
+    <symbol id="icon-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="1"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+  </svg>
+
+  <div id="auth-gate" class="auth-gate" hidden>
+    <div class="auth-card">
+      <a class="brand brand-light" href="#/overview" aria-label="ATWINtology">
+        <span class="brand-glyph" aria-hidden="true">A</span>
+        <span>ATWIN<em>tology</em></span>
+      </a>
+      <h1>This ledger is locked.</h1>
+      <p class="auth-copy">Enter the access token configured for this installation. The token stays in this browser and is sent only to the local service.</p>
+      <form id="auth-form" class="stack-form">
+        <label for="auth-token">Access token</label>
+        <input id="auth-token" name="token" type="password" autocomplete="current-password" spellcheck="false" required>
+        <p id="auth-error" class="form-error" role="alert"></p>
+        <button class="btn btn-signal" type="submit">Open ledger</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <aside class="rail" aria-label="ATWINtology navigation">
+      <a class="brand brand-light" href="#/overview" aria-label="ATWINtology">
+        <span class="brand-glyph" aria-hidden="true">A</span>
+        <span>ATWIN<em>tology</em></span>
+      </a>
+      <button id="capture-open" class="btn btn-signal rail-capture" type="button">
+        <svg aria-hidden="true"><use href="#icon-plus"></use></svg>
+        <span>Capture</span>
+      </button>
+      <nav class="rail-nav" aria-label="Views">
+        <a class="rail-link" data-route="overview" href="#/overview">
+          <svg aria-hidden="true"><use href="#icon-overview"></use></svg><span>Overview</span>
+        </a>
+        <a class="rail-link" data-route="lexicon" href="#/lexicon">
+          <svg aria-hidden="true"><use href="#icon-lexicon"></use></svg><span>Lexicon</span>
+        </a>
+        <a class="rail-link" data-route="map" href="#/map">
+          <svg aria-hidden="true"><use href="#icon-map"></use></svg><span>Map</span>
+        </a>
+        <a class="rail-link" data-route="translate" href="#/translate">
+          <svg aria-hidden="true"><use href="#icon-translate"></use></svg><span>Translate</span>
+        </a>
+        <a class="rail-link" data-route="bridge" href="#/bridge">
+          <svg aria-hidden="true"><use href="#icon-bridge"></use></svg><span>Bridge</span>
+        </a>
+      </nav>
+      <div class="rail-foot">
+        <div class="rail-status">
+          <span class="status-dot" id="rail-status-dot"></span>
+          <div>
+            <span class="meta-label">Local model</span>
+            <span id="rail-status-text">checking</span>
+          </div>
+        </div>
+        <span class="rail-version">v0.1.0 · local only</span>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="mobile-brand">ATWINtology</span>
+          <label class="select-wrap owner-wrap" for="owner-select">
+            <span class="select-label">Ledger</span>
+            <select id="owner-select"></select>
+          </label>
+          <div class="scope-seg" role="group" aria-label="Perspective">
+            <button type="button" data-scope="human" aria-pressed="true">Human</button>
+            <button type="button" data-scope="collated" aria-pressed="false">Collated</button>
+            <button type="button" data-scope="agent" aria-pressed="false">Agent</button>
+          </div>
+          <label class="select-wrap model-wrap" id="model-wrap" for="model-select" hidden>
+            <span class="select-label">Model</span>
+            <select id="model-select"></select>
+          </label>
+        </div>
+        <div class="topbar-actions">
+          <span class="local-pill" id="local-pill">Local</span>
+          <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle color theme">
+            <svg aria-hidden="true"><use href="#icon-moon"></use></svg>
+          </button>
+          <button class="btn btn-ink mobile-capture" id="mobile-capture" type="button">
+            <svg aria-hidden="true"><use href="#icon-plus"></use></svg><span>Capture</span>
+          </button>
+        </div>
+      </header>
+      <main id="view" class="view" tabindex="-1"></main>
+    </div>
+
+    <aside id="word-sheet" class="sheet" aria-label="Word ledger" aria-hidden="true">
+      <div class="sheet-head">
+        <div>
+          <span class="meta-label">Word ledger</span>
+          <h2 id="sheet-term">—</h2>
+        </div>
+        <button class="icon-btn" id="sheet-close" type="button" aria-label="Close word ledger">
+          <svg aria-hidden="true"><use href="#icon-close"></use></svg>
+        </button>
+      </div>
+      <div id="sheet-body" class="sheet-body"></div>
+    </aside>
+
+    <div id="sheet-scrim" class="sheet-scrim" hidden></div>
+  </div>
+
+  <dialog id="capture-dialog" class="dialog">
+    <form id="capture-form" class="dialog-form" method="dialog">
+      <div class="dialog-head">
+        <div>
+          <span class="meta-label">Human lane</span>
+          <h2>Capture a message</h2>
+        </div>
+        <button class="icon-btn" type="button" data-close-dialog aria-label="Close capture">
+          <svg aria-hidden="true"><use href="#icon-close"></use></svg>
+        </button>
+      </div>
+      <label for="capture-text">What was said?</label>
+      <textarea id="capture-text" name="text" rows="6" maxlength="20000" required placeholder="Use the exact words, including slang and code identifiers."></textarea>
+      <p class="field-note">Stored in <strong id="capture-owner-label">this ledger</strong> with the current time.</p>
+      <label class="check-row" for="capture-extract">
+        <input id="capture-extract" name="extract" type="checkbox">
+        <span>
+          <strong>Ask the local model for definitions</strong>
+          <small id="capture-extract-note">A second model proposes meanings. The source is marked.</small>
+        </span>
+      </label>
+      <p id="capture-error" class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" type="button" data-close-dialog>Cancel</button>
+        <button class="btn btn-signal" id="capture-submit" type="submit">Add to lexicon</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="owner-dialog" class="dialog dialog-sm">
+    <form id="owner-form" class="dialog-form" method="dialog">
+      <div class="dialog-head">
+        <div>
+          <span class="meta-label">New ledger</span>
+          <h2>Create an owner</h2>
+        </div>
+        <button class="icon-btn" type="button" data-close-dialog aria-label="Close owner dialog">
+          <svg aria-hidden="true"><use href="#icon-close"></use></svg>
+        </button>
+      </div>
+      <label for="owner-id">Owner id</label>
+      <input id="owner-id" name="owner" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9._-]*" required placeholder="alex">
+      <label for="owner-label">Display name</label>
+      <input id="owner-label" name="label" type="text" maxlength="80" placeholder="Alex">
+      <p id="owner-error" class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" type="button" data-close-dialog>Cancel</button>
+        <button class="btn btn-ink" type="submit">Create ledger</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="token-dialog" class="dialog dialog-sm">
+    <form method="dialog" class="dialog-form">
+      <div class="dialog-head">
+        <div>
+          <span class="meta-label">Agent credential</span>
+          <h2 id="token-dialog-title">Token issued</h2>
+        </div>
+        <button class="icon-btn" type="button" data-close-dialog aria-label="Close token">
+          <svg aria-hidden="true"><use href="#icon-close"></use></svg>
+        </button>
+      </div>
+      <p id="token-dialog-copy" class="field-note"></p>
+      <div class="token-reveal">
+        <code id="token-value"></code>
+        <button class="icon-btn" id="token-copy" type="button" aria-label="Copy token">
+          <svg aria-hidden="true"><use href="#icon-copy"></use></svg>
+        </button>
+      </div>
+      <p class="field-note">This value is shown once. Store it in the agent's local configuration.</p>
+      <div class="dialog-actions">
+        <button class="btn btn-ink" type="button" data-close-dialog>Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <noscript><p class="noscript">ATWINtology needs JavaScript for its local interface. The HTTP API and CLI still work.</p></noscript>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
