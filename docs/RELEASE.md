@@ -104,8 +104,8 @@ must match it; the workflow fails before creating a release when it does not.
 
 ```sh
 # after the release commit is on main and the tree is clean
-git tag -a v0.1.1 -m "ATWINtology 0.1.1"
-git push origin v0.1.1
+git tag -a v0.2.0 -m "ATWINtology 0.2.0"
+git push origin v0.2.0
 ```
 
 For an existing tag, use **Actions → release → Run workflow** and enter the tag.
@@ -124,6 +124,10 @@ generation step was added after that publication.
 `v0.1.1` (2026-12-23) is the first release with the syft SPDX SBOM, the 70%
 coverage gate, the CodeQL/npm-audit/Atheris gates, and the
 `protect-release-tags` ruleset.
+
+`v0.2.0` (2026-12-24) is the first release with the RDF/OWL/SHACL semantic
+layer, the on-demand materialized A-Box, explicit human approval with validation
+receipts, the schema v5 migration and the Semantics view.
 
 ## What the workflow does
 
@@ -150,11 +154,11 @@ The job needs `contents: write` to create the release and `id-token: write` +
 ## Verify a downloaded artifact
 
 ```sh
-gh release download v0.1.1 --repo oldpengwin/ATWINtology --pattern '*.whl'
-gh attestation verify atwintology-0.1.1-py3-none-any.whl \
+gh release download v0.2.0 --repo oldpengwin/ATWINtology --pattern '*.whl'
+gh attestation verify atwintology-0.2.0-py3-none-any.whl \
   --repo oldpengwin/ATWINtology
 
-gh release download v0.1.1 --repo oldpengwin/ATWINtology --pattern '*.spdx.json'
+gh release download v0.2.0 --repo oldpengwin/ATWINtology --pattern '*.spdx.json'
 gh attestation verify atwintology.spdx.json \
   --repo oldpengwin/ATWINtology
 ```

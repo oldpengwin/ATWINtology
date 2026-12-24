@@ -61,8 +61,8 @@ does not wait on a reasoner.
   `approval_stale` and per-sense approval payloads; the DSH adapter prefers an
   approved definition and labels everything else a proposal. The lexicon, map and
   word-ledger UI show the state and let the human approve or withdraw.
-- **Semantics web view:** live SHACL/OWL check, class/rule/mapping tables, and a
-  bounded SPARQL form, plus Turtle and R2RML downloads.
+- **Semantics web view:** on-demand SHACL/OWL check, class/rule/mapping tables,
+  and a bounded SPARQL form, plus Turtle and R2RML downloads.
 - **Ontology documentation:** `docs/ONTOLOGY.md` records the exact video, PDF and
   repository lineage, the normative rules adopted, and the deliberate deviations.
 
