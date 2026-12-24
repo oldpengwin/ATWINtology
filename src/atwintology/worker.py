@@ -12,6 +12,7 @@ from typing import Any
 from .errors import (
     AtwintologyError,
     ForbiddenError,
+    LeaseLost,
     ProviderUnavailable,
     StorageBusy,
 )
@@ -247,68 +248,58 @@ class LexiconWorker:
         for start in range(0, len(rows), 64):
             chunk = rows[start:start + 64]
             self._prewarm(chunk)
-            with self.service.db.transaction():
-                conn = self.service.db.connection()
-                for idx, row in enumerate(chunk):
-                    inbox_id = str(row["id"])
-                    attempts = int(row["attempts"])
-                    sp = f"sp_inbox_{idx}"
-                    conn.execute(f"SAVEPOINT {sp}")
-                    try:
-                        payload = json.loads(str(row["payload"]))
-                        if not isinstance(payload, dict):
-                            raise ValueError("inbox payload is not an object")
-                        principal_data = payload.pop("principal", None)
-                        principal = None
-                        if principal_data is not None:
-                            principal = Principal(
-                                kind=str(principal_data.get("kind") or "human"),
-                                owner_id=principal_data.get("owner_id"),
-                                model=principal_data.get("model"),
-                                credential_id=principal_data.get("credential_id"),
-                            )
-                        if (
-                            principal is not None
-                            and principal.credential_id
-                            and not principal.is_master
-                        ):
-                            credential = conn.execute(
-                                "SELECT revoked_at FROM credentials WHERE id = ?",
-                                (principal.credential_id,),
-                            ).fetchone()
-                            if credential is None or credential["revoked_at"] is not None:
-                                raise ForbiddenError(
-                                    "The credential for this queued item was revoked before processing"
-                                )
-                        result = self.service.ingest(
-                            **payload,
-                            inbox_id=inbox_id,
-                            principal=principal,
+            for row in chunk:
+                inbox_id = str(row["id"])
+                attempts = int(row["attempts"])
+                try:
+                    payload = json.loads(str(row["payload"]))
+                    if not isinstance(payload, dict):
+                        raise ValueError("inbox payload is not an object")
+                    principal_data = payload.pop("principal", None)
+                    principal = None
+                    if principal_data is not None:
+                        principal = Principal(
+                            kind=str(principal_data.get("kind") or "human"),
+                            owner_id=principal_data.get("owner_id"),
+                            model=principal_data.get("model"),
+                            credential_id=principal_data.get("credential_id"),
                         )
-                    except AtwintologyError as error:
-                        conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
-                        conn.execute(f"RELEASE SAVEPOINT {sp}")
-                        if self._fail(inbox_id, lease_token, attempts, error):
-                            summary["retries"] += 1
-                        else:
-                            summary["errors"] += 1
-                    except Exception:
-                        conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
-                        conn.execute(f"RELEASE SAVEPOINT {sp}")
-                        LOG.exception("inbox item %s failed", inbox_id)
-                        if self._fail(inbox_id, lease_token, attempts, None):
-                            summary["retries"] += 1
-                        else:
-                            summary["errors"] += 1
+                    if (
+                        principal is not None
+                        and principal.credential_id
+                        and not principal.is_master
+                    ):
+                        credential = self.service.db.connection().execute(
+                            "SELECT revoked_at FROM credentials WHERE id = ?",
+                            (principal.credential_id,),
+                        ).fetchone()
+                        if credential is None or credential["revoked_at"] is not None:
+                            raise ForbiddenError(
+                                "The credential for this queued item was revoked before processing"
+                            )
+                    result = self.service.ingest(
+                        **payload,
+                        inbox_id=inbox_id,
+                        principal=principal,
+                        lease_token=lease_token,
+                    )
+                except LeaseLost:
+                    summary["lost"] += 1
+                except AtwintologyError as error:
+                    if self._fail(inbox_id, lease_token, attempts, error):
+                        summary["retries"] += 1
                     else:
-                        conn.execute(f"RELEASE SAVEPOINT {sp}")
-                        duplicate = bool(result.get("duplicate"))
-                        if self._finish(inbox_id, lease_token):
-                            summary["done"] += 1
-                            if duplicate:
-                                summary["duplicates"] += 1
-                        else:
-                            summary["lost"] += 1
+                        summary["errors"] += 1
+                except Exception:
+                    LOG.exception("inbox item %s failed", inbox_id)
+                    if self._fail(inbox_id, lease_token, attempts, None):
+                        summary["retries"] += 1
+                    else:
+                        summary["errors"] += 1
+                else:
+                    summary["done"] += 1
+                    if result.get("duplicate"):
+                        summary["duplicates"] += 1
                 self._heartbeat(lease_token)
         return summary
 

@@ -22,6 +22,7 @@ from .errors import (
     ConflictError,
     ForbiddenError,
     LanguageSyncRequired,
+    LeaseLost,
     ModelOutputError,
     NotFoundError,
     ProviderUnavailable,
@@ -1053,7 +1054,8 @@ class LexiconService:
                 raise ValidationError("sense_id must be positive")
         self.require_agent_sync(owner=owner_id, principal=principal, client_id=client_id)
         now = self._clock()
-        with self.db.transaction():
+        transaction = self.db.read_transaction() if _validate_only else self.db.transaction()
+        with transaction:
             conn = self.db.connection()
             _ensure_credential_active(conn, principal)
             from_credential = self._language_credential(principal)
@@ -1831,7 +1833,7 @@ class LexiconService:
                     raise NotFoundError("Credential not found")
                 raise ConflictError("Credential was already revoked")
 
-    def authenticate(self, token: str | None) -> Principal | None:
+    def authenticate(self, token: str | None, *, touch: bool = True) -> Principal | None:
         if not token:
             return None
         # Compare bytes so a non-ASCII header cannot raise inside compare_digest.
@@ -1851,7 +1853,7 @@ class LexiconService:
         now = self._clock()
         with self._credential_seen_lock:
             previous = self._credential_seen.get(credential_id)
-            should_touch = previous is None or now - previous > 60_000
+            should_touch = touch and (previous is None or now - previous > 60_000)
             if should_touch:
                 self._credential_seen[credential_id] = now
         if should_touch:
@@ -2108,6 +2110,7 @@ class LexiconService:
         metadata: Any = None,
         inbox_id: Any = None,
         principal: Principal | None = None,
+        lease_token: str | None = None,
     ) -> dict[str, Any]:
         inputs = self._ingest_preflight(
             owner=owner,
@@ -2136,6 +2139,8 @@ class LexiconService:
         metadata_value = inputs["metadata_value"]
         prepared = inputs["prepared"]
         inbox_value = _text_field(inbox_id, "inbox_id", "", max_chars=64) or None
+        if lease_token is not None and inbox_value is None:
+            raise ValidationError("lease_token requires an inbox_id")
         if inbox_value is not None:
             existing = self.db.connection().execute(
                 "SELECT id, owner_id, lexicon_id, timestamp_token FROM observations "
@@ -2143,6 +2148,11 @@ class LexiconService:
                 (inbox_value,),
             ).fetchone()
             if existing is not None:
+                if lease_token is not None:
+                    with self.db.transaction():
+                        conn = self.db.connection()
+                        self._require_inbox_lease(conn, inbox_value, lease_token)
+                        self._finish_inbox(conn, inbox_value, lease_token, self._clock())
                 return {
                     "observation_id": int(existing["id"]),
                     "owner_id": str(existing["owner_id"]),
@@ -2245,6 +2255,8 @@ class LexiconService:
             raise ValidationError("metadata is too large once provenance is included")
         with self.db.transaction():
             conn = self.db.connection()
+            if lease_token is not None:
+                self._require_inbox_lease(conn, str(inbox_value), lease_token)
             _ensure_credential_active(conn, principal)
             self._ensure_owner(conn, owner_id, None)
             if kind == "human":
@@ -2277,6 +2289,10 @@ class LexiconService:
                         (inbox_value,),
                     ).fetchone()
                     if existing is not None:
+                        if lease_token is not None:
+                            self._finish_inbox(
+                                conn, str(inbox_value), lease_token, now
+                            )
                         return {
                             "observation_id": int(existing["id"]),
                             "owner_id": str(existing["owner_id"]),
@@ -2378,6 +2394,8 @@ class LexiconService:
             conn.execute(
                 "UPDATE lexicons SET updated_at = ? WHERE id = ?", (now, lexicon_id)
             )
+            if lease_token is not None:
+                self._finish_inbox(conn, str(inbox_value), lease_token, now)
             self.db.bump_epoch()
         return {
             "observation_id": observation_id,
@@ -2391,6 +2409,35 @@ class LexiconService:
             "degraded": degraded,
             "duplicate": False,
         }
+
+    def _require_inbox_lease(
+        self, conn: sqlite3.Connection, inbox_id: str, lease_token: str
+    ) -> None:
+        row = conn.execute(
+            "SELECT status, lease_token FROM inbox WHERE id = ?",
+            (inbox_id,),
+        ).fetchone()
+        if (
+            row is None
+            or str(row["status"]) != "processing"
+            or str(row["lease_token"] or "") != lease_token
+        ):
+            raise LeaseLost("The worker lease was lost before the lexicon write")
+
+    def _finish_inbox(
+        self,
+        conn: sqlite3.Connection,
+        inbox_id: str,
+        lease_token: str,
+        now: int,
+    ) -> None:
+        cursor = conn.execute(
+            "UPDATE inbox SET status = 'done', finished_at = ?, lease_token = NULL, "
+            "error = NULL WHERE id = ? AND status = 'processing' AND lease_token = ?",
+            (now, inbox_id, lease_token),
+        )
+        if cursor.rowcount != 1:
+            raise LeaseLost("The worker lease was lost before the inbox was finished")
 
     def _prepare_definitions(
         self,

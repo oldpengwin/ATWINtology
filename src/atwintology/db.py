@@ -141,6 +141,28 @@ class Database:
                 raise StorageError("Could not commit the transaction") from exc
             self._local.depth = 0
 
+    @contextmanager
+    def read_transaction(self) -> Iterator[sqlite3.Connection]:
+        """Consistent read snapshot without taking the SQLite write lock."""
+        conn = self.connection()
+        depth = getattr(self._local, "depth", 0)
+        if depth:
+            yield conn
+            return
+        try:
+            conn.execute("BEGIN DEFERRED")
+        except sqlite3.Error as exc:
+            raise StorageError("Could not begin the read transaction") from exc
+        try:
+            yield conn
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            finally:
+                raise
+        else:
+            conn.execute("COMMIT")
+
     def _begin(self, conn: sqlite3.Connection) -> None:
         last: sqlite3.Error | None = None
         for attempt in range(BEGIN_RETRIES):

@@ -121,6 +121,12 @@ class BusyError(AtwintologyError):
     hint = "Retry the same request shortly."
 
 
+class LeaseLost(AtwintologyError):
+    code = "lease_lost"
+    status = 409
+    hint = "Another worker owns this item; do not write until it is reclaimed."
+
+
 class StorageError(AtwintologyError):
     code = "storage_error"
     status = 500

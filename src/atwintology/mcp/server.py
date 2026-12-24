@@ -64,7 +64,7 @@ class McpSession:
                     "ATWINtology API has a master token configured"
                 )
             return None
-        principal = self.runtime.service.authenticate(self.token)
+        principal = self.runtime.service.authenticate(self.token, touch=False)
         if principal is None:
             raise ToolError("unauthorized: the MCP credential is invalid or revoked")
         if (
@@ -387,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
                 hint="Pass the same bearer token or a scoped agent credential in ATWINTOLOGY_MCP_TOKEN.",
             )
         if mcp_token:
-            principal = runtime.service.authenticate(mcp_token)
+            principal = runtime.service.authenticate(mcp_token, touch=False)
             if principal is None:
                 raise AuthError(
                     "The MCP credential is invalid or revoked",

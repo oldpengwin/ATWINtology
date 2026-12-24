@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from atwintology import worker as worker_module
-from atwintology.errors import ProviderUnavailable
+from atwintology.errors import LeaseLost, ProviderUnavailable
 from atwintology.worker import MAX_WORKER_ATTEMPTS, LexiconWorker
 from conftest import make_runtime
 
@@ -64,15 +64,21 @@ try:
         raise AssertionError(
             f"expected two committed chunks before the boundary, got {first}, {second}"
         )
-    original_ingest = service.ingest
+    original_bump = service.db.bump_epoch
+    calls = [0]
 
-    def pause_inside_transaction(**kwargs):
-        result = original_ingest(**kwargs)
-        marker.write_text("ready", encoding="utf-8")
-        while True:
-            time.sleep(60)
+    def pause_inside_transaction():
+        calls[0] += 1
+        if calls[0] == 1:
+            marker.write_text("ready", encoding="utf-8")
+            while True:
+                time.sleep(60)
+        return original_bump()
 
-    service.ingest = pause_inside_transaction
+    # bump_epoch is called at the end of ingest's own transaction, after the
+    # observation, terms, senses and inbox finish are written but before
+    # commit. The kill therefore lands inside the ingest transaction.
+    service.db.bump_epoch = pause_inside_transaction
     worker.run_once()
     raise AssertionError("the child returned after arming the crash boundary")
 finally:
@@ -241,6 +247,33 @@ def test_stale_lease_token_cannot_finish_or_fail_a_recovered_item(runtime, monke
     assert stale_worker._finish(queued["id"], stale_token) is False
     assert _inbox_row(service, queued["id"])["status"] == "done"
     assert _observations(service, queued["id"]) == 1
+
+
+def test_stale_worker_cannot_commit_ingest_side_effects(runtime, monkeypatch):
+    service = runtime.service
+    queued = service.enqueue_ingest(owner="alice", text="The lantern is bright.")
+    clock = _worker_clock(monkeypatch)
+    worker_a = LexiconWorker(service, batch_size=1, lease_seconds=30)
+    rows_a, token_a = worker_a._claim()
+    assert len(rows_a) == 1 and token_a
+    clock.advance(31_000)
+    worker_b = LexiconWorker(service, batch_size=1, lease_seconds=30)
+    rows_b, token_b = worker_b._claim()
+    assert len(rows_b) == 1 and token_b
+    assert token_a != token_b
+    payload = json.loads(str(rows_a[0]["payload"]))
+    payload.pop("principal", None)
+    with pytest.raises(LeaseLost):
+        service.ingest(
+            **payload,
+            inbox_id=str(queued["id"]),
+            lease_token=token_a,
+        )
+    assert _observation_total(service) == 0
+    row = _inbox_row(service, queued["id"])
+    assert row["status"] == "processing"
+    assert row["lease_token"] == token_b
+    assert row["attempts"] == 2
 
 
 def test_lease_loss_is_bounded_by_max_attempts(runtime, monkeypatch):
