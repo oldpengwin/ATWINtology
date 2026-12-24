@@ -12,7 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from atwintology.db import CURRENT_SCHEMA, Database
+from atwintology.db import (
+    CURRENT_SCHEMA,
+    Database,
+    backup_manifest_path,
+    write_backup_manifest,
+)
 from atwintology.errors import StorageError
 from conftest import make_runtime
 
@@ -305,6 +310,7 @@ def test_corrupt_snapshot_copy_is_rejected_while_the_valid_backup_restores(tmp_p
 
     corrupt_copy = tmp_path / "corrupt-copy.db"
     shutil.copyfile(backup, corrupt_copy)
+    shutil.copyfile(backup_manifest_path(backup), backup_manifest_path(corrupt_copy))
     raw = bytearray(corrupt_copy.read_bytes())
     page_size = int.from_bytes(raw[16:18], "big")
     if page_size == 1:
@@ -343,3 +349,59 @@ def test_corrupt_snapshot_copy_is_rejected_while_the_valid_backup_restores(tmp_p
         assert observations[0]["text"] == "The lantern keeps its provenance."
     finally:
         restored.close()
+
+
+def _backup_with_observation(tmp_path):
+    source_home = tmp_path / "content-source"
+    runtime = make_runtime(source_home)
+    try:
+        runtime.service.create_owner("alice")
+        runtime.service.ingest(owner="alice", text="The lantern keeps its provenance.")
+        backup = runtime.service.db.backup(tmp_path / "content-backup.db")
+    finally:
+        runtime.close()
+    return backup
+
+
+def test_backup_content_bitflip_is_rejected_even_when_integrity_check_passes(tmp_path):
+    drill = _load_drill()
+    backup = _backup_with_observation(tmp_path)
+    corrupt = tmp_path / "content-bitflip.db"
+    raw = bytearray(backup.read_bytes())
+    needle = b"The lantern keeps its provenance."
+    position = bytes(raw).find(needle)
+    assert position >= 0
+    raw[position] ^= 0x20
+    corrupt.write_bytes(raw)
+    shutil.copyfile(backup_manifest_path(backup), backup_manifest_path(corrupt))
+    integrity = sqlite3.connect(corrupt).execute("PRAGMA integrity_check").fetchone()[0]
+    assert integrity == "ok"
+    with pytest.raises(drill.BackupDrillError):
+        drill.validate_backup(corrupt)
+
+
+def test_backup_missing_required_table_is_rejected(tmp_path):
+    drill = _load_drill()
+    backup = _backup_with_observation(tmp_path)
+    missing = tmp_path / "missing-table.db"
+    shutil.copyfile(backup, missing)
+    conn = sqlite3.connect(missing)
+    try:
+        conn.execute("DROP TABLE language_events")
+        conn.commit()
+    finally:
+        conn.close()
+    write_backup_manifest(missing, user_version=CURRENT_SCHEMA)
+    with pytest.raises(drill.BackupDrillError):
+        drill.validate_backup(missing)
+
+
+def test_restore_rejects_a_stale_wal_sidecar_in_the_target_home(tmp_path):
+    drill = _load_drill()
+    backup = _backup_with_observation(tmp_path)
+    home = tmp_path / "sidecar-restore"
+    home.mkdir()
+    (home / "lexicon.db-wal").write_bytes(b"stale wal frames")
+    with pytest.raises(drill.BackupDrillError):
+        drill.restore_backup(backup, home)
+    assert not (home / "lexicon.db").exists()
