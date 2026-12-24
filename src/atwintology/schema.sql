@@ -1,4 +1,4 @@
--- ATWINtology local store, schema version 6.
+-- ATWINtology local store, schema version 7.
 -- All timestamps are UTC epoch milliseconds unless a column is explicitly a
 -- compact YYYYMMDDHHMM minute string.
 
@@ -311,6 +311,9 @@ CREATE TABLE language_events (
 CREATE INDEX idx_language_events_owner
     ON language_events (owner_id, seq);
 
+CREATE INDEX idx_language_events_term_time
+    ON language_events (owner_id, term_id, created_at);
+
 -- Directed, typed language acts between agents. An act is grounded in a
 -- term/sense, recorded in the language feed, and never a free-form chat channel.
 CREATE TABLE language_acts (
@@ -383,6 +386,21 @@ CREATE INDEX idx_approvals_sense
 
 CREATE INDEX idx_approvals_owner
     ON sense_approvals (owner_id, created_at DESC);
+
+-- A term-level cooldown after repeated agent revisions/challenges. The lock is
+-- shared by all lanes because the same word has a different term id per lane.
+CREATE TABLE term_contentions (
+    owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    term_norm TEXT NOT NULL,
+    locked_until INTEGER,
+    incident_count INTEGER NOT NULL DEFAULT 0,
+    last_incident_at INTEGER,
+    last_cleared_at INTEGER,
+    last_actor_kind TEXT,
+    last_actor_model TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (owner_id, term_norm)
+) WITHOUT ROWID;
 
 -- A continuation checkpoint for an agent handoff. The state is stored whole or
 -- refused; it is never silently truncated. The language cursor names the feed

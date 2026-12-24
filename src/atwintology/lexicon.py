@@ -30,6 +30,7 @@ from .errors import (
     SemanticUnavailable,
     StorageBusy,
     StorageError,
+    TermContention,
     ValidationError,
     ValidationFailedError,
 )
@@ -314,7 +315,7 @@ def _cosine(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.dot(a, b) / denominator)
 
 
-def _chunks(values: Sequence[str], size: int = 400) -> Iterable[Sequence[str]]:
+def _chunks(values: Sequence[Any], size: int = 400) -> Iterable[Sequence[Any]]:
     for start in range(0, len(values), size):
         yield values[start:start + size]
 
@@ -1120,6 +1121,16 @@ class LexiconService:
                 ).fetchone()
                 if reply_row is None:
                     raise ValidationError("reply_to does not name an act in this owner")
+            self._guard_term_contention(
+                conn,
+                owner_id,
+                norm,
+                actor_kind=from_kind,
+                actor_model=from_model,
+                principal=principal,
+                now=now,
+                can_lock=not _validate_only,
+            )
             if _validate_only:
                 return {
                     "id": None,
@@ -1198,6 +1209,29 @@ class LexiconService:
             row = conn.execute(
                 "SELECT * FROM language_acts WHERE id = ?", (act_id,)
             ).fetchone()
+            if from_kind == "agent" and kind != "challenge":
+                if self._is_lead_actor(
+                    owner_id, from_kind, from_model, principal
+                ):
+                    self._record_term_contention(
+                        conn,
+                        owner_id,
+                        norm,
+                        actor_kind=from_kind,
+                        actor_model=from_model,
+                        principal=principal,
+                        now=now,
+                    )
+            else:
+                self._record_term_contention(
+                    conn,
+                    owner_id,
+                    norm,
+                    actor_kind=from_kind,
+                    actor_model=from_model,
+                    principal=principal,
+                    now=now,
+                )
             self.db.bump_epoch()
         return {
             "id": act_id,
@@ -1250,7 +1284,7 @@ class LexiconService:
                 exc=exc,
                 current_cursor=exc.latest_cursor,
             )
-        except (ValidationError, NotFoundError, ForbiddenError) as exc:
+        except (ValidationError, NotFoundError, ForbiddenError, TermContention) as exc:
             return self._language_validation_failure(
                 owner=owner,
                 actor=actor,
@@ -1291,6 +1325,294 @@ class LexiconService:
             },
             "existing_act": None,
         }
+
+    def _lead_model_for_owner(self, owner_id: str) -> str:
+        key = f"lead_model:{owner_id}"
+        value = self.db.meta_get(key)
+        if value is not None:
+            return str(value).strip()
+        return str(self.config.lead_model or "").strip()
+
+    def set_lead_model(
+        self,
+        *,
+        owner: Any,
+        model: Any = None,
+        principal: Principal | None = None,
+    ) -> dict[str, Any]:
+        """Set the owner's tie-breaker lane; empty/None clears it."""
+        owner_id = _validate_owner(owner)
+        if principal is not None and principal.kind == "agent":
+            raise ForbiddenError("An agent credential cannot set the lead lane")
+        if principal is not None and not principal.is_master and principal.owner_id != owner_id:
+            raise ForbiddenError("This credential belongs to another owner")
+        model_value = str(model or "").strip()
+        if model_value:
+            model_value = _validate_model(model_value)
+        with self.db.transaction():
+            conn = self.db.connection()
+            self._ensure_owner(conn, owner_id, None)
+            self.db.meta_set(f"lead_model:{owner_id}", model_value)
+            self.db.bump_epoch()
+        return {"owner_id": owner_id, "lead_model": model_value or None}
+
+    def lead_model(self, owner: Any) -> dict[str, Any]:
+        owner_id = _validate_owner(owner)
+        value = self._lead_model_for_owner(owner_id)
+        return {"owner_id": owner_id, "lead_model": value or None}
+
+    def _is_lead_actor(
+        self,
+        owner_id: str,
+        actor_kind: str,
+        actor_model: str | None,
+        principal: Principal | None,
+    ) -> bool:
+        if actor_kind != "agent":
+            return True
+        if principal is not None and (principal.is_master or principal.kind == "human"):
+            return True
+        lead = self._lead_model_for_owner(owner_id)
+        model = (
+            principal.model
+            if principal is not None and principal.kind == "agent" and principal.model
+            else actor_model
+        )
+        return bool(lead and model and str(model) == lead)
+
+    def _term_ids_for_norm(
+        self, conn: sqlite3.Connection, owner_id: str, norm: str
+    ) -> list[int]:
+        rows = conn.execute(
+            "SELECT t.id FROM terms t JOIN lexicons l ON l.id = t.lexicon_id "
+            "WHERE l.owner_id = ? AND t.norm = ?",
+            (owner_id, norm),
+        ).fetchall()
+        return [int(row["id"]) for row in rows]
+
+    def _recent_contention(
+        self,
+        conn: sqlite3.Connection,
+        owner_id: str,
+        norm: str,
+        now: int,
+        last_cleared: int,
+    ) -> tuple[int, int]:
+        term_ids = self._term_ids_for_norm(conn, owner_id, norm)
+        if not term_ids:
+            return 0, 0
+        cutoff = max(now - self.config.contention_window * 1000, int(last_cleared or 0))
+        count = 0
+        actors: set[str] = set()
+        for chunk in _chunks(term_ids, 400):
+            marks = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                "SELECT actor_kind, actor_model, actor_credential_id "
+                "FROM language_events WHERE owner_id = ? AND term_id IN (" + marks + ") "
+                "AND created_at > ? AND created_at >= ? "
+                "AND kind IN ('sense.created', 'sense.revised', 'act.challenge') "
+                "AND actor_kind = 'agent'",
+                (owner_id, *chunk, cutoff, cutoff),
+            ).fetchall()
+            count += len(rows)
+            for row in rows:
+                actors.add(
+                    str(row["actor_credential_id"])
+                    if row["actor_credential_id"] is not None
+                    else (
+                        str(row["actor_model"])
+                        if row["actor_model"] is not None
+                        else "open"
+                    )
+                )
+        return count, len(actors)
+
+    def _contention_row(
+        self, conn: sqlite3.Connection, owner_id: str, norm: str
+    ) -> sqlite3.Row | None:
+        return conn.execute(
+            "SELECT * FROM term_contentions WHERE owner_id = ? AND term_norm = ?",
+            (owner_id, norm),
+        ).fetchone()
+
+    def _set_term_contention_lock(
+        self,
+        conn: sqlite3.Connection,
+        owner_id: str,
+        norm: str,
+        actor_kind: str,
+        actor_model: str | None,
+        now: int,
+    ) -> int:
+        row = self._contention_row(conn, owner_id, norm)
+        incidents = int(row["incident_count"]) if row is not None else 0
+        previous_incident = (
+            int(row["last_incident_at"])
+            if row is not None and row["last_incident_at"] is not None
+            else None
+        )
+        reset_after = self.config.contention_window * 1000 * 4
+        if previous_incident is None or now - previous_incident > reset_after:
+            incidents = 0
+        incidents += 1
+        base = self.config.contention_cooldown * 1000
+        cooldown = min(base * (2 ** min(incidents - 1, 8)), 86_400_000)
+        locked_until = now + cooldown
+        last_cleared = (
+            row["last_cleared_at"]
+            if row is not None and row["last_cleared_at"] is not None
+            else None
+        )
+        if row is None:
+            conn.execute(
+                "INSERT INTO term_contentions "
+                "(owner_id, term_norm, locked_until, incident_count, last_incident_at, "
+                "last_cleared_at, last_actor_kind, last_actor_model, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    owner_id,
+                    norm,
+                    locked_until,
+                    incidents,
+                    now,
+                    last_cleared,
+                    actor_kind,
+                    actor_model,
+                    now,
+                ),
+            )
+        else:
+            conn.execute(
+                "UPDATE term_contentions SET locked_until = ?, incident_count = ?, "
+                "last_incident_at = ?, last_actor_kind = ?, last_actor_model = ?, "
+                "updated_at = ? WHERE owner_id = ? AND term_norm = ?",
+                (
+                    locked_until,
+                    incidents,
+                    now,
+                    actor_kind,
+                    actor_model,
+                    now,
+                    owner_id,
+                    norm,
+                ),
+            )
+        return locked_until
+
+    def _clear_term_contention(
+        self,
+        conn: sqlite3.Connection,
+        owner_id: str,
+        norm: str,
+        actor_kind: str,
+        actor_model: str | None,
+        now: int,
+    ) -> None:
+        row = self._contention_row(conn, owner_id, norm)
+        if row is None:
+            conn.execute(
+                "INSERT INTO term_contentions "
+                "(owner_id, term_norm, locked_until, incident_count, last_incident_at, "
+                "last_cleared_at, last_actor_kind, last_actor_model, updated_at) "
+                "VALUES (?, ?, NULL, 0, NULL, ?, ?, ?, ?)",
+                (owner_id, norm, now, actor_kind, actor_model, now),
+            )
+        else:
+            conn.execute(
+                "UPDATE term_contentions SET locked_until = NULL, incident_count = 0, "
+                "last_incident_at = NULL, last_cleared_at = ?, last_actor_kind = ?, "
+                "last_actor_model = ?, updated_at = ? WHERE owner_id = ? AND term_norm = ?",
+                (
+                    now,
+                    actor_kind,
+                    actor_model,
+                    now,
+                    owner_id,
+                    norm,
+                ),
+            )
+
+    def _guard_term_contention(
+        self,
+        conn: sqlite3.Connection,
+        owner_id: str,
+        norm: str,
+        *,
+        actor_kind: str,
+        actor_model: str | None,
+        principal: Principal | None,
+        now: int,
+        can_lock: bool = True,
+    ) -> None:
+        if self.config.contention_threshold <= 0:
+            return
+        if actor_kind != "agent" or self._is_lead_actor(
+            owner_id, actor_kind, actor_model, principal
+        ):
+            return
+        lead = self._lead_model_for_owner(owner_id) or None
+        row = self._contention_row(conn, owner_id, norm)
+        if row is not None and row["locked_until"] is not None:
+            locked_until = int(row["locked_until"])
+            if locked_until > now:
+                raise TermContention(
+                    term=norm,
+                    retry_after_seconds=(locked_until - now + 999) // 1000,
+                    locked_until=locked_until,
+                    lead_model=lead,
+                )
+            return
+        if row is not None:
+            return
+        count, actors = self._recent_contention(conn, owner_id, norm, now, 0)
+        if count < self.config.contention_threshold or actors < 2:
+            return
+        if can_lock:
+            locked_until = self._set_term_contention_lock(
+                conn, owner_id, norm, actor_kind, actor_model, now
+            )
+        else:
+            locked_until = now + self.config.contention_cooldown * 1000
+        raise TermContention(
+            term=norm,
+            retry_after_seconds=(locked_until - now + 999) // 1000,
+            locked_until=locked_until,
+            lead_model=lead,
+        )
+
+    def _record_term_contention(
+        self,
+        conn: sqlite3.Connection,
+        owner_id: str,
+        norm: str,
+        *,
+        actor_kind: str,
+        actor_model: str | None,
+        principal: Principal | None,
+        now: int,
+    ) -> None:
+        if self.config.contention_threshold <= 0:
+            return
+        if actor_kind != "agent" or self._is_lead_actor(
+            owner_id, actor_kind, actor_model, principal
+        ):
+            self._clear_term_contention(
+                conn, owner_id, norm, actor_kind, actor_model, now
+            )
+            return
+        row = self._contention_row(conn, owner_id, norm)
+        last_cleared = (
+            int(row["last_cleared_at"])
+            if row is not None and row["last_cleared_at"] is not None
+            else 0
+        )
+        count, actors = self._recent_contention(
+            conn, owner_id, norm, now, last_cleared
+        )
+        if count >= self.config.contention_threshold and actors >= 2:
+            self._set_term_contention_lock(
+                conn, owner_id, norm, actor_kind, actor_model, now
+            )
 
     def create_handoff(
         self,
@@ -1490,6 +1812,15 @@ class LexiconService:
                     "latest_cursor": exc.latest_cursor,
                     "max_lag": exc.max_lag,
                     "client_id": exc.client_id,
+                }
+            )
+        if isinstance(exc, TermContention):
+            issue.update(
+                {
+                    "term": exc.term,
+                    "retry_after_seconds": exc.retry_after_seconds,
+                    "locked_until": exc.locked_until,
+                    "lead_model": exc.lead_model,
                 }
             )
         return {
@@ -2488,6 +2819,17 @@ class LexiconService:
             changed_senses: set[int] = set()
             for definition, vector in zip(prepared, definition_vectors):
                 term_id = term_ids[definition.term_norm]
+                if definition.term_norm in term_ids:
+                    self._guard_term_contention(
+                        conn,
+                        owner_id,
+                        definition.term_norm,
+                        actor_kind=kind,
+                        actor_model=model_value,
+                        principal=principal,
+                        now=now,
+                    )
+                before_changed = set(changed_senses)
                 self._apply_definition(
                     conn,
                     term_id=term_id,
@@ -2499,6 +2841,16 @@ class LexiconService:
                     now=now,
                     changed=changed_senses,
                 )
+                if changed_senses != before_changed:
+                    self._record_term_contention(
+                        conn,
+                        owner_id,
+                        definition.term_norm,
+                        actor_kind=kind,
+                        actor_model=model_value,
+                        principal=principal,
+                        now=now,
+                    )
             for (occurrence, _), vector in zip(provisional, provisional_vectors):
                 provisional_term_id = term_ids.get(occurrence.norm)
                 if provisional_term_id is None:
@@ -3492,6 +3844,8 @@ class LexiconService:
         ).fetchone()
         if owner_row is None:
             return
+        owner_id = str(owner_row["owner_id"])
+        self._expire_stale_clarifications(conn, owner_id, now, limit=50)
         open_row = conn.execute(
             "SELECT COUNT(*) AS n FROM clarifications WHERE status = 'open' AND owner_id = ?",
             (str(owner_row["owner_id"]),),
@@ -3708,6 +4062,15 @@ class LexiconService:
                 note=note_value,
             )
             changed: set[int] = set()
+            self._guard_term_contention(
+                conn,
+                owner_id,
+                norm,
+                actor_kind=scope_value,
+                actor_model=model_value,
+                principal=principal,
+                now=now,
+            )
             sense_id = self._apply_definition(
                 conn,
                 term_id=term_id,
@@ -3720,6 +4083,15 @@ class LexiconService:
                 changed=changed,
                 mode=mode_value,
                 sense_id=sense_id,
+            )
+            self._record_term_contention(
+                conn,
+                owner_id,
+                norm,
+                actor_kind=scope_value,
+                actor_model=model_value,
+                principal=principal,
+                now=now,
             )
             if changed:
                 self._create_clarifications(conn, lexicon_id, changed, now, [])
@@ -4071,6 +4443,88 @@ class LexiconService:
 
     # -- clarification ----------------------------------------------------------
 
+    def _expire_stale_clarifications(
+        self,
+        conn: sqlite3.Connection,
+        owner_id: str,
+        now: int,
+        limit: int = 50,
+    ) -> int:
+        if (
+            self.config.governance != "current"
+            or self.config.clarify_auto_expire_days <= 0
+        ):
+            return 0
+        days = self.config.clarify_auto_expire_days
+        cutoff = now - days * 86_400_000
+        rows = conn.execute(
+            "SELECT id, lexicon_id, a_sense_id, b_sense_id FROM clarifications "
+            "WHERE owner_id = ? AND status = 'open' AND created_at <= ? "
+            "ORDER BY created_at ASC, id ASC LIMIT ?",
+            (owner_id, cutoff, max(1, min(int(limit), 200))),
+        ).fetchall()
+        for row in rows:
+            note = (
+                f"Auto-expired after {days} days in current mode; no human answer "
+                "was recorded."
+            )
+            conn.execute(
+                "UPDATE clarifications SET status = 'dismissed', note = ?, resolved_at = ? "
+                "WHERE id = ?",
+                (note, now, int(row["id"])),
+            )
+            self._emit_language_event(
+                conn,
+                str(row["lexicon_id"]),
+                "clarification.dismissed",
+                payload={
+                    "clarification_id": int(row["id"]),
+                    "a_sense_id": int(row["a_sense_id"]),
+                    "b_sense_id": int(row["b_sense_id"]),
+                    "note": note,
+                    "auto_expired": True,
+                },
+                now=now,
+                actor_kind="system",
+                actor_model="current-mode",
+                actor_credential_id="policy:clarify-auto-expire",
+            )
+        return len(rows)
+
+    def expire_clarifications(
+        self,
+        owner: Any,
+        *,
+        principal: Principal | None = None,
+        limit: int = 50,
+        now: int | None = None,
+    ) -> dict[str, Any]:
+        owner_id = _validate_owner(owner)
+        if principal is not None and not principal.is_master and principal.owner_id != owner_id:
+            raise ForbiddenError("This credential belongs to another owner")
+        if (
+            self.config.governance != "current"
+            or self.config.clarify_auto_expire_days <= 0
+        ):
+            return {
+                "owner_id": owner_id,
+                "expired": 0,
+                "days": self.config.clarify_auto_expire_days,
+            }
+        current = self._clock() if now is None else int(now)
+        with self.db.transaction():
+            conn = self.db.connection()
+            expired = self._expire_stale_clarifications(
+                conn, owner_id, current, limit=limit
+            )
+            if expired:
+                self.db.bump_epoch()
+        return {
+            "owner_id": owner_id,
+            "expired": expired,
+            "days": self.config.clarify_auto_expire_days,
+        }
+
     def list_clarifications(
         self,
         owner: Any,
@@ -4085,6 +4539,8 @@ class LexiconService:
         status_value = str(status or "open").lower()
         if status_value not in {"open", "resolved", "dismissed", "all"}:
             raise ValidationError("status must be open, resolved, dismissed, or all")
+        if status_value in {"open", "all"}:
+            self.expire_clarifications(owner, principal=principal, limit=50)
         limit = max(1, min(int(limit), 200))
         clauses = ["c.owner_id = ?"]
         params: list[Any] = [owner_id]
@@ -4129,9 +4585,8 @@ class LexiconService:
         resolution: str,
         note: Any = None,
         principal: Principal | None = None,
+        client_id: Any = None,
     ) -> dict[str, Any]:
-        if principal is not None and principal.kind == "agent":
-            raise ForbiddenError("An agent credential cannot resolve a human distinction")
         resolution_value = str(resolution or "").lower()
         if resolution_value not in {"same", "different", "dismiss"}:
             raise ValidationError("resolution must be same, different, or dismiss")
@@ -4140,16 +4595,54 @@ class LexiconService:
         with self.db.transaction():
             conn = self.db.connection()
             row = conn.execute(
-                "SELECT c.id, c.owner_id, c.lexicon_id, c.status, c.a_sense_id, c.b_sense_id "
-                "FROM clarifications c WHERE c.id = ?",
+                "SELECT c.id, c.owner_id, c.lexicon_id, c.status, c.a_sense_id, c.b_sense_id, "
+                "sa.definition_vector AS a_vector, sb.definition_vector AS b_vector "
+                "FROM clarifications c JOIN senses sa ON sa.id = c.a_sense_id "
+                "JOIN senses sb ON sb.id = c.b_sense_id WHERE c.id = ?",
                 (clarification_id,),
             ).fetchone()
             if row is None:
                 raise NotFoundError("Clarification not found")
-            if principal is not None and principal.kind == "human" and principal.owner_id != str(row["owner_id"]):
+            if (
+                principal is not None
+                and not principal.is_master
+                and principal.owner_id != str(row["owner_id"])
+            ):
                 raise ForbiddenError("This credential belongs to another owner")
             if str(row["status"]) != "open":
                 raise ConflictError("Clarification is already resolved")
+            if principal is not None and principal.kind == "agent":
+                if self.config.governance != "current":
+                    raise ForbiddenError(
+                        "An agent credential cannot resolve a distinction in steward mode"
+                    )
+                if resolution_value not in {"same", "dismiss"}:
+                    raise ForbiddenError(
+                        "An agent credential may resolve a distinction as same or dismiss"
+                    )
+                self.require_agent_sync(
+                    owner=str(row["owner_id"]),
+                    principal=principal,
+                    client_id=client_id,
+                )
+                a_vector = row["a_vector"]
+                b_vector = row["b_vector"]
+                similarity = (
+                    _cosine(
+                        np.frombuffer(a_vector, dtype=np.float32),
+                        np.frombuffer(b_vector, dtype=np.float32),
+                    )
+                    if a_vector is not None and b_vector is not None
+                    else 0.0
+                )
+                if similarity < self.config.clarify_agent_min:
+                    raise ForbiddenError(
+                        "An agent credential can resolve only a high-similarity distinction",
+                        hint=(
+                            f"Similarity {similarity:.3f} is below "
+                            f"{self.config.clarify_agent_min:.3f}; ask a human."
+                        ),
+                    )
             actor_kind = (
                 str(principal.kind) if principal is not None else "human"
             )

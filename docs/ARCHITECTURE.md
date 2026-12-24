@@ -35,7 +35,7 @@ translation maps one lexicon's concepts into another lexicon's nearest senses.
 ## Layers
 
 ```text
-CLI / HTTP API / browser / MCP stdio
+CLI / HTTP API / browser / MCP stdio / hook entry points
             |                         |
             |                    durable inbox
             |                         |
@@ -50,7 +50,7 @@ CLI / HTTP API / browser / MCP stdio
                  LexiconStore + VectorIndex + FTS5 + ModelGateway
                          |
                      SQLite WAL
-                    (one file, atomic)
+                (one file per workspace, atomic)
 ```
 
 | Module | Responsibility |
@@ -71,6 +71,9 @@ CLI / HTTP API / browser / MCP stdio
 | `api.py` | local HTTP contract, auth, CSRF, static UI |
 | `web/` | zero-build browser client |
 | `taxonomy.py` | owner classes, parent links, sense assignments, taxonomy feed events, grid overlay |
+| `workspace.py` | branch/worktree store snapshots, base manifests, definition-level merge into main |
+| `harvest.py` | bounded, idempotent git/transcript/text extraction into an agent lane |
+| `hooks.py` | Claude Code pre-turn delta and Stop harvest entry points |
 | `mcp/` | stdio MCP attachment: one owner/lane, per-call auth, shared services; read-only default, explicit agent-lane write mode with the same sync gate |
 
 ## Core data model
@@ -99,14 +102,22 @@ that produces the timestamp token and all trend queries.
 `clarifications` hold a question about two nearly identical senses. Their
 answer becomes a `sense_relation`: `equivalent` or `contrast` with a note. The
 relation is used by translation, and a later definition revision can reopen the
-question.
+question. Current mode also has a bounded policy: open questions older than the
+configured window are auto-dismissed on the next queue/resume read, and an agent
+may answer a high-similarity pair as `same` or `dismiss`; `different` and steward
+mode remain human decisions. The policy emits the same clarification events and
+uses `system`/`agent` actors, so it is inspectable rather than silent.
 
 `language_events`, `language_acts`, and `agent_cursors` are the agent language
 mesh: an append-only owner-scoped semantic delta, typed grounded acts between
 agents, and per-credential/client read cursors. The event row is written in the
 same transaction as the sense change, clarification, relation, approval, or act
 it describes. The strict gate uses the acknowledged cursor to refuse an agent
-write that is too far behind.
+write that is too far behind. `term_contentions` adds a per-owner/per-word
+cooldown after repeated agent revisions or challenges; it is shared across lanes
+and can be cleared by the owner's lead lane or a human. The guard is a cooldown,
+not a consensus vote: the cooldown makes the loop expensive and hands the tie to
+the configured lead, while normal current-mode writes remain immediate.
 
 `taxonomy_classes` and `sense_classes` hold owner-scoped classes, parent links
 and sense assignments. The taxonomy is shared across lanes and read by both the
@@ -114,6 +125,16 @@ grid overlay and the optional semantic graph. `handoffs` holds a complete JSON
 continuation checkpoint for the next agent, its canonical digest and the feed
 cursor after the handoff event. A handoff is stored whole or refused above 65,536
 bytes.
+
+`workspaces` are not a table. A non-main `ATWINTOLOGY_WORKSPACE` selects a
+second store under `<home>/workspaces/<slug>/`, and `build_runtime` seeds it from
+the main store with the SQLite backup API on first use. The sidecar `base.json`
+holds the snapshot's maximum revision/sense/term ids. `workspace.py` reads that
+manifest and merges branch definition revisions into main; observations,
+approval history and taxonomy are deliberately not transplanted. The branch and
+main can be open at once because they are separate SQLite files, not two writers
+on one file. A merge uses the target service's normal `define` path with a
+master principal, so the target's embedding space and invariants still apply.
 
 `inbox` holds async agent writes until `LexiconWorker` claims them. A claim
 commits a lease token, status, and availability before any model call; the worker

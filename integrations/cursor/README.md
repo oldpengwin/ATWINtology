@@ -1,4 +1,4 @@
-﻿# Cursor setup
+# Cursor setup
 
 Cursor can run ATWINtology as a stdio MCP server. No ATWINtology HTTP server is
 required.
@@ -19,3 +19,9 @@ required.
 `--write` exposes the write tools. Without it the server is read-only.
 `--scope agent --model cursor-agent` fixes the writable lane; the service rejects
 a write from an agent credential into another lane or model.
+
+The config includes `--detect-workspace`, so each git branch uses its own store
+seeded from `main`; merge a branch with
+`atwintology workspace merge --from <branch> --owner alice`. The rule also covers
+`atwin_clarifications` / `atwin_resolve` (current mode, high-similarity pairs
+only) and the `term_contention` cooldown.

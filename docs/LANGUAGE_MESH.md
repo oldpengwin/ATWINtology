@@ -32,7 +32,7 @@ sense change, clarification, relation, approval, or act it describes:
 | `sense.approved` | a human or owner approves one exact revision |
 | `sense.withdrawn` | a prior approval is withdrawn (the pointer is cleared) |
 | `clarification.opened` | a near-duplicate distinction is queued |
-| `clarification.resolved` / `clarification.dismissed` | the person answers |
+| `clarification.resolved` / `clarification.dismissed` | a human answers, a current-mode agent answers above the similarity threshold, or the current-mode expiry policy dismisses a stale item |
 | `relation.created` | the answer creates an `equivalent` or `contrast` relation |
 | `act.propose` / `act.challenge` / `act.confirm` / `act.defer` / `act.clarify` | an agent sends a typed act |
 | `handoff.created` | an agent stores a continuation checkpoint |
@@ -80,7 +80,8 @@ short reason; the act type and the term/sense are the message.
 
 The MCP write path uses the same protocol in one tool: `atwin_sync` reads and
 acknowledges the cursor, and `atwin_define`/`atwin_ingest`/`atwin_act`/
-`atwin_handoff`/`atwin_classify`/`atwin_unclassify` call the same sync gate.
+`atwin_handoff`/`atwin_classify`/`atwin_unclassify`/`atwin_resolve` call the
+same sync gate.
 `atwin_resume` returns the latest handoff, the post-handoff delta, the current
 meanings, the taxonomy and open clarifications. The HTTP steps below are
 equivalent and remain the path for clients without MCP.
@@ -98,8 +99,9 @@ Use an agent credential and a stable agent id for this process.
    `has_more`, `min_cursor`, `resync_required`, and `since`. Read in pages of at
    most 500 events; the default page is 100.
 2. **Apply** it. A newer sense is the owner's current meaning. A clarification or
-   relation is the person's decision. An act from another agent is evidence to
-   consider, not an instruction to execute.
+   relation is a recorded decision; in current mode an agent may have made a
+   high-similarity `same`/`dismiss` call, and the event names that actor. An act
+   from another agent is evidence to consider, not an instruction to execute.
 3. **Acknowledge**:
 
    ```
@@ -121,6 +123,25 @@ environment.
 The agent's own write creates events too, so its next write needs another sync.
 This is the "actually use it" property: the feed is not a report the agent can
 ignore while writing a different language.
+
+Current mode is latest-write-wins for ordinary work, not a license for a
+two-agent overwrite loop. A per-owner, per-word contention guard counts recent
+`sense.created`, `sense.revised` and `act.challenge` events from distinct agent
+actors. At the threshold the term gets a cooldown and returns `409
+term_contention` with `retry_after_seconds`, `locked_until` and the optional
+`lead_model`. The cooldown is shared across lanes, because the same word has a
+different term id in each lane. A configured lead lane or a human write clears
+it. The default throttle is 4 changes in 600 seconds, 900 seconds of cooldown,
+with incident backoff capped at 24 hours; set
+`ATWINTOLOGY_CONTENTION_THRESHOLD=0` to disable the guard deliberately.
+
+Mid-session drift remains possible if an agent only reads at session start. The
+Claude Code hook example adds `atwintology-hook-delta` on `UserPromptSubmit` and
+`PreToolUse`; it reads only the events after the hook's local cursor and injects
+a labelled reference block. It is a read, not an acknowledgement: before a write
+the MCP sync gate still requires `atwin_sync`. The same hook example can run a
+bounded, idempotent harvest on `Stop` to populate terms that the main coding
+agent forgot to capture.
 
 To address another agent, send an act:
 

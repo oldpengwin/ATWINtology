@@ -104,6 +104,7 @@ def test_server_exposes_read_only_tools_with_owner_and_lane_instructions(runtime
         "atwin_resume",
         "atwin_updates",
         "atwin_taxonomy",
+        "atwin_clarifications",
         "atwin_describe",
         "atwin_validate_ontology",
         "atwin_sparql",
@@ -114,6 +115,7 @@ def test_server_exposes_read_only_tools_with_owner_and_lane_instructions(runtime
         assert tool.annotations.destructive_hint is False
     instructions = server.instructions or ""
     assert "read-only" in instructions
+    assert "atwin_clarifications" in instructions
     assert "owner 'alice'" in instructions
     assert "collated" in instructions
     assert set(by_name).isdisjoint(
@@ -126,6 +128,7 @@ def test_server_exposes_read_only_tools_with_owner_and_lane_instructions(runtime
             "atwin_handoff",
             "atwin_classify",
             "atwin_unclassify",
+            "atwin_resolve",
             "atwin_token",
             "atwin_credential",
         }

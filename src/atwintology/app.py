@@ -28,6 +28,9 @@ class Runtime:
 
 def build_runtime(config: Config | None = None) -> Runtime:
     resolved = config or load_config()
+    from .workspace import prepare_workspace
+
+    prepare_workspace(resolved)
     service = LexiconService(resolved)
     retrieval = RetrievalService(service)
     taxonomy = TaxonomyService(service, retrieval)

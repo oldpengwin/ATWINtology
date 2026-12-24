@@ -5,7 +5,37 @@
         "hooks": [
           {
             "type": "command",
-            "command": "atwintology resume --owner alice --scope collated --context --term-limit 200"
+            "command": "atwintology resume --owner alice --scope collated --context --term-limit 200 --detect-workspace"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "atwintology-hook-delta --owner alice"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "atwintology-hook-delta --owner alice"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "atwintology-hook-harvest --owner alice --model claude-sonnet"
           }
         ]
       }

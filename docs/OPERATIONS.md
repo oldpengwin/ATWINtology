@@ -5,6 +5,34 @@
 service works with `ATWINTOLOGY_SEMANTICS=off` and without the `semantics` extra;
 approval requires the layer.
 
+## Autonomy guards and workspaces
+
+- `ATWINTOLOGY_CONTENTION_THRESHOLD` (default 4), `ATWINTOLOGY_CONTENTION_WINDOW`
+  (seconds, default 600) and `ATWINTOLOGY_CONTENTION_COOLDOWN` (seconds, default
+  900) govern the term cooldown. `ATWINTOLOGY_LEAD_MODEL` is the global default
+  lead lane; `atwintology lead --owner <owner> --model <model>` is the per-owner
+  override. A human write or lead write clears the cooldown. The guard is shared
+  across all lanes of an owner and across the whole word, not one sense.
+- `ATWINTOLOGY_CLARIFY_AUTO_EXPIRE_DAYS` (default 14; `0` disables) controls
+  current-mode stale-question expiry. `ATWINTOLOGY_CLARIFY_AGENT_MIN` (default
+  0.97) is the threshold for agent `same`/`dismiss` resolution. Both are read
+  when the queue or a resume runs.
+- `ATWINTOLOGY_WORKSPACE` selects a branch/worktree store, or
+  `atwintology-mcp --detect-workspace` / the hook entry points detect the git
+  branch. `ATWINTOLOGY_DB` is a single explicit store and cannot be combined with
+  a non-main workspace; set one or the other, not both. `atwintology workspace list` shows stores. A new branch store is a
+  snapshot of main, including a `base.json` manifest. Merge with
+  `atwintology workspace merge --from <branch> --owner <owner> --strategy skip`;
+  `skip` is the safe default. Back up each workspace database separately: the
+  normal backup command copies one store, not the whole `workspaces` tree.
+- The Claude Code hook examples (`atwintology-hook-delta`,
+  `atwintology-hook-harvest`) use the same home/workspace as the MCP process.
+  `ATWIN_HOOK_STATE_DIR` relocates their cursors and logs. A failed hook reports
+  a one-line stderr warning and does not block the coding turn.
+- `atwintology doctor` reports the selected workspace, the effective lead lane
+  for `--owner` (default `me`), contention policy, clarification policy and the
+  semantic layer state.
+
 ## Backup drill
 
 Take a backup with the SQLite online backup API:

@@ -104,8 +104,8 @@ must match it; the workflow fails before creating a release when it does not.
 
 ```sh
 # after the release commit is on main and the tree is clean
-git tag -a v0.3.0 -m "ATWINtology 0.3.0"
-git push origin v0.3.0
+git tag -a v0.4.0 -m "ATWINtology 0.4.0"
+git push origin v0.4.0
 ```
 
 For an existing tag, use **Actions → release → Run workflow** and enter the tag.
@@ -133,6 +133,11 @@ receipts, the schema v5 migration and the Semantics view.
 mode the default governance while keeping human approval available, and adds MCP
 write mode, handoff/resume, taxonomy overlay and schema v6.
 
+`v0.4.0` (2026-12-24) adds the term-contention cooldown with a lead-lane break,
+mid-session delta and Stop-harvest hook entry points, current-mode clarification
+resolution/expiry, branch workspaces with explicit definition merge, the
+`atwin_resolve` and `atwin_clarifications` MCP tools, and schema v7.
+
 ## What the workflow does
 
 `.github/workflows/release.yml`:
@@ -158,11 +163,11 @@ The job needs `contents: write` to create the release and `id-token: write` +
 ## Verify a downloaded artifact
 
 ```sh
-gh release download v0.3.0 --repo oldpengwin/ATWINtology --pattern '*.whl'
-gh attestation verify atwintology-0.3.0-py3-none-any.whl \
+gh release download v0.4.0 --repo oldpengwin/ATWINtology --pattern '*.whl'
+gh attestation verify atwintology-0.4.0-py3-none-any.whl \
   --repo oldpengwin/ATWINtology
 
-gh release download v0.3.0 --repo oldpengwin/ATWINtology --pattern '*.spdx.json'
+gh release download v0.4.0 --repo oldpengwin/ATWINtology --pattern '*.spdx.json'
 gh attestation verify atwintology.spdx.json \
   --repo oldpengwin/ATWINtology
 ```

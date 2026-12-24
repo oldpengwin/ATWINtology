@@ -12,6 +12,7 @@ import logging
 import os
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -294,6 +295,33 @@ class AtwinMcpTools:
             self.session.owner, principal=principal
         )
 
+    def clarifications(
+        self, *, status: str = "open", limit: int = 50
+    ) -> list[dict[str, Any]]:
+        principal = self.session.principal()
+        return self.session.runtime.service.list_clarifications(
+            self.session.owner,
+            status=status,
+            limit=limit,
+            principal=principal,
+        )
+
+    def resolve_clarification(
+        self,
+        *,
+        clarification_id: int,
+        resolution: str,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        principal = self._gate()
+        return self.session.runtime.service.answer_clarification(
+            clarification_id,
+            resolution=resolution,
+            note=note,
+            principal=principal,
+            client_id=self.session.client_id,
+        )
+
     def _gate(self) -> Principal | None:
         if not self.session.write:
             raise ToolError("this MCP attachment is read-only; restart with --write")
@@ -502,7 +530,12 @@ def _instructions(
             "may continue. "
             "atwin_define and atwin_ingest write the bound lane. atwin_act participates "
             "in language-mesh acts. atwin_classify assigns a sense to an owner taxonomy "
-            "class. An agent credential cannot approve or withdraw a definition."
+            "class. atwin_clarifications lists open distinctions; in current mode "
+            "atwin_resolve may answer same or dismiss when the stored similarity is at "
+            "or above the configured threshold, while steward mode keeps all answers "
+            "human. A 409 term_contention is a cooldown after repeated agent revisions "
+            "or challenges: wait, or let the owner's lead lane or a human resolve it. "
+            "An agent credential cannot approve or withdraw a definition."
         )
     else:
         intro = (
@@ -513,7 +546,8 @@ def _instructions(
             "never writes lexicon or language data. atwin_resume returns the latest "
             "handoff checkpoint, the feed delta after it, current effective meanings, "
             "the taxonomy and open clarifications. atwin_updates reads the feed delta "
-            "without acknowledging it."
+            "without acknowledging it, and atwin_clarifications lists the distinction "
+            "queue."
         )
     parts = [
         intro,
@@ -525,8 +559,8 @@ def _instructions(
     if session.write:
         parts.append(
             "atwin_sync reads and acknowledges the owner feed. atwin_define, "
-            "atwin_ingest, atwin_act, atwin_handoff and atwin_classify require a "
-            "current cursor. atwin_lookup and atwin_search return effective_definition "
+            "atwin_ingest, atwin_act, atwin_handoff, atwin_classify and atwin_resolve "
+            "require a current cursor. atwin_lookup and atwin_search return effective_definition "
             "and effective_status; current mode uses the latest revision, steward mode "
             "uses the approved revision when one exists."
         )
@@ -736,6 +770,23 @@ def build_server(session: McpSession) -> MCPServer:
     def atwin_taxonomy() -> dict[str, Any]:
         return _call(tools.taxonomy)
 
+    @server.tool(
+        name="atwin_clarifications",
+        title="List near-duplicate distinctions",
+        description=(
+            "List the owner's clarification queue. Open items over the current-mode "
+            "expiry window are auto-dismissed when this tool runs. In current mode "
+            "a high-similarity distinction may be resolved by an agent with "
+            "atwin_resolve; steward mode keeps all answers human."
+        ),
+        annotations=READ_ONLY,
+    )
+    def atwin_clarifications(
+        status: Literal["open", "resolved", "dismissed", "all"] = "open",
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+    ) -> list[dict[str, Any]]:
+        return _call(tools.clarifications, status=status, limit=limit)
+
     if session.write:
         @server.tool(
             name="atwin_sync",
@@ -752,6 +803,30 @@ def build_server(session: McpSession) -> MCPServer:
             limit: Annotated[int, Field(ge=1, le=500)] = 200,
         ) -> dict[str, Any]:
             return _call(tools.sync, since=since, limit=limit)
+
+        @server.tool(
+            name="atwin_resolve",
+            title="Resolve a near-duplicate distinction",
+            description=(
+                "Resolve a clarification. In current mode an agent may answer same "
+                "or dismiss only when the stored similarity is at or above the "
+                "configured threshold; different and steward-mode answers remain "
+                "human-only. Requires a current sync cursor. Auto-expiry handles "
+                "stale open items; this tool is for an explicit consensus."
+            ),
+            annotations=WRITE,
+        )
+        def atwin_resolve(
+            clarification_id: int,
+            resolution: Literal["same", "different", "dismiss"],
+            note: str | None = None,
+        ) -> dict[str, Any]:
+            return _call(
+                tools.resolve_clarification,
+                clarification_id=clarification_id,
+                resolution=resolution,
+                note=note,
+            )
 
         @server.tool(
             name="atwin_define",
@@ -994,6 +1069,16 @@ def _parser() -> argparse.ArgumentParser:
         help="Sync cursor client name (default: mcp). Keep it stable for this agent.",
     )
     parser.add_argument("--home", default=None, help="ATWINtology home directory (default: ATWINTOLOGY_HOME).")
+    parser.add_argument(
+        "--workspace",
+        default=None,
+        help="Branch/worktree namespace (default: ATWINTOLOGY_WORKSPACE or main).",
+    )
+    parser.add_argument(
+        "--detect-workspace",
+        action="store_true",
+        help="Use the current git branch as the workspace unless --workspace is set.",
+    )
     parser.add_argument("--version", action="version", version=f"atwintology-mcp {__version__}")
     return parser
 
@@ -1007,7 +1092,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     runtime: Runtime | None = None
     try:
-        config = load_config(home=args.home)
+        workspace = args.workspace
+        if not workspace and args.detect_workspace:
+            from ..workspace import detect_git_workspace
+
+            workspace = detect_git_workspace(Path.cwd())
+        config = load_config(home=args.home, workspace=workspace)
         mcp_token = os.environ.get("ATWINTOLOGY_MCP_TOKEN", "").strip()
         runtime = build_runtime(config)
         if config.token and not mcp_token:

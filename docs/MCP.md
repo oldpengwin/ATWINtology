@@ -1,4 +1,4 @@
-﻿# MCP attachment
+# MCP attachment
 
 ATWINtology ships a **stdio MCP server** that standard clients can attach to
 without running a separate ATWINtology HTTP service. It is read-only by default;
@@ -44,7 +44,8 @@ uv sync --extra mcp --extra semantics --extra dev
 atwintology token create --owner alice --kind agent --model claude-sonnet \
   --label "Claude Code"
 ATWINTOLOGY_MCP_TOKEN=<agent-token> atwintology-mcp --owner alice \
-  --scope agent --model claude-sonnet --write --client-id claude-code
+  --scope agent --model claude-sonnet --write --client-id claude-code \
+  --detect-workspace
 ```
 
 The read-only default is:
@@ -56,6 +57,9 @@ ATWINTOLOGY_MCP_TOKEN=<reader-token> atwintology-mcp --owner alice \
 
 The process reads the same `ATWINTOLOGY_HOME` / `ATWINTOLOGY_DB` as the API.
 `--home` selects a different home explicitly. `--scope` defaults to `human`.
+`ATWINTOLOGY_DB` is a single explicit store and cannot be combined with a
+non-main workspace (including `--detect-workspace` on a feature branch); use the
+home-based workspace model for branches.
 `--write` requires `--scope agent` and a stable `--client-id`; the client id is
 part of the sync cursor key. The write tools are not exposed without `--write`.
 
@@ -71,7 +75,8 @@ An MCP client configuration with an agent credential:
         "--scope", "agent",
         "--model", "claude-sonnet",
         "--write",
-        "--client-id", "claude-code"
+        "--client-id", "claude-code",
+        "--detect-workspace"
       ],
       "env": {
         "ATWINTOLOGY_MCP_TOKEN": "<agent token for the claude-sonnet lane>"
@@ -86,8 +91,19 @@ visible to other local processes). The auto-generated client configs are in
 [integrations/claude-code](../integrations/claude-code/README.md),
 [integrations/cursor](../integrations/cursor/README.md) and
 [integrations/generic-mcp](../integrations/generic-mcp/README.md). A
-`SessionStart` hook example runs `atwintology resume --context` for pre-turn
-injection. `atwin_resume` remains the native in-session path.
+`SessionStart` hook runs `atwintology resume --context`; `UserPromptSubmit` and
+`PreToolUse` run `atwintology-hook-delta`, which emits
+`hookSpecificOutput.additionalContext` for lightweight mid-session deltas;
+`Stop` can run `atwintology-hook-harvest` for opt-in automatic extraction. See
+[integrations/claude-code](../integrations/claude-code/README.md). `atwin_resume`
+remains the native in-session path. The delta hook does not acknowledge the MCP
+cursor, so the write gate still requires `atwin_sync`.
+
+`--workspace <name>` selects a branch-scoped store; `--detect-workspace` derives
+the name from the current git branch. A new workspace is seeded from main on
+first use; branch definitions do not touch main until
+`atwintology workspace merge --from <branch> --owner <owner>`. The merge is
+definition-level, session-scoped, and reports skipped conflicts.
 
 ## Authentication and owner binding
 
@@ -129,6 +145,7 @@ false`, `idempotentHint: true`, and `openWorldHint: false`.
 | `atwin_resume` | optional `since`, `limit`, `term_limit`, `term_offset`, `scope`, `model` | Latest handoff, feed delta after it, effective meanings, taxonomy and open clarifications. |
 | `atwin_updates` | optional `since`, `limit` | Language feed delta without acknowledging it. |
 | `atwin_taxonomy` | none | Owner taxonomy classes with parent links and paths. |
+| `atwin_clarifications` | optional `status` open/resolved/dismissed/all, `limit` 1–200 | The distinction queue; current-mode stale items auto-dismiss before the listing. |
 | `atwin_describe` | none | T-Box classes, reused vocabularies, properties, SHACL rules, mapping and digests (semantics extra). |
 | `atwin_validate_ontology` | none | SHACL + OWL-RL report with inferred sameAs, contradictions, dangling references and digest (semantics extra). |
 | `atwin_sparql` | `query`, optional `limit` 1–1,000, optional `infer` | Bounded read-only SELECT/ASK result (semantics extra). |
@@ -154,6 +171,7 @@ the same cursor); the mutating tools are not idempotent at the tool level.
 | `atwin_handoff` | `state` (object), optional `note` | Stores the complete continuation checkpoint and emits a handoff event. |
 | `atwin_classify` | `class_ref`, optional `term`, `sense_id`, `confidence` | Assigns a sense to an owner taxonomy class. |
 | `atwin_unclassify` | `sense_id`, `class_ref` | Removes one sense classification. |
+| `atwin_resolve` | `clarification_id`, `resolution` same/different/dismiss, optional `note` | Resolves a distinction; current-mode agents are limited to same/dismiss above the similarity threshold. |
 
 Every write tool calls the same `require_agent_sync` gate as the HTTP path. A
 stale caller receives `language_sync_required`; call `atwin_sync`, then retry
@@ -175,6 +193,21 @@ agent needs no private handoff message.
 across lanes. A sense can belong to more than one class. The grid overlay draws
 shared-class ropes and the parent hierarchy; the taxonomy works without the
 semantic extra.
+
+`atwin_resolve` is current-mode consensus. An agent credential may answer `same`
+or `dismiss` only when the stored definition similarity is at or above
+`ATWINTOLOGY_CLARIFY_AGENT_MIN` (default 0.97); `different` and steward mode
+remain human decisions. Current-mode open questions older than
+`ATWINTOLOGY_CLARIFY_AUTO_EXPIRE_DAYS` (default 14, 0 disables) are auto-dismissed
+on the next queue/resume read and emit a language event. A revision can reopen
+the pair.
+
+Repeated agent revisions or challenges on one term trigger a `term_contention`
+409. The next allowed write waits for the cooldown (with incident backoff, capped
+at 24 hours). The owner's lead lane (`atwintology lead --owner alice --model
+architect`, or `ATWINTOLOGY_LEAD_MODEL`) and human writes break the cooldown.
+The lock is per owner and normalized term across all lanes; it is not a
+per-credential mute.
 
 ## Governance and effective meanings
 

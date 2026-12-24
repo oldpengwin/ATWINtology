@@ -76,7 +76,7 @@
         <div class="hero-actions">
           <a class="cta-pill" href="#install">Run it locally</a>
           <a class="cta-ghost" href="https://github.com/oldpengwin/ATWINtology" rel="noopener">GitHub</a>
-          <span class="hero-note">Free · Open source · One SQLite file</span>
+          <span class="hero-note">Free · Open source · One SQLite store</span>
         </div>
       </div>
     </section>
@@ -172,7 +172,7 @@
           </div>
           <div class="band-body">
             <h2 id="semantics-title">Your words, written down.<br><em>Not guessed by the machine.</em></h2>
-            <p class="band-sub">The optional meaning layer is explicit: RDF facts, RDFS kinds, OWL rules, SHACL checks and an R2RML mapping back to the SQLite file. The graph is materialized on demand; the single SQLite file stays the source of record. The core lexicon, MCP, taxonomy and handoff work without it.</p>
+            <p class="band-sub">The optional meaning layer is explicit: RDF facts, RDFS kinds, OWL rules, SHACL checks and an R2RML mapping back to the SQLite file. The graph is materialized on demand; the SQLite store per workspace stays the source of record. The core lexicon, MCP, taxonomy and handoff work without it.</p>
             <div class="facts-row">
               <div class="fact"><span class="fact-num">RDF &middot; OWL</span><span class="fact-label">facts, kinds and rules in open standards</span></div>
               <div class="fact"><span class="fact-num">SHACL + OWL-RL</span><span class="fact-label">checks and consequences, run together</span></div>
@@ -245,13 +245,19 @@
             <span class="halftone-bar" aria-hidden="true"></span>
           </div>
           <div class="band-body">
-            <h2 id="install-title">One SQLite file. Runs locally.<br><em>Zero cloud, zero account.</em></h2>
+            <h2 id="install-title">One SQLite store. Runs locally.<br><em>Zero cloud, zero account.</em></h2>
 
             <div class="facts-row">
               <div class="fact"><span class="fact-num">23 µs</span><span class="fact-label">to stop a stale agent (409)</span></div>
               <div class="fact"><span class="fact-num">16 ms</span><span class="fact-label">to search 2,000 words</span></div>
-              <div class="fact"><span class="fact-num">1 file</span><span class="fact-label">stays on your machine</span></div>
+              <div class="fact"><span class="fact-num">1 store</span><span class="fact-label">stays on your machine</span></div>
             </div>
+            <div class="facts-row">
+              <div class="fact"><span class="fact-num">600 s</span><span class="fact-label">per-word contender cooldown</span></div>
+              <div class="fact"><span class="fact-num">14 d</span><span class="fact-label">stale distinction expiry</span></div>
+              <div class="fact"><span class="fact-num">branch</span><span class="fact-label">workspace isolation</span></div>
+            </div>
+            <p class="band-sub">Current mode is not blind latest-wins. Repeated agent revisions on one word trigger a cooldown that a configured lead lane or a human can break. High-similarity distinctions can be resolved by agents; stale ones expire as visible events. Branch work uses a separate store seeded from main, merged only by an explicit definition-level command that reports conflicts.</p>
 
             <div class="install-bar">
               <div class="install-tabs" role="tablist" aria-label="Install method">

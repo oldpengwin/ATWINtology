@@ -368,6 +368,45 @@ def test_cli_file_async_uses_per_item_idempotency_keys(tmp_path):
     assert json.loads(second.stdout)["results"][1]["deduplicated"] is True
 
 
+def test_lead_updates_harvest_and_workspace_commands(tmp_path):
+    assert run_cli(tmp_path, "init", "--owner", "alice").returncode == 0
+    assert run_cli(
+        tmp_path,
+        "define",
+        "auth_flow",
+        "login handshake",
+        "--owner",
+        "alice",
+    ).returncode == 0
+    lead = run_cli(
+        tmp_path, "lead", "--owner", "alice", "--model", "architect", "--json"
+    )
+    assert lead.returncode == 0, lead.stderr
+    assert json.loads(lead.stdout)["lead_model"] == "architect"
+    updates = run_cli(tmp_path, "updates", "--owner", "alice", "--context")
+    assert updates.returncode == 0, updates.stderr
+    assert "auth_flow" in updates.stdout
+    dry = run_cli(
+        tmp_path,
+        "harvest",
+        "--owner",
+        "alice",
+        "--scope",
+        "agent",
+        "--model",
+        "atlas",
+        "--text",
+        "Use gabagoo to clear the backlog.",
+        "--dry-run",
+        "--json",
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert json.loads(dry.stdout)["dry_run"] is True
+    workspaces = run_cli(tmp_path, "workspace", "list", "--json")
+    assert workspaces.returncode == 0, workspaces.stderr
+    assert json.loads(workspaces.stdout)["workspaces"][0]["workspace"] == "main"
+
+
 def test_doctor_is_honest_about_providers(tmp_path):
     result = run_cli(tmp_path, "doctor", "--json")
     assert result.returncode == 0, result.stderr

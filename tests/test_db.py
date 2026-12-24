@@ -40,6 +40,7 @@ def test_initialize_is_idempotent_and_creates_expected_tables(tmp_path):
         "handoffs",
         "taxonomy_classes",
         "sense_classes",
+        "term_contentions",
     }.issubset(tables)
     assert connection.execute("SELECT COUNT(*) FROM meta").fetchone()[0] >= 1
 

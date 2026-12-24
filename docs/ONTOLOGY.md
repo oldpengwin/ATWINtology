@@ -2,7 +2,7 @@
 
 ATWINtology has two layers, and the difference matters:
 
-- **The store of record** is one SQLite file. It holds the observations, terms,
+- **The store of record** is one SQLite file per workspace. It holds the observations, terms,
   senses, revisions, relations, approvals and language feed. Writes are
   transactional, the hot lookup path reads SQLite directly, and nothing is
   duplicated into another database.

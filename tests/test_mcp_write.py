@@ -12,7 +12,7 @@ from atwintology.mcp.server import (
     McpSession,
     build_server,
 )
-from conftest import make_runtime
+from conftest import FakeChat, FakeEmbedder, make_runtime
 
 
 def _agent(runtime):
@@ -47,11 +47,14 @@ def test_write_server_exposes_the_gated_tools_and_instructions(tmp_path):
             "atwin_handoff",
             "atwin_classify",
             "atwin_unclassify",
+            "atwin_resolve",
         } <= names
         assert "read + write" in (server.title or "")
         instructions = server.instructions or ""
         assert "atwin_sync" in instructions
         assert "atwin_handoff" in instructions
+        assert "atwin_resolve" in instructions
+        assert "term_contention" in instructions
     finally:
         runtime.close()
 
@@ -69,6 +72,36 @@ def test_a_fresh_agent_must_sync_before_the_first_write(tmp_path):
             term="dolphin", definition="an aquatic mammal", source="agent"
         )
         assert written["sense_id"] > 0
+    finally:
+        runtime.close()
+
+
+def test_mcp_write_resolves_a_high_similarity_clarification(tmp_path):
+    runtime = make_runtime(
+        tmp_path, embedder=FakeEmbedder(), chat=FakeChat()
+    )
+    try:
+        runtime.service.ingest(
+            owner="alice",
+            text="Roaming and wandering are both walking around.",
+            definitions=[
+                {"term": "roaming", "definition": "walking around without a route"},
+                {
+                    "term": "wandering",
+                    "definition": "walking around without a route or aim",
+                },
+            ],
+        )
+        tools, _ = _agent(runtime)
+        queue = tools.clarifications()
+        assert queue
+        tools.sync()
+        result = tools.resolve_clarification(
+            clarification_id=queue[0]["id"],
+            resolution="same",
+            note="same by high similarity",
+        )
+        assert result["status"] == "resolved"
     finally:
         runtime.close()
 

@@ -18,7 +18,7 @@ from typing import Iterator
 from .errors import StorageBusy, StorageError
 
 LOG = logging.getLogger(__name__)
-CURRENT_SCHEMA = 6
+CURRENT_SCHEMA = 7
 BEGIN_RETRIES = 3
 BEGIN_BACKOFF_SECONDS = 0.05
 BACKUP_MANIFEST_SUFFIX = ".manifest.json"
@@ -272,20 +272,27 @@ class Database:
                     self._migrate_v3_to_v4(conn)
                     self._migrate_v4_to_v5(conn)
                     self._migrate_v5_to_v6(conn)
+                    self._migrate_v6_to_v7(conn)
                 elif version == 2:
                     self._migrate_v2_to_v3(conn)
                     self._migrate_v3_to_v4(conn)
                     self._migrate_v4_to_v5(conn)
                     self._migrate_v5_to_v6(conn)
+                    self._migrate_v6_to_v7(conn)
                 elif version == 3:
                     self._migrate_v3_to_v4(conn)
                     self._migrate_v4_to_v5(conn)
                     self._migrate_v5_to_v6(conn)
+                    self._migrate_v6_to_v7(conn)
                 elif version == 4:
                     self._migrate_v4_to_v5(conn)
                     self._migrate_v5_to_v6(conn)
+                    self._migrate_v6_to_v7(conn)
                 elif version == 5:
                     self._migrate_v5_to_v6(conn)
+                    self._migrate_v6_to_v7(conn)
+                elif version == 6:
+                    self._migrate_v6_to_v7(conn)
                 elif version != CURRENT_SCHEMA:
                     raise StorageError(
                         f"Database schema {version} is not supported by this build",
@@ -514,6 +521,23 @@ class Database:
             "CREATE INDEX IF NOT EXISTS idx_handoffs_owner ON handoffs (owner_id, id DESC)"
         )
         conn.execute("PRAGMA user_version = 6")
+
+    def _migrate_v6_to_v7(self, conn: sqlite3.Connection) -> None:
+        """Add the term-contention cooldown and its lookup index."""
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS term_contentions ("
+            "owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE, "
+            "term_norm TEXT NOT NULL, locked_until INTEGER, "
+            "incident_count INTEGER NOT NULL DEFAULT 0, last_incident_at INTEGER, "
+            "last_cleared_at INTEGER, last_actor_kind TEXT, last_actor_model TEXT, "
+            "updated_at INTEGER NOT NULL, "
+            "PRIMARY KEY (owner_id, term_norm)) WITHOUT ROWID"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_language_events_term_time "
+            "ON language_events (owner_id, term_id, created_at)"
+        )
+        conn.execute("PRAGMA user_version = 7")
 
     # -- small metadata helpers -------------------------------------------------
 

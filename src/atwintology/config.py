@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -13,6 +15,32 @@ from .errors import ConfigError
 DEFAULT_PORT = 8755
 DEFAULT_HOME = ".atwintology"
 DEFAULT_IRI_BASE = "https://atwintology.example/id/"
+WORKSPACE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+
+
+def _workspace(value: str | None) -> str:
+    workspace = str(value or "main").strip() or "main"
+    if not WORKSPACE_RE.fullmatch(workspace):
+        raise ConfigError(
+            "ATWINTOLOGY_WORKSPACE must be 1-128 letters, digits, dot, dash, "
+            "underscore or slash"
+        )
+    return workspace
+
+
+def workspace_slug(workspace: str) -> str:
+    """A filesystem-safe directory name for a branch/worktree namespace."""
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", workspace or "main").strip("._-")
+    safe = (safe or "workspace")[:64]
+    digest = hashlib.sha256((workspace or "main").encode("utf-8")).hexdigest()[:8]
+    return f"{safe}-{digest}"
+
+
+def workspace_db_path(home: Path, workspace: str) -> Path:
+    workspace = _workspace(workspace)
+    if workspace == "main":
+        return home / "lexicon.db"
+    return home / "workspaces" / workspace_slug(workspace) / "lexicon.db"
 
 
 def _text(env: Mapping[str, str], name: str, default: str = "") -> str:
@@ -128,6 +156,13 @@ class Config:
     agent_max_lag: int = 64
     semantics: str = "auto"
     governance: str = "current"
+    lead_model: str = ""
+    contention_threshold: int = 4
+    contention_window: int = 600
+    contention_cooldown: int = 900
+    clarify_auto_expire_days: int = 14
+    clarify_agent_min: float = 0.97
+    workspace: str = "main"
 
     def ensure_home(self) -> None:
         self.home.mkdir(parents=True, exist_ok=True)
@@ -161,15 +196,42 @@ class Config:
             "agent_max_lag": self.agent_max_lag,
             "semantics": self.semantics,
             "governance": self.governance,
+            "lead_model": self.lead_model or None,
+            "contention_threshold": self.contention_threshold,
+            "contention_window": self.contention_window,
+            "contention_cooldown": self.contention_cooldown,
+            "clarify_auto_expire_days": self.clarify_auto_expire_days,
+            "clarify_agent_min": self.clarify_agent_min,
+            "workspace": self.workspace,
         }
 
 
-def load_config(home: str | Path | None = None, env: Mapping[str, str] | None = None) -> Config:
+def load_config(
+    home: str | Path | None = None,
+    env: Mapping[str, str] | None = None,
+    *,
+    workspace: str | None = None,
+) -> Config:
     source = os.environ if env is None else env
     requested = home if home is not None else _text(source, "ATWINTOLOGY_HOME")
     root = Path(requested or (Path.home() / DEFAULT_HOME)).expanduser()
+    workspace_value = _workspace(
+        workspace if workspace is not None else _text(source, "ATWINTOLOGY_WORKSPACE", "main")
+    )
     db_raw = _text(source, "ATWINTOLOGY_DB")
-    db_path = Path(db_raw).expanduser() if db_raw else root / "lexicon.db"
+    if db_raw and workspace_value != "main":
+        raise ConfigError(
+            "ATWINTOLOGY_DB cannot be combined with a non-main workspace",
+            hint=(
+                "ATWINTOLOGY_DB is a single explicit store. Remove "
+                "ATWINTOLOGY_WORKSPACE/--detect-workspace or the DB override."
+            ),
+        )
+    db_path = (
+        Path(db_raw).expanduser()
+        if db_raw
+        else workspace_db_path(root, workspace_value)
+    )
     host = _text(source, "ATWINTOLOGY_HOST", "127.0.0.1") or "127.0.0.1"
     token = _text(source, "ATWINTOLOGY_TOKEN")
     if not is_loopback_host(host) and not token:
@@ -230,6 +292,23 @@ def load_config(home: str | Path | None = None, env: Mapping[str, str] | None = 
         governance=_choice(
             source, "ATWINTOLOGY_GOVERNANCE", "current", ("current", "steward")
         ),
+        lead_model=_text(source, "ATWINTOLOGY_LEAD_MODEL"),
+        contention_threshold=_bounded_int(
+            source, "ATWINTOLOGY_CONTENTION_THRESHOLD", 4, 0, 100
+        ),
+        contention_window=_bounded_int(
+            source, "ATWINTOLOGY_CONTENTION_WINDOW", 600, 1, 604_800
+        ),
+        contention_cooldown=_bounded_int(
+            source, "ATWINTOLOGY_CONTENTION_COOLDOWN", 900, 1, 604_800
+        ),
+        clarify_auto_expire_days=_bounded_int(
+            source, "ATWINTOLOGY_CLARIFY_AUTO_EXPIRE_DAYS", 14, 0, 365
+        ),
+        clarify_agent_min=_bounded_float(
+            source, "ATWINTOLOGY_CLARIFY_AGENT_MIN", 0.97, 0.0, 1.0
+        ),
+        workspace=workspace_value,
     )
 
 

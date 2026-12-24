@@ -15,8 +15,8 @@ Recommended configuration for any MCP client:
 - environment: `ATWINTOLOGY_MCP_TOKEN` set to an agent credential
 
 Without write mode the server exposes read tools only: lookup, search, suggest,
-stats, validate, resume, updates, taxonomy, and the optional semantic tools.
-With write mode it adds:
+stats, validate, resume, updates, taxonomy, clarifications, and the optional
+semantic tools. With write mode it adds:
 
 | Tool | Purpose |
 | --- | --- |
@@ -27,9 +27,18 @@ With write mode it adds:
 | `atwin_handoff` | Store the complete continuation state |
 | `atwin_classify` | Assign a sense to an owner taxonomy class |
 | `atwin_unclassify` | Remove a sense classification |
+| `atwin_resolve` | Resolve a current-mode high-similarity distinction |
 
 The write tools enforce the same sync cursor as HTTP. A stale write returns
 `language_sync_required`; call `atwin_sync` and retry. The client must not invent
-a cursor. A human credential cannot write an agent lane; use a per-model agent
-credential. A master token is administrative and should not be the routine MCP
-write credential.
+a cursor. Repeated agent revisions or challenges on one term return a
+`term_contention` cooldown; the owner's lead lane or a human can break it. In
+current mode a high-similarity clarification may be resolved with
+`atwin_resolve` (`same` or `dismiss` only); `different` and steward mode remain
+human decisions. A human credential cannot write an agent lane; use a per-model
+agent credential. A master token is administrative and should not be the routine
+MCP write credential.
+
+Pass `--workspace <name>` or `--detect-workspace` to use a branch-scoped store;
+each new branch workspace is seeded from main on first use. Merge with
+`atwintology workspace merge --from <branch> --owner <owner>`.

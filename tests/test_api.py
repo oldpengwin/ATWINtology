@@ -48,6 +48,79 @@ def request(port, method, path, *, body=None, headers=None, raw=None):
     return response.status, dict(response.getheaders()), parsed, payload
 
 
+def test_lead_route_and_current_mode_agent_clarification(fake_runtime):
+    with serve(fake_runtime) as port:
+        status, _, payload, _ = request(
+            port,
+            "POST",
+            "/api/v1/lead",
+            body={"owner": "alice", "model": "architect"},
+        )
+        assert status == 200
+        assert payload["lead_model"] == "architect"
+        status, _, payload, _ = request(
+            port, "GET", "/api/v1/lead?owner=alice"
+        )
+        assert status == 200
+        assert payload["lead_model"] == "architect"
+
+        status, _, _, _ = request(
+            port,
+            "POST",
+            "/api/v1/ingest",
+            body={
+                "owner": "alice",
+                "text": "Roaming and wandering are both walking around.",
+                "definitions": [
+                    {"term": "roaming", "definition": "walking around without a route"},
+                    {
+                        "term": "wandering",
+                        "definition": "walking around without a route or aim",
+                    },
+                ],
+            },
+        )
+        assert status == 201
+        status, _, payload, _ = request(
+            port, "GET", "/api/v1/clarifications?owner=alice"
+        )
+        assert status == 200
+        item = payload["clarifications"][0]
+        assert item["similarity"] >= fake_runtime.config.clarify_agent_min
+
+        identity = fake_runtime.service.create_credential(
+            "alice", kind="agent", model="atlas-a", label="API"
+        )
+        headers = {
+            "Authorization": f"Bearer {identity['token']}",
+            "X-Atwin-Agent-Id": "api-client",
+        }
+        status, _, payload, _ = request(
+            port,
+            "GET",
+            "/api/v1/language/updates?owner=alice&client=api-client",
+            headers=headers,
+        )
+        assert status == 200
+        status, _, _, _ = request(
+            port,
+            "POST",
+            "/api/v1/language/ack",
+            headers=headers,
+            body={"owner": "alice", "client_id": "api-client", "cursor": payload["cursor"]},
+        )
+        assert status == 200
+        status, _, payload, _ = request(
+            port,
+            "POST",
+            f"/api/v1/clarifications/{item['id']}",
+            headers=headers,
+            body={"resolution": "same", "note": "same by high similarity"},
+        )
+        assert status == 200
+        assert payload["status"] == "resolved"
+
+
 def test_health_static_and_basic_flow(fake_runtime):
     with serve(fake_runtime) as port:
         status, headers, payload, _ = request(port, "GET", "/")
