@@ -41,7 +41,7 @@ READ_ONLY = ToolAnnotations(
 class ActTarget(BaseModel):
     """The addressed agent for a language-mesh act."""
 
-    owner: Annotated[str | None, Field(default=None, max_length=120)] = None
+    owner: Annotated[str | None, Field(default=None, max_length=64)] = None
     model: Annotated[str | None, Field(default=None, max_length=120)] = None
     client_id: Annotated[str | None, Field(default=None, max_length=128)] = None
 
@@ -248,7 +248,7 @@ def build_server(session: McpSession) -> MCPServer:
         annotations=READ_ONLY,
     )
     def atwin_lookup(
-        term: Annotated[str, Field(min_length=1, max_length=200)],
+        term: Annotated[str, Field(min_length=1, max_length=80)],
         scope: Scope | None = None,
         model: Annotated[str | None, Field(max_length=120)] = None,
     ) -> dict[str, Any]:
@@ -265,7 +265,7 @@ def build_server(session: McpSession) -> MCPServer:
         annotations=READ_ONLY,
     )
     def atwin_search(
-        query: Annotated[str, Field(min_length=1, max_length=500)],
+        query: str,
         scope: Scope | None = None,
         model: Annotated[str | None, Field(max_length=120)] = None,
         limit: Annotated[int, Field(ge=1, le=200)] = 20,
@@ -283,7 +283,7 @@ def build_server(session: McpSession) -> MCPServer:
         annotations=READ_ONLY,
     )
     def atwin_suggest(
-        query: Annotated[str, Field(min_length=1, max_length=500)],
+        query: str,
         scope: Scope | None = None,
         model: Annotated[str | None, Field(max_length=120)] = None,
         limit: Annotated[int, Field(ge=1, le=20)] = 5,
@@ -318,9 +318,9 @@ def build_server(session: McpSession) -> MCPServer:
     )
     def atwin_validate(
         act: ActKind,
-        term: Annotated[str, Field(min_length=1, max_length=200)],
+        term: Annotated[str, Field(min_length=1, max_length=80)],
         sense_id: Annotated[int | None, Field(ge=1)] = None,
-        text: Annotated[str | None, Field(max_length=500)] = None,
+        text: str | None = None,
         to: ActTarget | None = None,
         reply_to: Annotated[str | None, Field(max_length=64)] = None,
         request_key: Annotated[str | None, Field(max_length=128)] = None,

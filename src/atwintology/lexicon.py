@@ -38,6 +38,7 @@ from .tokenize import (
     definitions_contradict,
     normalize_surface,
     normalize_term,
+    has_control,
     sentence_context,
     validate_observation_text,
 )
@@ -183,7 +184,7 @@ def _validate_model(model: Any) -> str:
     value = model.strip()
     if not value or len(value) > 120:
         raise ValidationError("model must be 1-120 characters")
-    if any(ord(char) < 32 for char in value):
+    if has_control(value):
         raise ValidationError("model contains a control character")
     return value
 
@@ -194,7 +195,7 @@ def _validate_label(label: Any, field: str = "label") -> str:
     value = unicodedata.normalize("NFC", label).strip()
     if not value or len(value) > 80:
         raise ValidationError(f"{field} must be 1-80 characters")
-    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+    if has_control(value):
         raise ValidationError(f"{field} must not contain control characters or newlines")
     return value
 
@@ -227,7 +228,7 @@ def _text_field(value: Any, field: str, default: str, *, max_chars: int) -> str:
     cleaned = unicodedata.normalize("NFC", value).strip()
     if len(cleaned) > max_chars:
         raise ValidationError(f"{field} is longer than {max_chars} characters")
-    if any(ord(char) < 32 for char in cleaned):
+    if has_control(cleaned):
         raise ValidationError(f"{field} contains a control character")
     return cleaned or default
 
@@ -235,14 +236,14 @@ def _text_field(value: Any, field: str, default: str, *, max_chars: int) -> str:
 def _clean_definition(value: Any) -> str:
     if not isinstance(value, str):
         raise ValidationError("definition must be a string")
+    if has_control(value, allow_whitespace=True):
+        raise ValidationError("definition contains a control character")
     cleaned = unicodedata.normalize("NFC", value)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if len(cleaned) < 2:
         raise ValidationError("definition is too short")
     if len(cleaned) > 1_000:
         raise ValidationError("definition is longer than 1000 characters")
-    if any(ord(char) < 32 for char in cleaned):
-        raise ValidationError("definition contains a control character")
     return cleaned
 
 
@@ -3735,11 +3736,11 @@ class LexiconService:
 def _clean_note(value: Any) -> str:
     if not isinstance(value, str):
         raise ValidationError("note must be a string")
+    if has_control(value, allow_whitespace=True):
+        raise ValidationError("note contains a control character")
     cleaned = re.sub(r"\s+", " ", value).strip()
     if len(cleaned) > MAX_NOTE_CHARS:
         raise ValidationError(f"note is longer than {MAX_NOTE_CHARS} characters")
-    if any(ord(char) < 32 for char in cleaned):
-        raise ValidationError("note contains a control character")
     return cleaned
 
 

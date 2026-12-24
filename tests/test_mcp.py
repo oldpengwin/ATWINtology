@@ -102,6 +102,39 @@ def test_tool_contract_matches_the_golden_schema(runtime):
     assert _contract(result) == golden
 
 
+def test_atwin_validate_does_not_touch_auth_or_language_tables(runtime):
+    runtime.service.define(owner="alice", term="safe", definition="reversible")
+    credential = runtime.service.create_credential(
+        "alice", kind="agent", model="atlas-4b", label="read only"
+    )
+    with runtime.service.db.transaction():
+        runtime.service.db.connection().execute(
+            "UPDATE credentials SET last_used_at = 123 WHERE id = ?",
+            (credential["id"],),
+        )
+    connection = runtime.service.db.connection()
+    before_events = connection.execute(
+        "SELECT COUNT(*) FROM language_events"
+    ).fetchone()[0]
+    before_acts = connection.execute(
+        "SELECT COUNT(*) FROM language_acts"
+    ).fetchone()[0]
+    server = build_server(
+        McpSession(runtime=runtime, owner="alice", token=credential["token"])
+    )
+    asyncio.run(
+        server.call_tool(
+            "atwin_validate",
+            {"act": "challenge", "term": "safe", "text": "read-only note"},
+        )
+    )
+    assert connection.execute(
+        "SELECT last_used_at FROM credentials WHERE id = ?", (credential["id"],)
+    ).fetchone()["last_used_at"] == 123
+    assert connection.execute("SELECT COUNT(*) FROM language_events").fetchone()[0] == before_events
+    assert connection.execute("SELECT COUNT(*) FROM language_acts").fetchone()[0] == before_acts
+
+
 def test_tool_errors_are_safe_labels(runtime):
     server = build_server(McpSession(runtime=runtime, owner="alice"))
     with pytest.raises(ToolError) as failure:

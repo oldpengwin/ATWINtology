@@ -40,7 +40,7 @@
           "title": "Scope"
         },
         "term": {
-          "maxLength": 200,
+          "maxLength": 80,
           "minLength": 1,
           "title": "Term",
           "type": "string"
@@ -98,8 +98,6 @@
           "type": "integer"
         },
         "query": {
-          "maxLength": 500,
-          "minLength": 1,
           "title": "Query",
           "type": "string"
         },
@@ -218,8 +216,6 @@
           "title": "Model"
         },
         "query": {
-          "maxLength": 500,
-          "minLength": 1,
           "title": "Query",
           "type": "string"
         },
@@ -297,7 +293,7 @@
             "owner": {
               "anyOf": [
                 {
-                  "maxLength": 120,
+                  "maxLength": 64,
                   "type": "string"
                 },
                 {
@@ -377,7 +373,7 @@
           "title": "Sense Id"
         },
         "term": {
-          "maxLength": 200,
+          "maxLength": 80,
           "minLength": 1,
           "title": "Term",
           "type": "string"
@@ -385,7 +381,6 @@
         "text": {
           "anyOf": [
             {
-              "maxLength": 500,
               "type": "string"
             },
             {

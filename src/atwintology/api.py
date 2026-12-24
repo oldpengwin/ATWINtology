@@ -36,7 +36,6 @@ from .app import Runtime
 LOG = logging.getLogger(__name__)
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 API_PREFIX = "/api/v1"
-JSON_LIMIT = 2_000_000
 BATCH_LIMIT = 100
 
 _SERVE_HEADERS = {

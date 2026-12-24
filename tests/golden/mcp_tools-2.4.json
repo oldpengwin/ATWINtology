@@ -38,7 +38,7 @@
           "default": null
         },
         "term": {
-          "maxLength": 200,
+          "maxLength": 80,
           "minLength": 1,
           "type": "string"
         }
@@ -90,8 +90,6 @@
           "type": "integer"
         },
         "query": {
-          "maxLength": 500,
-          "minLength": 1,
           "type": "string"
         },
         "scope": {
@@ -200,8 +198,6 @@
           "default": null
         },
         "query": {
-          "maxLength": 500,
-          "minLength": 1,
           "type": "string"
         },
         "scope": {
@@ -273,7 +269,7 @@
             "owner": {
               "anyOf": [
                 {
-                  "maxLength": 120,
+                  "maxLength": 64,
                   "type": "string"
                 },
                 {
@@ -347,14 +343,13 @@
           "default": null
         },
         "term": {
-          "maxLength": 200,
+          "maxLength": 80,
           "minLength": 1,
           "type": "string"
         },
         "text": {
           "anyOf": [
             {
-              "maxLength": 500,
               "type": "string"
             },
             {

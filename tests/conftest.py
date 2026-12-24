@@ -118,9 +118,9 @@ def make_runtime(
 def mcp_tool_golden_path() -> Path:
     """Select the pinned tool contract for the installed MCP SDK line.
 
-    MCP 2.3.x renders optional Pydantic fields as ``anyOf``/``default: null``
-    while 2.4.x renders them directly; the tool names, bounds, annotations and
-    semantics are identical. Each supported SDK line still gets an exact
+    The two SDK lines differ in generated JSON Schema detail (for example 2.3
+    emits more Pydantic property ``title`` keys), not in tool names, bounds,
+    annotations or semantics. Each supported SDK line still gets an exact
     golden rather than a relaxed comparison.
     """
     version = importlib.metadata.version("mcp")
