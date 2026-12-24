@@ -298,7 +298,19 @@ class Token:
     end: int
 
 
+def has_control(value: str, *, allow_whitespace: bool = False) -> bool:
+    """Unicode Cc includes C0, DEL and C1. Free text may allow tab/CR/LF."""
+    for character in value:
+        if allow_whitespace and character in "\n\r\t":
+            continue
+        if unicodedata.category(character) == "Cc":
+            return True
+    return False
+
+
 def normalize_surface(text: str) -> str:
+    if has_control(text, allow_whitespace=True):
+        raise ValueError("text contains a control character")
     value = unicodedata.normalize("NFC", text).replace("’", "'")
     value = WHITESPACE_RE.sub(" ", value).strip()
     return value.strip("-'_ ")
@@ -308,6 +320,8 @@ def normalize_term(value: str) -> str:
     """Normalize an explicitly supplied term; refuse rather than repair."""
     if not isinstance(value, str):
         raise ValueError("term must be text")
+    if has_control(value, allow_whitespace=True):
+        raise ValueError("term contains a control character")
     cleaned = normalize_surface(value).casefold()
     cleaned = WHITESPACE_RE.sub(" ", cleaned)
     if not cleaned:
@@ -401,8 +415,6 @@ def validate_observation_text(text: str, max_chars: int) -> str:
         raise ValueError("text is empty")
     if len(text) > max_chars:
         raise ValueError(f"text is longer than {max_chars} characters")
-    for character in text:
-        code = ord(character)
-        if code == 0 or (code < 32 and character not in "\n\r\t"):
-            raise ValueError("text contains a control character")
+    if has_control(text, allow_whitespace=True):
+        raise ValueError("text contains a control character")
     return text

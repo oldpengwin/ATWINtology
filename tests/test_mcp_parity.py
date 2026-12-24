@@ -39,7 +39,17 @@ def _mcp_refused(server, name: str, arguments: dict) -> bool:
 
 def test_lookup_control_and_bound_inputs_are_refused_by_both(parity):
     _, port, server = parity
-    hostile = ["", "\x00", "hello\x00world", "bad/slash", "../etc", "a" * 81, "a" * 201]
+    hostile = [
+        "",
+        "\x00",
+        "hello\x00world",
+        "bad\x7fcontrol",
+        "bad\x85control",
+        "bad/slash",
+        "../etc",
+        "a" * 81,
+        "a" * 201,
+    ]
     for term in hostile:
         status = _http_get(port, f"/api/v1/term?owner=alice&term={quote(term, safe='')}")
         assert status >= 400, (term, status)
@@ -59,7 +69,7 @@ def test_lookup_unicode_is_absent_not_refused_by_both(parity):
 
 def test_search_control_and_length_inputs_are_refused_by_both(parity):
     _, port, server = parity
-    for query in ("\x00", "hello\x00world", "a" * 501):
+    for query in ("\x00", "hello\x00world", "bad\x7fquery", "bad\x85query", "a" * 501):
         status = _http_get(port, f"/api/v1/terms?owner=alice&q={quote(query, safe='')}")
         assert status >= 400, (query, status)
         assert _mcp_refused(server, "atwin_search", {"query": query}) is True, query
@@ -96,21 +106,36 @@ def test_search_page_bounds_match_http(parity, limit, offset, expected_refusal):
     ) is expected_refusal, (limit, offset)
 
 
-def test_validate_note_control_is_refused_by_http_and_returned_as_issue_by_mcp(parity):
+@pytest.mark.parametrize("text", ["bad\x00note", "bad\x7fnote", "bad\x85note"])
+def test_validate_note_control_is_refused_by_http_and_returned_as_issue_by_mcp(
+    parity, text
+):
     _, port, server = parity
     status, _, payload, _ = request(
         port,
         "POST",
         "/api/v1/language/act",
-        body={"owner": "alice", "term": "safe", "act": "challenge", "text": "bad\x00note"},
+        body={"owner": "alice", "term": "safe", "act": "challenge", "text": text},
     )
     assert status == 400, payload
     result = asyncio.run(
         server.call_tool(
             "atwin_validate",
-            {"act": "challenge", "term": "safe", "text": "bad\x00note"},
+            {"act": "challenge", "term": "safe", "text": text},
         )
     )
     structured = result.structured_content or {}
     assert structured["valid"] is False
     assert structured["issues"][0]["code"] == "invalid_request"
+
+
+def test_validate_note_length_is_normalized_not_a_raw_adapter_cap(parity):
+    _, _, server = parity
+    result = asyncio.run(
+        server.call_tool(
+            "atwin_validate",
+            {"act": "challenge", "term": "safe", "text": " " * 501 + "note"},
+        )
+    )
+    structured = result.structured_content or {}
+    assert structured["valid"] is True, structured

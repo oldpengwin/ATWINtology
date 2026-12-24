@@ -29,7 +29,12 @@ if str(SRC) not in sys.path:
 
 from atwintology.app import Runtime, build_runtime  # noqa: E402
 from atwintology.config import load_config  # noqa: E402
-from atwintology.db import CURRENT_SCHEMA, Database  # noqa: E402
+from atwintology.db import (  # noqa: E402
+    CURRENT_SCHEMA,
+    Database,
+    _file_digest,
+    verify_backup_manifest,
+)
 from atwintology.errors import StorageError  # noqa: E402
 
 TABLES = (
@@ -43,6 +48,17 @@ TABLES = (
     "language_events",
     "language_acts",
     "agent_cursors",
+    "clarifications",
+    "embedding_cache",
+    "inbox",
+    "meta",
+    "sense_fts",
+    "sense_relations",
+    "sense_revisions",
+    "sense_vector_log",
+    "term_minutes",
+    "term_stats",
+    "term_surfaces",
 )
 
 
@@ -105,6 +121,15 @@ def validate_backup(path: Path) -> dict[str, Any]:
     path = Path(path).expanduser()
     if not path.is_file():
         raise BackupDrillError("backup file does not exist")
+    for suffix in ("-wal", "-shm", "-journal"):
+        if Path(str(path) + suffix).exists():
+            raise BackupDrillError(
+                "backup has SQLite sidecar files; checkpoint it into one standalone file"
+            )
+    try:
+        manifest = verify_backup_manifest(path)
+    except StorageError as exc:
+        raise BackupDrillError(str(exc)) from exc
     try:
         conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         try:
@@ -126,21 +151,43 @@ def validate_backup(path: Path) -> dict[str, Any]:
         raise BackupDrillError("backup integrity check failed: " + "; ".join(integrity[:3]))
     if not 1 <= version <= CURRENT_SCHEMA:
         raise BackupDrillError(f"backup schema version {version} is not supported")
-    missing = {"owners", "lexicons", "terms", "senses", "observations", "credentials", "meta"} - tables
+    if int(manifest.get("user_version", -1)) != version:
+        raise BackupDrillError("backup manifest schema version does not match the database")
+    required = set(TABLES) if version == CURRENT_SCHEMA else {
+        "owners",
+        "lexicons",
+        "terms",
+        "senses",
+        "observations",
+        "credentials",
+        "meta",
+    }
+    missing = required - tables
     if missing:
         raise BackupDrillError("backup is missing tables: " + ", ".join(sorted(missing)))
-    return {"path": str(path), "integrity": "ok", "user_version": version}
+    return {
+        "path": str(path),
+        "integrity": "ok",
+        "user_version": version,
+        "sha256": str(manifest["sha256"]),
+        "bytes": int(manifest["bytes"]),
+    }
 
 
 def restore_backup(backup_path: Path, home: Path) -> Path:
     """Validate a backup, then atomically install it as a fresh home's store."""
     backup_path = Path(backup_path).expanduser()
     home = Path(home).expanduser()
-    validate_backup(backup_path)
+    validation = validate_backup(backup_path)
     home.mkdir(parents=True, exist_ok=True)
     target = home / "lexicon.db"
     if target.exists():
         raise BackupDrillError("restore target already exists")
+    for suffix in ("-wal", "-shm", "-journal"):
+        if Path(str(target) + suffix).exists():
+            raise BackupDrillError(
+                "restore target has SQLite sidecar files; choose a clean home"
+            )
     descriptor, staging_name = tempfile.mkstemp(
         prefix="lexicon-", suffix=".db.tmp", dir=str(home)
     )
@@ -148,7 +195,21 @@ def restore_backup(backup_path: Path, home: Path) -> Path:
     staging = Path(staging_name)
     try:
         shutil.copyfile(backup_path, staging)
+        with staging.open("rb+") as handle:
+            os.fsync(handle.fileno())
+        staged_sha256, staged_bytes = _file_digest(staging)
+        if (
+            staged_sha256 != validation["sha256"]
+            or staged_bytes != validation["bytes"]
+        ):
+            raise BackupDrillError("restore staging copy does not match the validated backup")
         os.replace(staging, target)
+        if hasattr(os, "O_DIRECTORY"):
+            directory = os.open(str(home), os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
     finally:
         if staging.exists():
             staging.unlink()

@@ -160,6 +160,11 @@ def test_revocation_during_ingest_embedding_blocks_the_write(runtime, monkeypatc
     ).fetchone()
     assert row["status"] == "error"
     assert "credential" in str(row["error"]).lower()
+    revoked = service.db.connection().execute(
+        "SELECT revoked_at FROM credentials WHERE id = ?", (credential["id"],)
+    ).fetchone()
+    assert revoked["revoked_at"] is not None
+    assert service.authenticate(credential["token"]) is None
 
 
 def test_transient_failure_retries_with_backoff_then_succeeds(runtime, monkeypatch):

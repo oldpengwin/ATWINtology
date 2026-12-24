@@ -6,18 +6,56 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to build and release"
+        description: "Existing release tag to verify, build, and release"
         required: true
         type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  build:
+  gate:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+      checks: read
+    outputs:
+      tag: ${{ steps.gate.outputs.tag }}
+      sha: ${{ steps.gate.outputs.sha }}
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Fetch main for the ancestry check
+        run: |
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git show origin/main:.github/required-checks.json > "$RUNNER_TEMP/required-checks.json"
+      - name: Verify the tag and its required checks
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: >-
+          python scripts/release_gate.py
+          --tag "$RELEASE_TAG"
+          --repo "$GITHUB_REPOSITORY"
+          --required-checks "$RUNNER_TEMP/required-checks.json"
+
+  build:
+    needs: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
       id-token: write
       attestations: write
     steps:
@@ -25,19 +63,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.gate.outputs.sha }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - name: Install from the hash-pinned lock
         run: uv sync --frozen --extra mcp --extra dev
-      - name: Test
+      - name: Test the tagged commit
         run: uv run --extra mcp --extra dev pytest -q
       - name: Build sdist and wheel
         run: uv build
-      - name: Verify tag matches package version
+      - name: Check the tag matches the package version
         env:
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ needs.gate.outputs.tag }}
         run: |
           uv run --extra dev python - <<'PY'
           import os
@@ -50,10 +88,10 @@ jobs:
               raise SystemExit(f"tag v{tag} does not match pyproject version {version}")
           print(f"tag v{tag} matches pyproject version {version}")
           PY
-      - name: Generate SBOM with syft
+      - name: Generate the SPDX SBOM from the built artifacts
         uses: anchore/sbom-action@cbc38865ddc58538a945a03d89c790e960422bf2 # v0.24.4
         with:
-          path: .
+          path: dist
           format: spdx-json
           output-file: dist/atwintology.spdx.json
           upload-release-assets: false
@@ -61,27 +99,65 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: "dist/*"
-      - name: Create or update GitHub release with artifacts
+      - name: Verify the build provenance before uploading
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dist/* \
-              --repo "$GITHUB_REPOSITORY" \
-              --clobber
-          else
-            gh release create "$RELEASE_TAG" dist/* \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "$RELEASE_TAG" \
-              --generate-notes \
-              --verify-tag
-          fi
-      - name: Verify the release attestation
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.gate.outputs.tag }}
         run: |
           for artifact in dist/*; do
             echo "Verifying $artifact"
-            gh attestation verify "$artifact" --repo "$GITHUB_REPOSITORY"
+            gh attestation verify "$artifact" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF"
           done
+      - name: Upload the verified distribution
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - name: Download the verified distribution
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-dist
+          path: dist
+      - name: Create a draft release, verify it, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.gate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::release $RELEASE_TAG already exists; refusing to overwrite it"
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$RELEASE_TAG" \
+            --generate-notes \
+            --verify-tag \
+            --draft
+          assets=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')
+          expected=$(find dist -maxdepth 1 -type f | wc -l)
+          if [ "$assets" -ne "$expected" ]; then
+            echo "::error::draft release has $assets assets, expected $expected"
+            exit 1
+          fi
+          for artifact in dist/*; do
+            echo "Verifying $artifact"
+            gh attestation verify "$artifact" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF"
+          done
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false

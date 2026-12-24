@@ -2,8 +2,9 @@
 
 Targets normalize_surface, normalize_term, tokenize, and content_tokens with
 arbitrary Unicode, C0/C1 controls, bidi controls, combining marks, and emoji.
-normalize_term may refuse input with ValueError by contract; every other
-exception is a finding.
+normalize_surface, tokenize and content_tokens may refuse a control character
+with ValueError by contract; normalize_term may refuse any invalid term. Every
+other exception is a finding.
 
 Run on Linux (Atheris does not provide a Windows wheel):
 
@@ -19,6 +20,7 @@ import atheris
 with atheris.instrument_imports(include=["atwintology"]):
     from atwintology.tokenize import (
         content_tokens,
+        has_control,
         normalize_surface,
         normalize_term,
         tokenize,
@@ -36,25 +38,30 @@ def _inject_hostile(text: str, fdp: atheris.FuzzedDataProvider) -> str:
 
 
 def _check_text(text: str) -> None:
-    surface = normalize_surface(text)
-    if not isinstance(surface, str):
-        raise AssertionError("normalize_surface must return text")
+    try:
+        surface = normalize_surface(text)
+        if not isinstance(surface, str):
+            raise AssertionError("normalize_surface must return text")
 
-    tokens = tokenize(text)
-    for token in tokens:
-        if not 0 <= token.start < token.end <= len(text):
-            raise AssertionError("token span is outside the input")
-        if token.surface != normalize_surface(text[token.start : token.end]):
-            raise AssertionError("token surface does not match its source span")
-        if token.norm != token.surface.casefold():
-            raise AssertionError("token norm is not the folded surface")
+        tokens = tokenize(text)
+        for token in tokens:
+            if not 0 <= token.start < token.end <= len(text):
+                raise AssertionError("token span is outside the input")
+            if token.surface != normalize_surface(text[token.start : token.end]):
+                raise AssertionError("token surface does not match its source span")
+            if token.norm != token.surface.casefold():
+                raise AssertionError("token norm is not the folded surface")
 
-    content = content_tokens(text)
-    if len(content) > len(tokens):
-        raise AssertionError("content_tokens returned tokens that tokenize did not")
-    for token in content:
-        if not 2 <= len(token.norm) <= 64:
-            raise AssertionError("content token length escaped its bounds")
+        content = content_tokens(text)
+        if len(content) > len(tokens):
+            raise AssertionError("content_tokens returned tokens that tokenize did not")
+        for token in content:
+            if not 2 <= len(token.norm) <= 64:
+                raise AssertionError("content token length escaped its bounds")
+    except ValueError:
+        if has_control(text, allow_whitespace=True):
+            return
+        raise
 
     try:
         term = normalize_term(text)

@@ -1,0 +1,20 @@
+{
+  "branch": "main",
+  "checks": [
+    {"context": "python (3.10)", "app_id": 15368},
+    {"context": "python (3.11)", "app_id": 15368},
+    {"context": "python (3.12)", "app_id": 15368},
+    {"context": "python (3.13)", "app_id": 15368},
+    {"context": "browser", "app_id": 15368},
+    {"context": "npm-audit (tests/ui)", "app_id": 15368},
+    {"context": "npm-audit (integrations/dsh-atwintology)", "app_id": 15368},
+    {"context": "mcp", "app_id": 15368},
+    {"context": "static", "app_id": 15368},
+    {"context": "security", "app_id": 15368},
+    {"context": "fuzz", "app_id": 15368},
+    {"context": "atheris (tokenize)", "app_id": 15368},
+    {"context": "atheris (api)", "app_id": 15368},
+    {"context": "Analyze (python)", "app_id": 15368},
+    {"context": "Analyze (javascript-typescript)", "app_id": 15368}
+  ]
+}

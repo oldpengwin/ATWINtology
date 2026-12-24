@@ -14,7 +14,7 @@ from .errors import ConfigError, NotFoundError, StorageError, ValidationError
 from .grid import build_grid
 from .lexicon import LexiconService, LexiconView, _cosine, _unpack
 from .timeutil import now_ms
-from .tokenize import content_tokens, normalize_term, tokenize
+from .tokenize import content_tokens, has_control, normalize_term, tokenize
 from .trends import stamp_token, term_activities, term_activity, trending
 
 RRF_K = 60
@@ -301,7 +301,7 @@ class RetrievalService:
             return self.browse(owner, scope=scope, model=model, limit=limit, offset=offset)
         if len(text) > 500:
             raise ValidationError("query is longer than 500 characters")
-        if any(ord(ch) == 0 or (ord(ch) < 32 and ch not in "\n\r\t") for ch in text):
+        if has_control(text, allow_whitespace=True):
             raise ValidationError("query contains a control character")
         if not view.ids:
             return _page_result([], 0, limit, offset, view)

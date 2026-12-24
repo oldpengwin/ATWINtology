@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
 import sqlite3
+import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -17,6 +21,68 @@ LOG = logging.getLogger(__name__)
 CURRENT_SCHEMA = 4
 BEGIN_RETRIES = 3
 BEGIN_BACKOFF_SECONDS = 0.05
+BACKUP_MANIFEST_SUFFIX = ".manifest.json"
+BACKUP_MANIFEST_FORMAT = 1
+
+
+def backup_manifest_path(path: str | Path) -> Path:
+    return Path(str(Path(path).expanduser()) + BACKUP_MANIFEST_SUFFIX)
+
+
+def _file_digest(path: Path) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as handle:
+        while True:
+            block = handle.read(1024 * 1024)
+            if not block:
+                break
+            digest.update(block)
+            size += len(block)
+    return digest.hexdigest(), size
+
+
+def write_backup_manifest(path: str | Path, *, user_version: int) -> Path:
+    """Write the content receipt a backup must carry to be trusted."""
+    target = Path(path).expanduser()
+    sha256, size = _file_digest(target)
+    manifest = {
+        "format": BACKUP_MANIFEST_FORMAT,
+        "sha256": sha256,
+        "bytes": size,
+        "user_version": int(user_version),
+    }
+    manifest_path = backup_manifest_path(target)
+    temporary = manifest_path.with_name(manifest_path.name + ".tmp")
+    temporary.write_text(
+        json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+    )
+    os.replace(temporary, manifest_path)
+    return manifest_path
+
+
+def verify_backup_manifest(path: str | Path) -> dict[str, object]:
+    """Require the backup's content receipt and prove the file still matches it."""
+    target = Path(path).expanduser()
+    manifest_path = backup_manifest_path(target)
+    if not manifest_path.is_file():
+        raise StorageError(
+            "backup manifest is missing",
+            hint="Create the backup through the supported backup command so its receipt is written.",
+        )
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise StorageError("backup manifest is unreadable") from exc
+    if not isinstance(manifest, dict) or manifest.get("format") != BACKUP_MANIFEST_FORMAT:
+        raise StorageError("backup manifest has an unsupported format")
+    sha256, size = _file_digest(target)
+    if manifest.get("sha256") != sha256 or manifest.get("bytes") != size:
+        raise StorageError(
+            "backup does not match its manifest",
+            hint="The backup content changed after it was written; do not restore it.",
+        )
+    return manifest
 
 
 def _schema_statements() -> Iterator[str]:
@@ -140,6 +206,28 @@ class Database:
                     self._local.depth = 0
                 raise StorageError("Could not commit the transaction") from exc
             self._local.depth = 0
+
+    @contextmanager
+    def read_transaction(self) -> Iterator[sqlite3.Connection]:
+        """Consistent read snapshot without taking the SQLite write lock."""
+        conn = self.connection()
+        depth = getattr(self._local, "depth", 0)
+        if depth:
+            yield conn
+            return
+        try:
+            conn.execute("BEGIN DEFERRED")
+        except sqlite3.Error as exc:
+            raise StorageError("Could not begin the read transaction") from exc
+        try:
+            yield conn
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            finally:
+                raise
+        else:
+            conn.execute("COMMIT")
 
     def _begin(self, conn: sqlite3.Connection) -> None:
         last: sqlite3.Error | None = None
@@ -326,9 +414,21 @@ class Database:
                 "Cannot back up the database onto itself",
                 hint="Choose a destination path outside the source database.",
             )
+        for suffix in ("-wal", "-shm", "-journal"):
+            if Path(str(target_path) + suffix).exists():
+                raise StorageError(
+                    "Cannot overwrite a backup with SQLite sidecar files present",
+                    hint="Choose a clean destination path or remove the stale sidecars first.",
+                )
         target_path.parent.mkdir(parents=True, exist_ok=True)
         source = None
         target = None
+        version = 0
+        descriptor, staging_name = tempfile.mkstemp(
+            prefix=f".{target_path.name}.", suffix=".tmp", dir=str(target_path.parent)
+        )
+        os.close(descriptor)
+        staging = Path(staging_name)
         try:
             source = sqlite3.connect(str(self.path), timeout=8.0)
             version = int(source.execute("PRAGMA user_version").fetchone()[0])
@@ -337,13 +437,25 @@ class Database:
                     "Cannot back up an uninitialized or unsupported database",
                     hint="Initialize the store before backing it up.",
                 )
-            target = sqlite3.connect(str(target_path))
+            target = sqlite3.connect(str(staging))
             source.backup(target)
         except sqlite3.Error as exc:
+            if staging.exists():
+                staging.unlink()
             raise StorageError("Could not write the database backup") from exc
+        except BaseException:
+            if staging.exists():
+                staging.unlink()
+            raise
         finally:
             if target is not None:
                 target.close()
             if source is not None:
                 source.close()
+        try:
+            os.replace(staging, target_path)
+            write_backup_manifest(target_path, user_version=version)
+        finally:
+            if staging.exists():
+                staging.unlink()
         return target_path
