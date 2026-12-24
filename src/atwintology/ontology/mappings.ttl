@@ -1,0 +1,153 @@
+# ATWINtology R2RML mapping.
+# Generated from atwintology.semantics.MAPPINGS; edit the mapping table, not this file.
+# Instance IRIs use the configured ATWINTOLOGY_IRI_BASE (this file uses the default).
+# The store keeps timestamps as UTC epoch milliseconds. The ATWINtology materializer
+# coerces columns declared xsd:dateTime to ISO 8601; a generic R2RML processor sees the
+# raw integer unless the mapping is deployed with an RML-FNML transform or a SQL view.
+@prefix rr: <http://www.w3.org/ns/r2rml#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<https://atwintology.example/ns#map_owner> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "owners" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/owner/{id}" ; rr:class <https://atwintology.example/ns#Owner> ] ;
+    rr:predicateObjectMap [ rr:predicate <http://www.w3.org/2000/01/rdf-schema#label> ; rr:objectMap [ rr:column "label" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#createdAt> ; rr:objectMap [ rr:column "created_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] .
+
+<https://atwintology.example/ns#map_lexicon> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "lexicons" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/lexicon/{id}" ; rr:class <https://atwintology.example/ns#Lexicon> ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#owner> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_owner> ; rr:joinCondition [ rr:child "owner_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#kind> ; rr:objectMap [ rr:column "kind" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#model> ; rr:objectMap [ rr:column "model" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <http://www.w3.org/2000/01/rdf-schema#label> ; rr:objectMap [ rr:column "label" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#createdAt> ; rr:objectMap [ rr:column "created_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#updatedAt> ; rr:objectMap [ rr:column "updated_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] .
+
+<https://atwintology.example/ns#map_term> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "terms" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/term/{id}" ; rr:class <https://atwintology.example/ns#Term> ] ;
+    rr:predicateObjectMap [ rr:predicate <https://schema.org/inDefinedTermSet> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_lexicon> ; rr:joinCondition [ rr:child "lexicon_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#normalizedForm> ; rr:objectMap [ rr:column "norm" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <http://www.w3.org/2000/01/rdf-schema#label> ; rr:objectMap [ rr:column "display" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#stem> ; rr:objectMap [ rr:column "stem" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#createdAt> ; rr:objectMap [ rr:column "created_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#updatedAt> ; rr:objectMap [ rr:column "updated_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] .
+
+<https://atwintology.example/ns#map_surface> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "term_surfaces" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/surface/{term_id}/{surface}" ; rr:class <https://atwintology.example/ns#Surface> ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#surfaceOf> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_term> ; rr:joinCondition [ rr:child "term_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#surface> ; rr:objectMap [ rr:column "surface" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#count> ; rr:objectMap [ rr:column "count" ; rr:datatype <http://www.w3.org/2001/XMLSchema#integer> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#firstSeen> ; rr:objectMap [ rr:column "first_seen" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] .
+
+<https://atwintology.example/ns#map_sense> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "v_sense_index" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/sense/{id}" ; rr:class <https://atwintology.example/ns#Sense> ] ;
+    rr:predicateObjectMap [ rr:predicate <http://www.w3.org/2004/02/skos/core#inScheme> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_lexicon> ; rr:joinCondition [ rr:child "lexicon_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#senseOf> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_term> ; rr:joinCondition [ rr:child "term_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <http://www.w3.org/2004/02/skos/core#definition> ; rr:objectMap [ rr:column "definition" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <http://www.w3.org/2004/02/skos/core#prefLabel> ; rr:objectMap [ rr:column "term_display" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#confidence> ; rr:objectMap [ rr:column "confidence" ; rr:datatype <http://www.w3.org/2001/XMLSchema#decimal> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#source> ; rr:objectMap [ rr:column "source" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#model> ; rr:objectMap [ rr:column "model" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#usageCount> ; rr:objectMap [ rr:column "usage_count" ; rr:datatype <http://www.w3.org/2001/XMLSchema#integer> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#createdAt> ; rr:objectMap [ rr:column "created_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#updatedAt> ; rr:objectMap [ rr:column "updated_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#firstSeen> ; rr:objectMap [ rr:column "first_seen" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#lastSeen> ; rr:objectMap [ rr:column "last_seen" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#currentRevision> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_definition> ; rr:joinCondition [ rr:child "current_revision_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#approvedRevision> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_definition> ; rr:joinCondition [ rr:child "approved_revision_id" ; rr:parent "id" ] ] ] .
+
+<https://atwintology.example/ns#map_definition> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "sense_revisions" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/definition/{id}" ; rr:class <https://atwintology.example/ns#Definition> ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#revisionOf> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_sense> ; rr:joinCondition [ rr:child "sense_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#definitionText> ; rr:objectMap [ rr:column "definition" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#source> ; rr:objectMap [ rr:column "source" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#model> ; rr:objectMap [ rr:column "model" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#confidence> ; rr:objectMap [ rr:column "confidence" ; rr:datatype <http://www.w3.org/2001/XMLSchema#decimal> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#observation> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_observation> ; rr:joinCondition [ rr:child "observation_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#observedAt> ; rr:objectMap [ rr:column "observed_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#createdAt> ; rr:objectMap [ rr:column "created_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#note> ; rr:objectMap [ rr:column "note" ] ] .
+
+<https://atwintology.example/ns#map_observation> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "observations" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/observation/{id}" ; rr:class <https://atwintology.example/ns#Observation> ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#observedIn> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_lexicon> ; rr:joinCondition [ rr:child "lexicon_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#observedText> ; rr:objectMap [ rr:column "text" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#authorKind> ; rr:objectMap [ rr:column "author_kind" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#authorName> ; rr:objectMap [ rr:column "author_name" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#model> ; rr:objectMap [ rr:column "model" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#role> ; rr:objectMap [ rr:column "role" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#source> ; rr:objectMap [ rr:column "source" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#conversation> ; rr:objectMap [ rr:column "conversation_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#observedAt> ; rr:objectMap [ rr:column "observed_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#createdAt> ; rr:objectMap [ rr:column "created_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] .
+
+<https://atwintology.example/ns#map_occurrence> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "occurrences" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/occurrence/{id}" ; rr:class <https://atwintology.example/ns#Occurrence> ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#occurrenceOf> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_term> ; rr:joinCondition [ rr:child "term_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#occurrenceIn> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_observation> ; rr:joinCondition [ rr:child "observation_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#occurrenceSense> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_sense> ; rr:joinCondition [ rr:child "sense_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#count> ; rr:objectMap [ rr:column "count" ; rr:datatype <http://www.w3.org/2001/XMLSchema#integer> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#observedAt> ; rr:objectMap [ rr:column "observed_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] .
+
+<https://atwintology.example/ns#map_clarification> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "clarifications" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/clarification/{id}" ; rr:class <https://atwintology.example/ns#Clarification> ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#raises> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_sense> ; rr:joinCondition [ rr:child "a_sense_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#raises> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_sense> ; rr:joinCondition [ rr:child "b_sense_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#question> ; rr:objectMap [ rr:column "question" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#status> ; rr:objectMap [ rr:column "status" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#resolution> ; rr:objectMap [ rr:column "resolution" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#note> ; rr:objectMap [ rr:column "note" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#createdAt> ; rr:objectMap [ rr:column "created_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#resolvedAt> ; rr:objectMap [ rr:column "resolved_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] .
+
+<https://atwintology.example/ns#map_relation> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "sense_relations" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/relation/{id}" ; rr:class <https://atwintology.example/ns#Relation> ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#relates> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_sense> ; rr:joinCondition [ rr:child "a_sense_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#relates> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_sense> ; rr:joinCondition [ rr:child "b_sense_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#relationKind> ; rr:objectMap [ rr:column "kind" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#note> ; rr:objectMap [ rr:column "note" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#createdAt> ; rr:objectMap [ rr:column "created_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] .
+
+<https://atwintology.example/ns#map_approval> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "sense_approvals" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/approval/{id}" ; rr:class <https://atwintology.example/ns#Approval> ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#approvalOf> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_sense> ; rr:joinCondition [ rr:child "sense_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#approvesRevision> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_definition> ; rr:joinCondition [ rr:child "revision_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#decision> ; rr:objectMap [ rr:column "decision" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#approvedBy> ; rr:objectMap [ rr:column "approver" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#validationDigest> ; rr:objectMap [ rr:column "validation_digest" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#validationTriples> ; rr:objectMap [ rr:column "validation_triples" ; rr:datatype <http://www.w3.org/2001/XMLSchema#integer> ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#note> ; rr:objectMap [ rr:column "note" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#createdAt> ; rr:objectMap [ rr:column "created_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] .
+
+<https://atwintology.example/ns#map_act> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "language_acts" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/act/{id}" ; rr:class <https://atwintology.example/ns#LanguageAct> ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#actKind> ; rr:objectMap [ rr:column "kind" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#aboutTerm> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_term> ; rr:joinCondition [ rr:child "term_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#aboutSense> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_sense> ; rr:joinCondition [ rr:child "sense_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#fromLexicon> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_lexicon> ; rr:joinCondition [ rr:child "from_lexicon_id" ; rr:parent "id" ] ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#note> ; rr:objectMap [ rr:column "text" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#authorKind> ; rr:objectMap [ rr:column "from_kind" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#model> ; rr:objectMap [ rr:column "from_model" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#createdAt> ; rr:objectMap [ rr:column "created_at" ; rr:datatype <http://www.w3.org/2001/XMLSchema#dateTime> ] ] .
+
+<https://atwintology.example/ns#map_term_has_sense> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "v_sense_index" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/term/{term_id}" ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#hasSense> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_sense> ; rr:joinCondition [ rr:child "id" ; rr:parent "id" ] ] ] .
+
+<https://atwintology.example/ns#map_term_has_surface> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "term_surfaces" ] ;
+    rr:subjectMap [ rr:template "https://atwintology.example/id/term/{term_id}" ] ;
+    rr:predicateObjectMap [ rr:predicate <https://atwintology.example/ns#hasSurface> ; rr:objectMap [ rr:parentTriplesMap <https://atwintology.example/ns#map_surface> ; rr:joinCondition [ rr:child "term_id" ; rr:parent "term_id" ] ; rr:joinCondition [ rr:child "surface" ; rr:parent "surface" ] ] ] .

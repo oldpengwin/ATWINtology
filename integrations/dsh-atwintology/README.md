@@ -6,7 +6,10 @@ cannot:
 - **Before a model request** (`system-prompt/assemble`) it reads the agent's
   language delta, loads the current meanings for terms relevant to the prompt,
   injects a bounded block as untrusted reference data, and then acknowledges the
-  cursor.
+  cursor. The block prefers an `approved_definition`; a current revision without
+  an approval is labelled a proposal, and a newer revision after approval is
+  labelled as not approved. Approval itself is a human action in the UI, CLI or
+  HTTP API; the plugin does not expose an approval tool.
 - **At the end of a completed turn** (`session/event`) it captures the exact
   human and assistant text through the async ingest queue. The human credential
   records the person's lane; the agent credential records its own lane and keeps

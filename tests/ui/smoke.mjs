@@ -202,6 +202,20 @@ async function main() {
     );
     assert.equal(await page.locator("#map-cell-list button").count(), afterGrid.count);
 
+    await page.getByRole("link", { name: "Semantics", exact: true }).click();
+    await page.locator(".ontology-page").waitFor();
+    const semanticsText = await page.locator(".ontology-page").textContent();
+    assert.ok(semanticsText.includes("Classes and mappings"));
+    assert.ok(semanticsText.includes("SHACL rules"));
+    await page.locator("#ontology-query").waitFor();
+    await page.getByRole("button", { name: "Run query" }).click();
+    await page.locator(".ontology-query-result .term-table").waitFor();
+    assert.ok(
+      (await page.locator(".ontology-query-result tbody tr").count()) > 0,
+      "SPARQL default query returned no rows"
+    );
+    await screenshot(page, "04-semantics.png");
+
     await page.getByRole("link", { name: "Translate", exact: true }).click();
     await page.locator("#translate-text").waitFor();
     assert.equal(await page.locator("#translate-owner").inputValue(), "demo-peer");
@@ -248,8 +262,8 @@ async function main() {
     await mobilePage.getByRole("heading", { name: /The same word\. Three meanings\./ }).waitFor();
     assert.ok(await mobilePage.locator(".rail").isVisible());
     assert.ok(await mobilePage.locator(".mobile-brand").isVisible());
-    assert.equal(await mobilePage.locator(".rail-link").count(), 5);
-    for (const name of ["Overview", "Lexicon", "Map", "Translate", "Bridge"]) {
+    assert.equal(await mobilePage.locator(".rail-link").count(), 6);
+    for (const name of ["Overview", "Lexicon", "Map", "Semantics", "Translate", "Bridge"]) {
       assert.ok(
         await mobilePage.getByRole("link", { name, exact: true }).isVisible(),
         `mobile navigation is missing ${name}`
@@ -285,7 +299,7 @@ async function main() {
       layoutPage.on("pageerror", (error) => failures.push(`${name} pageerror: ${error.message}`));
       await layoutPage.goto(base, { waitUntil: "domcontentloaded" });
       await layoutPage.getByRole("heading", { name: /The same word\. Three meanings\./ }).waitFor();
-      assert.equal(await layoutPage.locator(".rail-link").count(), 5);
+      assert.equal(await layoutPage.locator(".rail-link").count(), 6);
       const layoutOverflow = await layoutPage.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth + 1
       );

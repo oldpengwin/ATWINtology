@@ -1,11 +1,11 @@
 # Data model
 
 Storage is one SQLite database at `<home>/lexicon.db`, WAL mode, schema version
-4, with foreign keys enabled for every connection. All timestamps are UTC epoch
+5, with foreign keys enabled for every connection. All timestamps are UTC epoch
 milliseconds unless a column name ends in `_token` or `minute`.
 
-The schema is in `src/atwintology/schema.sql`. Initialization migrates schema 1,
-2, and 3 forward to 4; an unknown `PRAGMA user_version` is refused rather than
+The schema is in `src/atwintology/schema.sql`. Initialization migrates schema 1
+through 4 forward to 5; an unknown `PRAGMA user_version` is refused rather than
 guessed at. There is no down-migration.
 
 ## Ownership and lanes
@@ -38,9 +38,11 @@ merge terms.
 
 | Table | Purpose |
 | --- | --- |
-| `senses` | current definition, definition vector and dimension, source/model/confidence, usage, running context vector, first/last seen |
+| `senses` | current definition, definition vector and dimension, source/model/confidence, usage, running context vector, first/last seen, and the approved-revision pointer/at/by |
 | `sense_revisions` | immutable definition rows with vector, source/model/confidence, observation id, observed/created time, accepted flag, optional note |
+| `sense_approvals` | append-only approval/withdrawal decisions: owner, sense, exact revision, decision, steward, note, validation digest/triples, time |
 | `sense_relations` | `equivalent` or `contrast` between two senses with an optional note |
+| `v_sense_index` | mapping view: one sense row with its term, lexicon, current and approved revision columns for R2RML |
 
 A `senses` row is the current meaning. Its `current_revision_id` points at one
 `sense_revisions` row; updating a meaning appends a revision and moves the
@@ -50,6 +52,33 @@ definition whose vector falls outside the merge threshold creates a second
 `senses` row instead. Definitions that differ by a negation marker or a clear
 morphological negation (`not`, `no`, `un-`, `non-`, `anti-`, `-less`) do not
 merge through the automatic path.
+
+`senses.approved_revision_id` pins the revision a human approved. A later agent
+or model revision moves `current_revision_id` but not the approved pointer; the
+difference is surfaced as `approval_stale`. `approved_at` and `approved_by` are
+the last decision, and `sense_approvals` is the complete log. A withdrawal
+leaves `approved_revision_id` NULL and appends a `withdraw` row with a NULL
+revision. The table is append-only; no row is edited or deleted by the service.
+The current and approved revision pointers are the governed state; the log is
+the evidence.
+
+`sense_approvals` has one row per decision:
+
+| Column | Meaning |
+| --- | --- |
+| `owner_id`, `sense_id` | the owner and sense the decision concerns |
+| `revision_id` | the exact `sense_revisions` row for an approval; NULL for a withdrawal |
+| `decision` | `approve` or `withdraw` |
+| `approver` | `owner`, `human:<credential-id>`, `migration`, or the master label |
+| `note` | optional 500-character note |
+| `validation_digest`, `validation_triples` | the graph digest and triple count that the approval covered; NULL for withdrawals and migration-grandfathered rows |
+| `created_at` | decision time |
+
+The schema v5 migration grandfathers existing human-lane definitions: it inserts
+one approval with the `migration` steward and the note "Grandfathered from the
+human lane when approval became explicit." Agent and model definitions are not
+grandfathered. New approvals from the service carry the validation digest and
+triple count; the SHACL shape requires them except for the migration steward.
 
 `source` is one of:
 
@@ -157,12 +186,15 @@ are separate committed transactions; the model call is not transactional.
 | `agent_cursors` | last acknowledged event sequence per credential and client id, with last-seen/acked times |
 
 A language event is inserted in the same transaction as the sense change,
-clarification, relation, or act it describes. A `sense.created`/`sense.revised`
-payload carries the term, definition, source, model, confidence, and provisional
-flag; a clarification/relation payload carries the two sense ids and the
-resolution; an act event carries the act id, kind, addressee, term/sense, and
-short text. An observation that adds no sense emits no language event. Reindexing
-emits none: it changes vectors, not meanings.
+clarification, relation, approval, or act it describes. A
+`sense.created`/`sense.revised` payload carries the term, definition, source,
+model, confidence, and provisional flag; a clarification/relation payload carries
+the two sense ids and the resolution; a `sense.approved`/`sense.withdrawn`
+payload carries the sense and revision, the approver, the note and the validation
+digest (with the target lane when it differs); an act event carries the act id,
+kind, addressee,
+term/sense, and short text. An observation that adds no sense emits no language
+event. Reindexing emits none: it changes vectors, not meanings.
 
 The event sequence is global and monotonic; the owner index is
 `(owner_id, seq)`. Cursors are scoped to one credential plus one client id, so
@@ -202,8 +234,8 @@ the durable embedding table; write-path embeddings do.
 
 Other metadata keys:
 
-- `mutation_epoch` — incremented on term/sense/vector mutations; used by the
-  in-process vector and FTS caches.
+- `mutation_epoch` — incremented on term/sense/vector/approval mutations; used
+  by the in-process vector and FTS caches.
 - `calibration` — the pinned embedding space, the configured merge/assign/
   clarify/translation/retrieval thresholds, and a deterministic 256-definition
   pair baseline (p50/p90/p99). It is a reference record; the thresholds are not

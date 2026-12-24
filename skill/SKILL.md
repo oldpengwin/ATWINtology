@@ -34,7 +34,17 @@ ad hoc SQL or free-form HTTP reads:
 - `atwin_search` — hybrid ranked search;
 - `atwin_suggest` — a short ranked search;
 - `atwin_stats` — owner-scoped counts and language-feed status;
-- `atwin_validate` — a read-only grammar check for a language-mesh act.
+- `atwin_validate` — a read-only grammar check for a language-mesh act;
+- `atwin_describe` — the T-Box classes, properties, SHACL rules and R2RML mapping;
+- `atwin_validate_ontology` — run SHACL and OWL-RL over the materialized graph;
+- `atwin_sparql` — run a bounded, read-only SELECT/ASK query over the graph.
+
+A sense's governed meaning is `approved_definition`. A current definition without
+an approval is a proposal, and a newer revision after an approval is
+`approval_stale`; treat both as not governed. Approval is a human action: an
+agent credential cannot approve or withdraw. Do not present a proposal as the
+approved meaning, and do not invent a meaning from the ontology; the graph
+describes the recorded meanings, it does not create them.
 
 The process is bound to one owner, authenticates `ATWINTOLOGY_MCP_TOKEN` on
 every call, and exposes no write tools. It never accepts an owner override and
@@ -43,8 +53,10 @@ sandbox; the host can invoke any exposed tool. `atwin_validate` is the read-only
 grammar check, not a write: it emits no event or act, does not create a lane,
 and reserves no id or cursor. A valid result is advisory; the HTTP write path
 rechecks inside its transaction and remains the authority. Translation,
-clarification, and other reads not exposed by these tools stay on the CLI/HTTP
-read model.
+clarification, export and approval history are not MCP write paths; use the
+CLI/HTTP read model for them. `atwin_sparql` is read-only: it refuses SPARQL
+Update, `SERVICE`, `FROM`, `REGEX`, `REPLACE` and unbounded property paths, and
+it runs against one owner with a 30-second, 1,000-row and small-query cap.
 
 Writes stay on the HTTP API/CLI or a host adapter such as the DeepSeek Harness
 (DSH) Cordis adapter, which uses the same HTTP write endpoints. The host

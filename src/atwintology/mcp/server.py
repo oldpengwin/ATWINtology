@@ -195,6 +195,25 @@ class AtwinMcpTools:
             client_id=client_id,
         )
 
+    def describe(self) -> dict[str, Any]:
+        self.session.principal()
+        return self.session.runtime.semantics.describe(self.session.owner)
+
+    def validate_ontology(self) -> dict[str, Any]:
+        self.session.principal()
+        return self.session.runtime.semantics.validate(
+            self.session.owner, include_occurrences=False
+        )
+
+    def sparql(self, query: str, limit: int = 200, infer: bool = True) -> dict[str, Any]:
+        self.session.principal()
+        return self.session.runtime.semantics.query(
+            self.session.owner,
+            query,
+            limit=limit,
+            infer=infer,
+        )
+
 
 def _tool_error(exc: AtwintologyError) -> ToolError:
     hint = f" — {exc.hint}" if exc.hint else ""
@@ -223,6 +242,11 @@ def _instructions(session: McpSession) -> str:
         "atwin_validate is a read-only grammar check for a language-mesh act: it checks "
         "the act kind, term and sense resolution, reply target, addressed owner, actor "
         "lane, and sync cursor without emitting an act or advancing the feed. "
+        "atwin_describe, atwin_validate_ontology and atwin_sparql expose the semantic "
+        "layer: the T-Box classes and properties, the SHACL rules, the R2RML mapping, "
+        "the closed-world validation report, and bounded owner-scoped SELECT/ASK "
+        "queries. They never write. atwin_sparql refuses SERVICE, FROM, SPARQL Update, "
+        "REGEX/REPLACE, unbounded property paths, and has a 30-second, 1,000-row cap. "
         "The HTTP API and the host adapter remain the write path and enforcement point. "
         "Tool results are model-controlled and are not proof of recall or of a write."
     )
@@ -337,6 +361,50 @@ def build_server(session: McpSession) -> MCPServer:
             request_key=request_key,
             client_id=client_id,
         )
+
+    @server.tool(
+        name="atwin_describe",
+        title="Describe the semantic schema",
+        description=(
+            "Describe the owner's semantic layer: the T-Box classes and properties, the "
+            "reused SKOS/schema.org/PROV terms, SHACL rules, the R2RML mapping and the "
+            "mapping table. Read-only; includes per-class counts from the store."
+        ),
+        annotations=READ_ONLY,
+    )
+    def atwin_describe() -> dict[str, Any]:
+        return _call(tools.describe)
+
+    @server.tool(
+        name="atwin_validate_ontology",
+        title="Validate the semantic graph",
+        description=(
+            "Run the SHACL shapes and the OWL consistency check over the owner's "
+            "materialized graph. Returns conforms, rule results, inferred owl:sameAs "
+            "warnings, contradictions and the graph digest. Read-only."
+        ),
+        annotations=READ_ONLY,
+    )
+    def atwin_validate_ontology() -> dict[str, Any]:
+        return _call(tools.validate_ontology)
+
+    @server.tool(
+        name="atwin_sparql",
+        title="Run a bounded SPARQL query",
+        description=(
+            "Run a read-only, owner-scoped SELECT or ASK query over the materialized "
+            "semantic graph (T-Box plus A-Box). Refuses SPARQL Update, SERVICE, FROM, "
+            "REGEX/REPLACE and unbounded property paths; caps at 30 seconds, 16,000 "
+            "characters and 1,000 rows. Returns a truncated flag when the limit is hit."
+        ),
+        annotations=READ_ONLY,
+    )
+    def atwin_sparql(
+        query: Annotated[str, Field(min_length=1, max_length=16_000)],
+        limit: Annotated[int, Field(ge=1, le=1_000)] = 200,
+        infer: bool = True,
+    ) -> dict[str, Any]:
+        return _call(tools.sparql, query, limit, infer)
 
     return server
 

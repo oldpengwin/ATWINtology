@@ -1,26 +1,36 @@
 {
-  "atwin_lookup": {
+  "atwin_describe": {
+    "name": "atwin_describe",
+    "title": "Describe the semantic schema",
+    "description": "Describe the owner's semantic layer: the T-Box classes and properties, the reused SKOS/schema.org/PROV terms, SHACL rules, the R2RML mapping and the mapping table. Read-only; includes per-class counts from the store.",
+    "inputSchema": {
+      "properties": {},
+      "title": "atwin_describeArguments",
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": true,
+      "title": "atwin_describeDictOutput",
+      "type": "object"
+    },
     "annotations": {
+      "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
-      "openWorldHint": false,
-      "readOnlyHint": true
-    },
+      "openWorldHint": false
+    }
+  },
+  "atwin_lookup": {
+    "name": "atwin_lookup",
+    "title": "Look up a term",
     "description": "Exact term lookup in the bound owner and lane. Returns found=false when the term is absent. Uses the same owner and lane rules as GET /api/v1/term.",
     "inputSchema": {
       "properties": {
-        "model": {
-          "anyOf": [
-            {
-              "maxLength": 120,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Model"
+        "term": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Term",
+          "type": "string"
         },
         "scope": {
           "anyOf": [
@@ -39,11 +49,18 @@
           "default": null,
           "title": "Scope"
         },
-        "term": {
-          "maxLength": 80,
-          "minLength": 1,
-          "title": "Term",
-          "type": "string"
+        "model": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
         }
       },
       "required": [
@@ -52,51 +69,24 @@
       "title": "atwin_lookupArguments",
       "type": "object"
     },
-    "name": "atwin_lookup",
     "outputSchema": {
       "additionalProperties": true,
       "title": "atwin_lookupDictOutput",
       "type": "object"
     },
-    "title": "Look up a term"
-  },
-  "atwin_search": {
     "annotations": {
+      "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
-      "openWorldHint": false,
-      "readOnlyHint": true
-    },
+      "openWorldHint": false
+    }
+  },
+  "atwin_search": {
+    "name": "atwin_search",
+    "title": "Search the lexicon",
     "description": "Hybrid ranked search (exact, lexical, and vector) in the bound owner and lane. Returns scored term/sense items and supports limit/offset. Same ranking as GET /api/v1/terms with q.",
     "inputSchema": {
       "properties": {
-        "limit": {
-          "default": 20,
-          "maximum": 200,
-          "minimum": 1,
-          "title": "Limit",
-          "type": "integer"
-        },
-        "model": {
-          "anyOf": [
-            {
-              "maxLength": 120,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Model"
-        },
-        "offset": {
-          "default": 0,
-          "maximum": 100000,
-          "minimum": 0,
-          "title": "Offset",
-          "type": "integer"
-        },
         "query": {
           "title": "Query",
           "type": "string"
@@ -117,6 +107,33 @@
           ],
           "default": null,
           "title": "Scope"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "limit": {
+          "default": 20,
+          "maximum": 200,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
         }
       },
       "required": [
@@ -125,37 +142,67 @@
       "title": "atwin_searchArguments",
       "type": "object"
     },
-    "name": "atwin_search",
     "outputSchema": {
       "additionalProperties": true,
       "title": "atwin_searchDictOutput",
       "type": "object"
     },
-    "title": "Search the lexicon"
-  },
-  "atwin_stats": {
     "annotations": {
+      "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
-      "openWorldHint": false,
-      "readOnlyHint": true
+      "openWorldHint": false
+    }
+  },
+  "atwin_sparql": {
+    "name": "atwin_sparql",
+    "title": "Run a bounded SPARQL query",
+    "description": "Run a read-only, owner-scoped SELECT or ASK query over the materialized semantic graph (T-Box plus A-Box). Refuses SPARQL Update, SERVICE, FROM, REGEX/REPLACE and unbounded property paths; caps at 30 seconds, 16,000 characters and 1,000 rows. Returns a truncated flag when the limit is hit.",
+    "inputSchema": {
+      "properties": {
+        "query": {
+          "maxLength": 16000,
+          "minLength": 1,
+          "title": "Query",
+          "type": "string"
+        },
+        "limit": {
+          "default": 200,
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "infer": {
+          "default": true,
+          "title": "Infer",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "title": "atwin_sparqlArguments",
+      "type": "object"
     },
+    "outputSchema": {
+      "additionalProperties": true,
+      "title": "atwin_sparqlDictOutput",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  "atwin_stats": {
+    "name": "atwin_stats",
+    "title": "Lexicon and language stats",
     "description": "Owner-scoped corpus counts and coverage from the selected view, plus the owner's language-feed status. Does not return global or cross-owner totals.",
     "inputSchema": {
       "properties": {
-        "model": {
-          "anyOf": [
-            {
-              "maxLength": 120,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Model"
-        },
         "scope": {
           "anyOf": [
             {
@@ -172,35 +219,6 @@
           ],
           "default": null,
           "title": "Scope"
-        }
-      },
-      "title": "atwin_statsArguments",
-      "type": "object"
-    },
-    "name": "atwin_stats",
-    "outputSchema": {
-      "additionalProperties": true,
-      "title": "atwin_statsDictOutput",
-      "type": "object"
-    },
-    "title": "Lexicon and language stats"
-  },
-  "atwin_suggest": {
-    "annotations": {
-      "destructiveHint": false,
-      "idempotentHint": true,
-      "openWorldHint": false,
-      "readOnlyHint": true
-    },
-    "description": "Short ranked completion list for a query. Exact lookup is folded into the search ranking; returns the same evidence shape as atwin_search.",
-    "inputSchema": {
-      "properties": {
-        "limit": {
-          "default": 5,
-          "maximum": 20,
-          "minimum": 1,
-          "title": "Limit",
-          "type": "integer"
         },
         "model": {
           "anyOf": [
@@ -214,7 +232,29 @@
           ],
           "default": null,
           "title": "Model"
-        },
+        }
+      },
+      "title": "atwin_statsArguments",
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": true,
+      "title": "atwin_statsDictOutput",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  "atwin_suggest": {
+    "name": "atwin_suggest",
+    "title": "Suggest terms",
+    "description": "Short ranked completion list for a query. Exact lookup is folded into the search ranking; returns the same evidence shape as atwin_search.",
+    "inputSchema": {
+      "properties": {
         "query": {
           "title": "Query",
           "type": "string"
@@ -235,6 +275,26 @@
           ],
           "default": null,
           "title": "Scope"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "limit": {
+          "default": 5,
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
         }
       },
       "required": [
@@ -243,31 +303,31 @@
       "title": "atwin_suggestArguments",
       "type": "object"
     },
-    "name": "atwin_suggest",
     "outputSchema": {
       "additionalProperties": true,
       "title": "atwin_suggestDictOutput",
       "type": "object"
     },
-    "title": "Suggest terms"
-  },
-  "atwin_validate": {
     "annotations": {
+      "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
-      "openWorldHint": false,
-      "readOnlyHint": true
-    },
+      "openWorldHint": false
+    }
+  },
+  "atwin_validate": {
+    "name": "atwin_validate",
+    "title": "Validate a language act",
     "description": "Read-only grammar check for a language-mesh act. Validates the act kind, term/sense resolution, reply target, addressed owner, actor lane, and the agent sync cursor using the same rules as POST /api/v1/language/act. It returns structured issues and never writes an act or advances the feed.",
     "inputSchema": {
       "$defs": {
         "ActTarget": {
           "description": "The addressed agent for a language-mesh act.",
           "properties": {
-            "client_id": {
+            "owner": {
               "anyOf": [
                 {
-                  "maxLength": 128,
+                  "maxLength": 64,
                   "type": "string"
                 },
                 {
@@ -275,7 +335,7 @@
                 }
               ],
               "default": null,
-              "title": "Client Id"
+              "title": "Owner"
             },
             "model": {
               "anyOf": [
@@ -290,10 +350,10 @@
               "default": null,
               "title": "Model"
             },
-            "owner": {
+            "client_id": {
               "anyOf": [
                 {
-                  "maxLength": 64,
+                  "maxLength": 128,
                   "type": "string"
                 },
                 {
@@ -301,7 +361,7 @@
                 }
               ],
               "default": null,
-              "title": "Owner"
+              "title": "Client Id"
             }
           },
           "title": "ActTarget",
@@ -320,10 +380,28 @@
           "title": "Act",
           "type": "string"
         },
-        "client_id": {
+        "term": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Term",
+          "type": "string"
+        },
+        "sense_id": {
           "anyOf": [
             {
-              "maxLength": 128,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sense Id"
+        },
+        "text": {
+          "anyOf": [
+            {
               "type": "string"
             },
             {
@@ -331,7 +409,18 @@
             }
           ],
           "default": null,
-          "title": "Client Id"
+          "title": "Text"
+        },
+        "to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "reply_to": {
           "anyOf": [
@@ -359,28 +448,10 @@
           "default": null,
           "title": "Request Key"
         },
-        "sense_id": {
+        "client_id": {
           "anyOf": [
             {
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Sense Id"
-        },
-        "term": {
-          "maxLength": 80,
-          "minLength": 1,
-          "title": "Term",
-          "type": "string"
-        },
-        "text": {
-          "anyOf": [
-            {
+              "maxLength": 128,
               "type": "string"
             },
             {
@@ -388,18 +459,7 @@
             }
           ],
           "default": null,
-          "title": "Text"
-        },
-        "to": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ActTarget"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
+          "title": "Client Id"
         }
       },
       "required": [
@@ -409,12 +469,37 @@
       "title": "atwin_validateArguments",
       "type": "object"
     },
-    "name": "atwin_validate",
     "outputSchema": {
       "additionalProperties": true,
       "title": "atwin_validateDictOutput",
       "type": "object"
     },
-    "title": "Validate a language act"
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  "atwin_validate_ontology": {
+    "name": "atwin_validate_ontology",
+    "title": "Validate the semantic graph",
+    "description": "Run the SHACL shapes and the OWL consistency check over the owner's materialized graph. Returns conforms, rule results, inferred owl:sameAs warnings, contradictions and the graph digest. Read-only.",
+    "inputSchema": {
+      "properties": {},
+      "title": "atwin_validate_ontologyArguments",
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": true,
+      "title": "atwin_validate_ontologyDictOutput",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
   }
 }

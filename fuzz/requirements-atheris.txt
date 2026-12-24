@@ -1,7 +1,8 @@
 # Fuzz-harness dependencies.
 # Linux x86_64 with CPython 3.12 only: the Atheris wheel is platform and
 # interpreter specific, so each hash below belongs to exactly one artifact.
-# Regenerate and review deliberately; this file is not a runtime dependency pin.
+# Regenerate and review deliberately; this pins the fuzz environment, not the
+# application lock.
 --only-binary=:all:
 
 atheris==3.1.0 \
@@ -11,11 +12,28 @@ atheris==3.1.0 \
 numpy==2.2.6 \
     --hash=sha256:fd83c01228a688733f1ded5201c678f0c53ecc1006ffbc404db9f7a899ac6249
 
+# The API and tokenize targets import the package; the package now imports the
+# semantic layer. Pin that runtime closure because this install uses --no-deps.
+rdflib==7.6.0 \
+    --hash=sha256:30c0a3ebf4c0e09215f066be7246794b6492e054e782d7ac2a34c9f70a15e0dd
+pyshacl==0.40.2 \
+    --hash=sha256:edf0a7c15074902a1a420e8cfb89a764a9eed990b6ea15b8c30c40f2220eef61
+owlrl==7.6.2 \
+    --hash=sha256:83347bf7f133979e87b2b18695d51d25510b99cec3f6919b5df05d4fbf058ae0
+pyparsing==3.3.4 \
+    --hash=sha256:908d480b884e4c8418067f47abf4c4a90ac920b2b4e9436d6ca18080337b2dac
+html5rdf==1.2.1 \
+    --hash=sha256:1f519121bc366af3e485310dc8041d2e86e5173c1a320fac3dc9d2604069b83e
+prettytable==3.19.0 \
+    --hash=sha256:66d0eaf75f21198e92ce09e59a12c140be76c78b8a89252e7e87ac8994f96383
+wcwidth==0.9.6 \
+    --hash=sha256:a1e564ff7fc57c735e8d798048c2be7ccad6f6e8caa5e2e44979ec56b98aa85c
+
 # Build backend for the editable install (--no-build-isolation).
 setuptools==84.2.1 \
     --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
-wheel==0.46.2 \
-    --hash=sha256:33ae60725d69eaa249bc1982e739943c23b34b58d51f1cb6253453773aca6e65
-# wheel 0.46 declares this runtime dependency; --require-hashes needs it pinned.
+wheel==0.48.0 \
+    --hash=sha256:3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab
+# wheel declares this runtime dependency; --require-hashes needs it pinned.
 packaging==26.4 \
     --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2

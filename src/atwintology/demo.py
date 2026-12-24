@@ -419,6 +419,22 @@ def seed_demo(runtime: Runtime, *, owner: str = "demo", reset: bool = False) -> 
                 (f"{row['label']} (synthetic)", peer),
             )
         runtime.service.db.bump_epoch()
+    approved = False
+    row = service.db.connection().execute(
+        "SELECT s.id FROM senses s JOIN terms t ON t.id = s.term_id "
+        "JOIN lexicons l ON l.id = t.lexicon_id "
+        "WHERE l.owner_id = ? AND l.kind = 'human' AND t.norm = 'rigorous' "
+        "AND s.current_revision_id IS NOT NULL AND s.approved_revision_id IS NULL "
+        "ORDER BY s.id LIMIT 1",
+        (owner,),
+    ).fetchone()
+    if row is not None:
+        service.approve(
+            owner=owner,
+            sense_id=int(row["id"]),
+            note="Synthetic demo: the steward approved this example.",
+        )
+        approved = True
     counts = service.status()["counts"]
     clarifications = service.list_clarifications(owner, status="open", limit=200)
     return {
@@ -428,5 +444,6 @@ def seed_demo(runtime: Runtime, *, owner: str = "demo", reset: bool = False) -> 
         "terms": counts["terms"],
         "senses": counts["senses"],
         "clarifications": len(clarifications),
+        "approved": approved,
         "synthetic": True,
     }

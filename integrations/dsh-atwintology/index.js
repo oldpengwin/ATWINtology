@@ -117,7 +117,21 @@ async function request(settings, path, { method = "GET", token, client, body } =
   }
 }
 
-function definitionOf(term) {
+function approvedDefinitionOf(term) {
+  if (typeof term?.approved_definition === "string" && term.approved_definition.trim()) {
+    return term.approved_definition.trim();
+  }
+  const senses = term?.senses;
+  if (Array.isArray(senses)) {
+    const sense = senses.find((item) => item?.approved);
+    if (typeof sense?.approved_definition === "string" && sense.approved_definition.trim()) {
+      return sense.approved_definition.trim();
+    }
+  }
+  return "";
+}
+
+function currentDefinitionOf(term) {
   if (typeof term?.definition === "string" && term.definition.trim()) return term.definition;
   if (typeof term?.current_definition === "string" && term.current_definition.trim()) return term.current_definition;
   const lanes = term?.lanes;
@@ -160,9 +174,19 @@ function buildContext(settings, updates, terms) {
     lines.push("", "Relevant terms for this prompt:");
     for (const term of list) {
       const title = term?.term ?? term?.name ?? term?.headword;
-      const definition = definitionOf(term);
       if (!title) continue;
-      lines.push(`- ${title}: ${definition || "(no current definition)"}`);
+      const approved = approvedDefinitionOf(term);
+      const current = currentDefinitionOf(term);
+      if (approved) {
+        lines.push(`- ${title}: ${approved} (approved)`);
+        if (current && current !== approved) {
+          lines.push(`  current proposal (not approved): ${current}`);
+        }
+      } else {
+        lines.push(
+          `- ${title}: ${current || "(no current definition)"}${current ? " (proposal; not approved)" : ""}`,
+        );
+      }
     }
   }
   if (events.length === 0 && list.length === 0) return "";

@@ -37,6 +37,7 @@
       <nav class="site-nav" aria-label="Primary">
         <a href="#problem">The problem</a>
         <a href="#grid">The grid</a>
+        <a href="#semantics">Semantics</a>
         <a href="#slang">Your words</a>
         <a href="#install">Install</a>
         <a class="nav-gh" href="https://github.com/oldpengwin/ATWINtology" rel="noopener">GitHub</a>
@@ -57,6 +58,7 @@
     <nav aria-label="Mobile">
       <a href="#problem">The problem</a>
       <a href="#grid">The grid</a>
+      <a href="#semantics">Semantics</a>
       <a href="#slang">Your words</a>
       <a href="#install">Install</a>
       <a href="https://github.com/oldpengwin/ATWINtology" rel="noopener">GitHub</a>
@@ -70,7 +72,7 @@
       <div class="hero-fade" aria-hidden="true"></div>
       <div class="wrap hero-content">
         <h1 id="hero-title">Humans are bad at explaining themselves.<br><em class="hero-em">Your agents shouldn&rsquo;t have to guess.</em></h1>
-        <p class="hero-lead">ATWINtology builds a local dictionary of what your words actually mean as you work. Words move on a grid when their meaning changes, and agents get stopped if they act on an old definition.</p>
+        <p class="hero-lead">ATWINtology builds a local dictionary of what your words actually mean as you work. The meaning is written down as open-standard semantics and approved by you, not guessed by a model. Words move on a grid when their meaning changes, and agents get stopped if they act on an old definition.</p>
         <div class="hero-actions">
           <a class="cta-pill" href="#install">Run it locally</a>
           <a class="cta-ghost" href="https://github.com/oldpengwin/ATWINtology" rel="noopener">GitHub</a>
@@ -104,11 +106,11 @@
               <div class="compare-col is-good">
                 <div class="compare-tag">With ATWINtology</div>
                 <ul class="compare-lines">
-                  <li><span class="who who-you">You</span> already defined <code>safe</code> = <strong>covered by tests</strong>.</li>
-                  <li><span class="who who-a">Agent 1</span> adds <strong>reversible</strong> to the shared record.</li>
-                  <li><span class="who who-b">Agent 2</span> tries to write on an old meaning → <strong>stopped (409)</strong>, syncs, and adds <strong>no data loss</strong>.</li>
+                  <li><span class="who who-you">You</span> approved <code>safe</code> = <strong>covered by tests</strong>.</li>
+                  <li><span class="who who-a">Agent 1</span> proposes <strong>reversible</strong>; you approve the combined revision.</li>
+                  <li><span class="who who-b">Agent 2</span> tries to write on an old meaning → <strong>stopped (409)</strong>, syncs, and proposes <strong>no data loss</strong>.</li>
                 </ul>
-                <p class="compare-end is-good">One shared meaning. Green migration.</p>
+                <p class="compare-end is-good">One governed revision. Green migration.</p>
               </div>
             </div>
           </div>
@@ -126,7 +128,7 @@
           </div>
           <div class="band-body">
             <h2 id="grid-title">Words that mean the same thing<br><em>drift next to each other.</em></h2>
-            <p class="band-sub">Not a static list. Not a messy node graph. Just a grid of your words with their meaning underneath. When a word changes, it moves. When two words get too close, it asks you.</p>
+            <p class="band-sub">Not a static list. Not a tangle of lines. Just a grid of your words with their meaning underneath. When a word changes, it moves. When two words get too close, it asks you.</p>
 
             <!-- SIMPLE 2-MODE SWITCHER -->
             <div class="demo-bar" role="group" aria-label="Grid demo scenes">
@@ -160,12 +162,39 @@
       </div>
     </section>
 
-    <!-- 03 YOUR SLANG & YOUR TRENDS -->
-    <section class="band" id="slang" aria-labelledby="slang-title">
+    <!-- 03 THE WRITTEN MEANING LAYER -->
+    <section class="band" id="semantics" aria-labelledby="semantics-title">
       <div class="wrap">
         <div class="band-grid">
           <div class="band-rail">
             <span class="band-no">03</span>
+            <span class="halftone-bar" aria-hidden="true"></span>
+          </div>
+          <div class="band-body">
+            <h2 id="semantics-title">Your words, written down.<br><em>Not guessed by the machine.</em></h2>
+            <blockquote class="pull-quote">
+              &ldquo;The machines are getting very good at guessing, but what our words mean, what we agree is true, nobody can guess that for us. We just have to write it down.&rdquo;
+              <cite>Martin Ristov, <a href="https://youtu.be/lbFjTa9NO3A" rel="noopener">Ontologies 101</a> (38:26)</cite>
+            </blockquote>
+            <p class="band-sub">The meaning layer is explicit: RDF facts, RDFS kinds, OWL rules, SHACL checks and an R2RML mapping back to the SQLite file. It is the design of <a href="https://github.com/aws/context-ontology-accelerator" rel="noopener">the AWS Context Ontology Accelerator</a>, not a proprietary guess. The graph is materialized on demand; the single SQLite file stays the source of record.</p>
+            <div class="facts-row">
+              <div class="fact"><span class="fact-num">RDF &middot; OWL</span><span class="fact-label">facts, kinds and rules in open standards</span></div>
+              <div class="fact"><span class="fact-num">SHACL + OWL-RL</span><span class="fact-label">checks and consequences, run together</span></div>
+              <div class="fact"><span class="fact-num">Human</span><span class="fact-label">approves the exact revision that is governed</span></div>
+            </div>
+            <p class="band-sub">Agents can propose. A human steward approves or withdraws, an agent credential cannot, and every approval keeps the revision and validation receipt. Describe, validate, export and bounded SPARQL are read-only and scoped to one owner.</p>
+            <p class="band-sub"><a href="https://github.com/oldpengwin/ATWINtology/blob/main/docs/ONTOLOGY.md" rel="noopener">Read the source lineage, the full model and the deliberate deviations &rarr;</a></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 YOUR SLANG & YOUR TRENDS -->
+    <section class="band" id="slang" aria-labelledby="slang-title">
+      <div class="wrap">
+        <div class="band-grid">
+          <div class="band-rail">
+            <span class="band-no">04</span>
             <span class="halftone-bar" aria-hidden="true"></span>
           </div>
           <div class="band-body">
@@ -211,12 +240,12 @@
       </div>
     </section>
 
-    <!-- 04 INSTALL -->
+    <!-- 05 INSTALL -->
     <section class="band" id="install" aria-labelledby="install-title">
       <div class="wrap">
         <div class="band-grid">
           <div class="band-rail">
-            <span class="band-no">04</span>
+            <span class="band-no">05</span>
             <span class="halftone-bar" aria-hidden="true"></span>
           </div>
           <div class="band-body">
@@ -256,6 +285,7 @@
         <a href="https://github.com/oldpengwin/ATWINtology" rel="noopener">GitHub</a>
         <a href="https://github.com/oldpengwin/ATWINtology/blob/main/benchmarks/README.md" rel="noopener">Benchmarks</a>
         <a href="https://github.com/oldpengwin/ATWINtology/blob/main/docs/API.md" rel="noopener">API</a>
+        <a href="https://github.com/oldpengwin/ATWINtology/blob/main/docs/ONTOLOGY.md" rel="noopener">Ontology</a>
         <a href="https://github.com/oldpengwin/ATWINtology/blob/main/skill/SKILL.md" rel="noopener">SKILL.md</a>
       </nav>
     </div>

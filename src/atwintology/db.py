@@ -18,7 +18,7 @@ from typing import Iterator
 from .errors import StorageBusy, StorageError
 
 LOG = logging.getLogger(__name__)
-CURRENT_SCHEMA = 4
+CURRENT_SCHEMA = 5
 BEGIN_RETRIES = 3
 BEGIN_BACKOFF_SECONDS = 0.05
 BACKUP_MANIFEST_SUFFIX = ".manifest.json"
@@ -270,11 +270,16 @@ class Database:
                     self._migrate_v1_to_v2(conn)
                     self._migrate_v2_to_v3(conn)
                     self._migrate_v3_to_v4(conn)
+                    self._migrate_v4_to_v5(conn)
                 elif version == 2:
                     self._migrate_v2_to_v3(conn)
                     self._migrate_v3_to_v4(conn)
+                    self._migrate_v4_to_v5(conn)
                 elif version == 3:
                     self._migrate_v3_to_v4(conn)
+                    self._migrate_v4_to_v5(conn)
+                elif version == 4:
+                    self._migrate_v4_to_v5(conn)
                 elif version != CURRENT_SCHEMA:
                     raise StorageError(
                         f"Database schema {version} is not supported by this build",
@@ -370,6 +375,98 @@ class Database:
             "CREATE INDEX idx_agent_cursors_credential ON agent_cursors (credential_id)"
         )
         conn.execute("PRAGMA user_version = 4")
+
+    def _migrate_v4_to_v5(self, conn: sqlite3.Connection) -> None:
+        """Add explicit approval and the one-hop sense mapping view.
+
+        Human-lane definitions that already existed are grandfathered as
+        approvals: they were the owner's own written meanings in the owner's
+        own lane, and silently demoting them would change what agents were
+        already reading. Agent and model proposals are not grandfathered.
+        """
+        existing = {
+            str(row[1]) for row in conn.execute("PRAGMA table_info(senses)").fetchall()
+        }
+        if "approved_revision_id" not in existing:
+            conn.execute(
+                "ALTER TABLE senses ADD COLUMN approved_revision_id INTEGER "
+                "REFERENCES sense_revisions(id) ON DELETE SET NULL"
+            )
+        if "approved_at" not in existing:
+            conn.execute("ALTER TABLE senses ADD COLUMN approved_at INTEGER")
+        if "approved_by" not in existing:
+            conn.execute("ALTER TABLE senses ADD COLUMN approved_by TEXT")
+        fresh_approvals = (
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                "AND name = 'sense_approvals'"
+            ).fetchone()
+            is None
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS sense_approvals ("
+            "id INTEGER PRIMARY KEY, "
+            "owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE, "
+            "sense_id INTEGER NOT NULL REFERENCES senses(id) ON DELETE CASCADE, "
+            "revision_id INTEGER REFERENCES sense_revisions(id) ON DELETE CASCADE, "
+            "decision TEXT NOT NULL DEFAULT 'approve' "
+            "CHECK (decision IN ('approve', 'withdraw')), "
+            "approver TEXT NOT NULL, note TEXT, validation_digest TEXT, "
+            "validation_triples INTEGER, created_at INTEGER NOT NULL, "
+            "CHECK ((decision = 'approve' AND revision_id IS NOT NULL) "
+            "OR (decision = 'withdraw' AND revision_id IS NULL)))"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_approvals_sense ON sense_approvals "
+            "(owner_id, sense_id, id DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_approvals_owner ON sense_approvals "
+            "(owner_id, created_at DESC)"
+        )
+        conn.execute(
+            "CREATE VIEW IF NOT EXISTS v_sense_index AS "
+            "SELECT s.id, s.term_id, s.current_revision_id, s.definition, s.source, "
+            "s.model, s.confidence, s.usage_count, s.created_at, s.updated_at, "
+            "s.first_seen, s.last_seen, s.approved_revision_id, s.approved_at, "
+            "s.approved_by, t.norm AS term_norm, t.display AS term_display, "
+            "t.stem AS term_stem, t.lexicon_id AS lexicon_id, "
+            "l.kind AS lexicon_kind, l.model AS lexicon_model, "
+            "l.label AS lexicon_label "
+            "FROM senses s JOIN terms t ON t.id = s.term_id "
+            "JOIN lexicons l ON l.id = t.lexicon_id"
+        )
+        now = int(time.time() * 1000)
+        rows = (
+            conn.execute(
+                "SELECT s.id AS sense_id, s.current_revision_id AS revision_id, "
+                "l.owner_id AS owner_id "
+                "FROM senses s JOIN sense_revisions r ON r.id = s.current_revision_id "
+                "JOIN terms t ON t.id = s.term_id JOIN lexicons l ON l.id = t.lexicon_id "
+                "WHERE l.kind = 'human' AND TRIM(s.definition) <> ''"
+            ).fetchall()
+            if fresh_approvals
+            else []
+        )
+        for row in rows:
+            conn.execute(
+                "INSERT INTO sense_approvals "
+                "(owner_id, sense_id, revision_id, decision, approver, note, created_at) "
+                "VALUES (?, ?, ?, 'approve', 'migration', ?, ?)",
+                (
+                    row["owner_id"],
+                    row["sense_id"],
+                    row["revision_id"],
+                    "Grandfathered from the human lane when approval became explicit.",
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE senses SET approved_revision_id = ?, approved_at = ?, "
+                "approved_by = 'migration' WHERE id = ?",
+                (row["revision_id"], now, row["sense_id"]),
+            )
+        conn.execute("PRAGMA user_version = 5")
 
     # -- small metadata helpers -------------------------------------------------
 

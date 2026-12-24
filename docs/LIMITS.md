@@ -67,8 +67,9 @@ The benchmark script and the machine/time details are in
   claim that the words are synonyms. Grid positions are recomputed, not stored.
 - **Sense history is not a branch/merge DAG.** A sense has revisions; different
   meanings are separate senses. There is no operation to merge two senses or
-  restore a prior revision. The record is inspectable; it is not a Git-like
-  version tree.
+  restore a prior revision as the current revision. Approval can point at an
+  older revision (the governed rollback), but the revision history itself is
+  append-only. The record is inspectable; it is not a Git-like version tree.
 - **Clarification detection is pairwise and exact.** A new or changed sense is
   compared with other senses in its lexicon. The queue has a cap of 250 open
   rows per owner; beyond that, new pairs are skipped with a warning. The
@@ -116,6 +117,30 @@ The benchmark script and the machine/time details are in
   present in the utterance. Extraction can fail; the observation is still stored
   with a degraded warning. It is not a guarantee that the model's meaning is
   correct. Async extraction is replayed if the worker retries before commit.
+- **The semantic layer is a materialized read, not a triple store.** The A-Box
+  is rebuilt from SQLite for a read or query. There is no graph store, graph
+  index, or separate backup; the T-Box, shapes and mapping are versioned by
+  content digest with the package. Validation and query materialize the owner
+  (or a focus neighbourhood) in memory; cost grows with the rows and the OWL-RL
+  closure. Two semantic operations run at once per service; a third waits up to
+  ten seconds, then gets `503 busy`.
+- **SPARQL is intentionally small.** Only SELECT and ASK run. The query is
+  capped at 16,000 characters measured before trimming, 400 lines, 64 triple
+  patterns, 1,000 rows (default 200) and 30 seconds. `SERVICE`, `FROM`,
+  `REGEX`, `REPLACE`, unbounded property paths and SPARQL Update are refused.
+  A query result is a snapshot with a digest, not a live subscription or a
+  write path.
+- **Approval validation covers the focus neighbourhood, not always the owner.**
+  An explicit approval validates the sense, its term's other senses, and the
+  relations/clarifications that connect it, plus the observations that evidence
+  those revisions. `ontology validate` with no focus covers the owner. The normal
+  define/ingest write does not validate; approval is where the reasoner runs. A
+  graph that is invalid elsewhere may therefore still permit a focused approval;
+  the owner-wide validate and the per-request validation report are the wider
+  check. The validation digest names the graph that was checked.
+- **The R2RML timestamp deviation remains.** SQLite stores epoch milliseconds;
+  the materializer coerces them to `xsd:dateTime`. A generic R2RML processor
+  would see integers unless a SQL view or RML-FNML transform is added.
 - **The hash embedder is not semantics.** It is a deterministic baseline for
   tests and minimal installs. Do not treat hash-space neighbours as meaningful
   synonyms. Configure a local learned embedding model for real semantic use.
@@ -160,8 +185,10 @@ measurement above is a single-lane vocabulary, not a 50,000-agent stress test.
 
 ## Engineering limits
 
-- SQLite schema versions 1, 2, and 3 are migrated forward at initialization;
-  an unknown `user_version` is refused. There is no down-migration.
+- SQLite schema versions 1 through 4 are migrated forward at initialization;
+  an unknown `user_version` is refused. There is no down-migration. Schema v5
+  adds the approval columns/table and the `v_sense_index` mapping view; a v4
+  human-lane definition is grandfathered with the `migration` steward.
 - An embedding dimension is fixed per store until a deliberate reindex.
 - The inbox worker can run extraction and call the model outside the write
   transaction, with retry and lease recovery. One worker item is still one full
@@ -179,8 +206,10 @@ measurement above is a single-lane vocabulary, not a 50,000-agent stress test.
 
 ## What this system does not claim
 
-It does not claim to be a general ontology reasoner, a knowledge graph, a
-dictionary of record, a truth oracle, a bias detector, a model-evaluation
-platform, an agent-execution sandbox, or a substitute for human judgement. It is
-a durable, local, inspectable record of how words are used and how their
-definitions change.
+It does not claim to be a general-purpose triple store, a cloud
+knowledge-graph platform, a dictionary of record, a truth oracle, a bias
+detector, a model-evaluation platform, an agent-execution sandbox, or a
+substitute for human judgement. It is a durable, local, inspectable record of
+how words are used and how their definitions change, with an explicit
+open-standard semantic layer over that record and a human steward in control of
+what is approved.

@@ -252,6 +252,136 @@ def _cmd_define(args: argparse.Namespace) -> int:
         runtime.close()
 
 
+def _cmd_approve(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        result = runtime.service.approve(
+            owner=args.owner,
+            sense_id=args.sense_id,
+            revision_id=args.revision_id,
+            note=args.note,
+        )
+        if args.json:
+            _emit_json(result)
+        else:
+            print(
+                f"{result['term']}: sense {result['sense_id']} approved "
+                f"revision {result['revision_id']}"
+            )
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_withdraw(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        result = runtime.service.approve(
+            owner=args.owner,
+            sense_id=args.sense_id,
+            withdraw=True,
+            note=args.note,
+        )
+        if args.json:
+            _emit_json(result)
+        else:
+            print(
+                f"{result['term']}: sense {result['sense_id']} approval withdrawn "
+                f"(was revision {result['previous_revision_id']})"
+            )
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_approvals(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        rows = runtime.service.list_approvals(
+            args.owner, sense_id=args.sense_id, limit=args.limit
+        )
+        if args.json:
+            _emit_json(rows)
+        else:
+            for row in rows:
+                print(
+                    f"{row['id']}: {row['decision']} sense={row['sense_id']} "
+                    f"revision={row['revision_id']} by={row['approver']} "
+                    f"at={iso_utc(int(row['created_at']))}"
+                )
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_ontology(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        command = args.ontology_command
+        if command == "describe":
+            data = runtime.semantics.describe(args.owner)
+            if args.json:
+                _emit_json(data)
+            else:
+                print(f"vocabulary: {data['vocabulary']}")
+                print(
+                    f"classes: {len(data['classes'])}; "
+                    f"properties: {len(data['properties'])}; "
+                    f"rules: {len(data['rules'])}"
+                )
+                print(f"mapping: {data['mapping_file']}")
+            return 0
+        if command == "validate":
+            report = runtime.semantics.validate(
+                args.owner, include_occurrences=args.occurrences
+            )
+            if args.json:
+                _emit_json(report)
+            else:
+                owl = report["owl"]
+                print(f"conforms: {str(report['conforms']).lower()}")
+                print(
+                    f"shacl results: {report['shacl_result_count']}; "
+                    f"owl: {'consistent' if owl.get('consistent') else 'inconsistent'}; "
+                    f"dangling: {report['dangling_count']}; "
+                    f"inferred sameAs: {owl.get('inferred_same_as_count', 0)}"
+                )
+                for result in report["results"][:10]:
+                    print(
+                        f"- {result['focus']} {result['path'] or ''}: "
+                        f"{result['message']}"
+                    )
+            return 0 if report["conforms"] else 1
+        if command == "export":
+            exported = runtime.semantics.export(
+                args.owner,
+                args.format,
+                include_occurrences=not args.no_occurrences,
+            )
+            if args.output:
+                target = Path(args.output)
+                target.write_text(exported["text"], encoding="utf-8")
+                print(str(target))
+            else:
+                sys.stdout.write(exported["text"])
+            return 0
+        if command == "mappings":
+            sys.stdout.write(runtime.semantics.mappings())
+            return 0
+        if command == "query":
+            result = runtime.semantics.query(
+                args.owner,
+                args.query,
+                limit=args.limit,
+                infer=not args.no_infer,
+            )
+            _emit_json(result)
+            return 0
+        raise ValidationError("unknown ontology command")
+    finally:
+        runtime.close()
+
+
 def _cmd_look(args: argparse.Namespace) -> int:
     runtime = _runtime()
     try:
@@ -573,6 +703,23 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             "web_ui": (Path(__file__).resolve().parent / "web" / "index.html").is_file(),
             "agent_skill": (Path(__file__).resolve().parent / "agent_skill.md").is_file(),
         }
+        ontology_ok = True
+        try:
+            from rdflib import Graph
+
+            from .semantics import shapes_graph, tbox_graph
+
+            tbox_graph()
+            shapes_graph()
+            Graph().parse(
+                data=(
+                    Path(__file__).resolve().parent / "ontology" / "mappings.ttl"
+                ).read_text(encoding="utf-8"),
+                format="turtle",
+            )
+        except Exception:
+            ontology_ok = False
+        checks["ontology"] = ontology_ok
         warnings = []
         if in_sync_root:
             warnings.append(
@@ -584,6 +731,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             print(f"database: {runtime.config.db_path} ({'ok' if checks['database'] else 'missing'})")
             print(f"web ui: {'ok' if checks['web_ui'] else 'missing'}")
             print(f"agent skill: {'ok' if checks['agent_skill'] else 'missing'}")
+            print(f"ontology: {'ok' if checks['ontology'] else 'missing or invalid'}")
             for warning in warnings:
                 print(f"warning: {warning}")
             models = status["models"]
@@ -763,6 +911,74 @@ def build_parser() -> argparse.ArgumentParser:
     define.add_argument("--sense-id", type=int, default=None)
     define.add_argument("--json", action="store_true")
     define.set_defaults(func=_cmd_define)
+
+    approve = sub.add_parser("approve", help="approve one exact sense revision")
+    approve.add_argument("--owner", default="me")
+    approve.add_argument("--sense-id", type=int, required=True)
+    approve.add_argument("--revision-id", type=int, default=None)
+    approve.add_argument("--note", default=None)
+    approve.add_argument("--json", action="store_true")
+    approve.set_defaults(func=_cmd_approve)
+
+    withdraw = sub.add_parser("withdraw", help="withdraw a sense's governance approval")
+    withdraw.add_argument("--owner", default="me")
+    withdraw.add_argument("--sense-id", type=int, required=True)
+    withdraw.add_argument("--note", default=None)
+    withdraw.add_argument("--json", action="store_true")
+    withdraw.set_defaults(func=_cmd_withdraw)
+
+    approvals = sub.add_parser("approvals", help="list the approval history for an owner")
+    approvals.add_argument("--owner", default="me")
+    approvals.add_argument("--sense-id", type=int, default=None)
+    approvals.add_argument("--limit", type=int, default=100)
+    approvals.add_argument("--json", action="store_true")
+    approvals.set_defaults(func=_cmd_approvals)
+
+    ontology = sub.add_parser(
+        "ontology", help="describe, validate, export, map, or query the semantic layer"
+    )
+    ontology_sub = ontology.add_subparsers(dest="ontology_command", required=True)
+    describe = ontology_sub.add_parser("describe", help="show the T-Box, rules, and mapping")
+    describe.add_argument("--owner", default="me")
+    describe.add_argument("--json", action="store_true")
+    describe.set_defaults(func=_cmd_ontology)
+    ontology_validate = ontology_sub.add_parser(
+        "validate", help="run SHACL and OWL checks over the owner's graph"
+    )
+    ontology_validate.add_argument("--owner", default="me")
+    ontology_validate.add_argument(
+        "--occurrences",
+        action="store_true",
+        help="include observation occurrences in the graph",
+    )
+    ontology_validate.add_argument("--json", action="store_true")
+    ontology_validate.set_defaults(func=_cmd_ontology)
+    ontology_export = ontology_sub.add_parser(
+        "export", help="export the materialized graph in an RDF format"
+    )
+    ontology_export.add_argument("--owner", default="me")
+    ontology_export.add_argument(
+        "--format",
+        default="turtle",
+        choices=("turtle", "nt", "xml", "json-ld"),
+    )
+    ontology_export.add_argument("--output", default=None)
+    ontology_export.add_argument(
+        "--no-occurrences", action="store_true", help="omit observation occurrences"
+    )
+    ontology_export.set_defaults(func=_cmd_ontology)
+    ontology_mappings = ontology_sub.add_parser(
+        "mappings", help="print the R2RML mapping to stdout"
+    )
+    ontology_mappings.set_defaults(func=_cmd_ontology)
+    ontology_query = ontology_sub.add_parser(
+        "query", help="run a bounded, read-only SELECT or ASK query"
+    )
+    ontology_query.add_argument("--owner", default="me")
+    ontology_query.add_argument("--query", required=True)
+    ontology_query.add_argument("--limit", type=int, default=200)
+    ontology_query.add_argument("--no-infer", action="store_true")
+    ontology_query.set_defaults(func=_cmd_ontology)
 
     look = sub.add_parser("look", help="show one word's senses, evidence, and timestamp token")
     look.add_argument("term")

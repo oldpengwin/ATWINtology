@@ -2,9 +2,11 @@
 
 ## One sentence
 
-Observations become terms; definitions become ranked senses with vectors; a
-lexicon's senses become a moving, expanding grid; and a translation maps one
-lexicon's concepts into another lexicon's nearest senses.
+Observations become terms; definitions become ranked senses with vectors; the
+owner's written meaning maps to an RDF graph that is checked by SHACL and OWL-RL
+and approved by a human steward; a lexicon's senses become a moving, expanding
+grid; and a translation maps one lexicon's concepts into another lexicon's
+nearest senses.
 
 ## Goals and non-goals
 
@@ -57,7 +59,9 @@ CLI / HTTP API / browser / MCP stdio
 | `db.py` | schema, migrations, transaction, connection, bounds |
 | `tokenize.py` | Unicode surface tokens, normalization, timestamp tokens |
 | `providers.py` | embedding and definition gateways, local model health |
-| `lexicon.py` | core ingestion, sense assignment, revisions, clarification |
+| `lexicon.py` | core ingestion, sense assignment, revisions, clarification, approval and validation gating |
+| `semantics.py` | T-Box loading, mapping table, A-Box materialization, OWL-RL/SHACL validation, R2RML, SPARQL worker |
+| `ontology/` | `atwintology.ttl` (T-Box), `shapes.ttl` (checks), `mappings.ttl` (generated R2RML) |
 | `grid.py` | PCA projection, grid dimensions, semantic cell assignment |
 | `trends.py` | bucket aggregation, velocity, sparklines, stamp tokens |
 | `retrieval.py` | FTS5 + vector search with reciprocal-rank fusion |
@@ -80,9 +84,11 @@ so a model can never contaminate the human lane by writing to it.
 
 `terms` are unique per lexicon by normalized surface. `term_surfaces` keeps
 observed casing/diacritic variants. `senses` own a definition, definition
-vector, running context centroid, usage count, confidence, and source. Each
-sense has many `sense_revisions`; the current revision is explicit and every
-prior revision remains inspectable. `observations` retain the utterance, speaker,
+vector, running context centroid, usage count, confidence, source, and the
+approved-revision pointer. Each sense has many `sense_revisions`; the current
+revision and the approved revision are explicit and every prior revision remains
+inspectable. `sense_approvals` is the append-only decision log for those
+approvals. `observations` retain the utterance, speaker,
 role, source, model, timestamp, conversation, and context vector.
 `occurrences` join an observation and a term once, with a count and the
 context window used to assign it. `term_minutes` is the compact use history
@@ -96,9 +102,9 @@ question.
 `language_events`, `language_acts`, and `agent_cursors` are the agent language
 mesh: an append-only owner-scoped semantic delta, typed grounded acts between
 agents, and per-credential/client read cursors. The event row is written in the
-same transaction as the sense change, clarification, relation, or act it
-describes. The strict gate uses the acknowledged cursor to refuse an agent write
-that is too far behind.
+same transaction as the sense change, clarification, relation, approval, or act
+it describes. The strict gate uses the acknowledged cursor to refuse an agent
+write that is too far behind.
 
 `inbox` holds async agent writes until `LexiconWorker` claims them. A claim
 commits a lease token, status, and availability before any model call; the worker
@@ -107,9 +113,9 @@ finishes or fails only with that token. A replayed row checks the unique
 transport is at-least-once.
 
 All writes are in `BEGIN IMMEDIATE` transactions. Reads use WAL snapshots.
-`meta.mutation_epoch` increments on any term/sense/vector mutation. The vector
-index is updated incrementally from `sense_vector_log`; the clarification cache
-is refreshed from the same log. A usage-only mutation leaves the vector log
+`meta.mutation_epoch` increments on any term/sense/vector/approval mutation. The
+vector index is updated incrementally from `sense_vector_log`; the clarification
+cache is refreshed from the same log. A usage-only mutation leaves the vector log
 unchanged and does not rebuild the matrix.
 
 ## Ingestion state machine
@@ -166,11 +172,54 @@ source, and author/model) from the stored occurrences. Morphology is a display
 hint, not a linguistic stemmer: observed surfaces are kept per term, and a
 conservative stem hint links obvious forms for the related-forms list.
 
+## Semantic layer and approval
+
+SQLite remains the store of record. The semantic layer is a read-time view of it,
+built on the design in Martin Ristov's *Ontologies 101* and the AWS Context
+Ontology Accelerator:
+
+- `ontology/atwintology.ttl` is the T-Box: classes, RDFS kinds, OWL disjointness
+  and property axioms. `HumanLexicon` and `AgentLexicon` are derived by
+  `owl:hasValue` on `atw:kind`.
+- `ontology/shapes.ttl` is the closed-world check: named shapes for the records,
+  relationships, values and approvals.
+- `semantics.py` holds the mapping table (the single source of truth for the
+  A-Box), the materializer, the OWL-RL/SHACL validation, the R2RML renderer and
+  the bounded SPARQL worker.
+- `ontology/mappings.ttl` is generated from that table and pinned by a test. It
+  is the interoperable map for another R2RML-capable tool.
+
+The A-Box is not persisted. `build_graph` selects one owner's rows (or a focus
+neighbourhood), maps them to named resources, joins foreign keys through a parent
+index, adds the inverse and derived relation triples, merges the T-Box and
+computes a digest. A missing parent is counted as a dangling reference and
+reported. The graph is validated by pyshacl and then closed by the OWL-RL
+reasoner. Functional-property `owl:sameAs` inferences are surfaced as warnings;
+the service never merges two resources on them. The graph digest is a content
+hash, not a signature.
+
+Writes do not rebuild the graph, and a definition write does not approve
+itself; the normal write path does not run the reasoner. An explicit approval
+validates the sense's focus neighbourhood in its own transaction. If SHACL, OWL
+consistency or the dangling check fails, the transaction rolls back and the HTTP
+API returns `422 validation_failed` with the report. Human, agent, model,
+imported and surface meanings are all proposals until a human approves one
+exact revision. An agent credential cannot approve. The approval pointer, the
+append-only `sense_approvals` log, and the `sense.approved`/`sense.withdrawn`
+language events are the governance record.
+
+SPARQL runs in a separate process on a read-only SQLite connection, with bounded
+characters, lines, patterns, rows and wall time. It cannot write and cannot reach
+another owner. The hot lookup path still reads SQLite directly; describe,
+validate, export and query pay the materialization cost only when called. The
+full normative account and the deviations are in [ONTOLOGY.md](ONTOLOGY.md).
+
 ## Semantic grid
 
-The grid is a square-ish plate, not a graph. Edges are deliberately absent:
-two terms with similar vectors are close even if they came from unrelated
-contexts.
+The grid is a square-ish plate, not the semantic graph. Edges are deliberately
+absent from this projection: two terms with similar vectors are close even if
+they came from unrelated contexts. The written meaning is the RDF graph above;
+the grid is a 2D view of its vectors for people.
 
 For `n` occupied terms, dimensions are grown in the observed sequence:
 

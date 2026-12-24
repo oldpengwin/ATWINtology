@@ -1,4 +1,4 @@
--- ATWINtology local store, schema version 4.
+-- ATWINtology local store, schema version 5.
 -- All timestamps are UTC epoch milliseconds unless a column is explicitly a
 -- compact YYYYMMDDHHMM minute string.
 
@@ -95,7 +95,13 @@ CREATE TABLE senses (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     first_seen INTEGER NOT NULL,
-    last_seen INTEGER NOT NULL
+    last_seen INTEGER NOT NULL,
+    -- The approval pointer is derived from sense_approvals, the append-only
+    -- decision log. It names the exact revision a steward approved; a later
+    -- agent revision never moves it. A withdrawal clears the pointer.
+    approved_revision_id INTEGER REFERENCES sense_revisions(id) ON DELETE SET NULL,
+    approved_at INTEGER,
+    approved_by TEXT
 );
 
 CREATE INDEX idx_senses_term ON senses (term_id);
@@ -321,3 +327,60 @@ CREATE INDEX idx_agent_cursors_owner
 
 CREATE INDEX idx_agent_cursors_credential
     ON agent_cursors (credential_id);
+
+-- Steward decisions over definition revisions. An approval names the immutable
+-- revision it binds; a withdrawal is its own event rather than a missing row.
+CREATE TABLE sense_approvals (
+    id INTEGER PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    sense_id INTEGER NOT NULL REFERENCES senses(id) ON DELETE CASCADE,
+    revision_id INTEGER REFERENCES sense_revisions(id) ON DELETE CASCADE,
+    decision TEXT NOT NULL DEFAULT 'approve'
+        CHECK (decision IN ('approve', 'withdraw')),
+    approver TEXT NOT NULL,
+    note TEXT,
+    validation_digest TEXT,
+    validation_triples INTEGER,
+    created_at INTEGER NOT NULL,
+    CHECK (
+        (decision = 'approve' AND revision_id IS NOT NULL)
+        OR (decision = 'withdraw' AND revision_id IS NULL)
+    )
+);
+
+CREATE INDEX idx_approvals_sense
+    ON sense_approvals (owner_id, sense_id, id DESC);
+
+CREATE INDEX idx_approvals_owner
+    ON sense_approvals (owner_id, created_at DESC);
+
+-- The mapping view: one sense row with the term and lane it belongs to. The
+-- mapping to RDF must resolve a sense to its term's lane in one hop; the view
+-- keeps that join in SQL where the data lives.
+CREATE VIEW v_sense_index AS
+SELECT
+    s.id,
+    s.term_id,
+    s.current_revision_id,
+    s.definition,
+    s.source,
+    s.model,
+    s.confidence,
+    s.usage_count,
+    s.created_at,
+    s.updated_at,
+    s.first_seen,
+    s.last_seen,
+    s.approved_revision_id,
+    s.approved_at,
+    s.approved_by,
+    t.norm AS term_norm,
+    t.display AS term_display,
+    t.stem AS term_stem,
+    t.lexicon_id AS lexicon_id,
+    l.kind AS lexicon_kind,
+    l.model AS lexicon_model,
+    l.label AS lexicon_label
+FROM senses s
+JOIN terms t ON t.id = s.term_id
+JOIN lexicons l ON l.id = t.lexicon_id;

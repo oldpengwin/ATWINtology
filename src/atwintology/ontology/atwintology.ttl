@@ -1,0 +1,446 @@
+@prefix atw: <https://atwintology.example/ns#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<https://atwintology.example/ns> a owl:Ontology ;
+    rdfs:label "ATWINtology semantic layer"@en ;
+    rdfs:comment "The vocabulary, axioms and data model of a local, evolving lexicon. An ontology is a formal, explicit specification of a shared conceptualization; this file is the formal, explicit part. The companion shapes are in shapes.ttl and the physical mapping is in mappings.ttl."@en ;
+    rdfs:seeAlso <https://youtu.be/lbFjTa9NO3A> ;
+    rdfs:seeAlso <https://youtu.be/vW82N1Jrt7o> ;
+    rdfs:seeAlso <https://aws.github.io/context-ontology-accelerator> ;
+    rdfs:seeAlso <https://github.com/aws/context-ontology-accelerator> .
+
+# ---------------------------------------------------------------------------
+# Kinds of things. Each class is one kind of thing the lexicon records.
+# ---------------------------------------------------------------------------
+
+atw:Owner a owl:Class ;
+    rdfs:label "Owner"@en ;
+    rdfs:comment "The person whose meanings are recorded. An owner has its own lanes and its own governed definitions."@en .
+
+atw:Lexicon a owl:Class ;
+    rdfs:subClassOf schema:DefinedTermSet, skos:ConceptScheme ;
+    rdfs:label "Lexicon"@en ;
+    rdfs:comment "A language lane: the human's own lexicon or one agent model's lexicon. A combined view is a union of lanes, never a lexicon row."@en .
+
+atw:HumanLexicon a owl:Class ;
+    rdfs:subClassOf atw:Lexicon ;
+    rdfs:label "Human lexicon"@en ;
+    rdfs:comment "The lane the person writes. It is the owner's own authority, and it is disjoint from every agent lane."@en .
+
+atw:AgentLexicon a owl:Class ;
+    rdfs:subClassOf atw:Lexicon ;
+    rdfs:label "Agent lexicon"@en ;
+    rdfs:comment "The lane one agent model writes. It is a proposal space, not a human authority."@en .
+
+atw:Term a owl:Class ;
+    rdfs:subClassOf schema:DefinedTerm ;
+    rdfs:label "Term"@en ;
+    rdfs:comment "A word or phrase inside one lane. It groups the observed surfaces and owns one or more senses."@en .
+
+atw:Surface a owl:Class ;
+    rdfs:label "Surface"@en ;
+    rdfs:comment "One observed spelling or casing of a term, with its count and first use."@en .
+
+atw:Sense a owl:Class ;
+    rdfs:subClassOf skos:Concept ;
+    rdfs:label "Sense"@en ;
+    rdfs:comment "One meaning of a term: a concept with a definition, provenance and its own revision history."@en .
+
+atw:Definition a owl:Class ;
+    rdfs:subClassOf prov:Entity ;
+    rdfs:label "Definition"@en ;
+    rdfs:comment "One immutable revision of a sense's definition. The current revision and the approved revision are both references to a Definition."@en .
+
+atw:Observation a owl:Class ;
+    rdfs:subClassOf prov:Entity ;
+    rdfs:label "Observation"@en ;
+    rdfs:comment "The utterance and its provenance that supplied evidence for meanings."@en .
+
+atw:Occurrence a owl:Class ;
+    rdfs:label "Occurrence"@en ;
+    rdfs:comment "One term's use inside one observation, with its assignment to a sense."@en .
+
+atw:Clarification a owl:Class ;
+    rdfs:label "Clarification"@en ;
+    rdfs:comment "A question about two senses that are close enough to merge but might not be the same meaning."@en .
+
+atw:Relation a owl:Class ;
+    rdfs:label "Relation"@en ;
+    rdfs:comment "A human decision about two senses: equivalent or contrast, with its provenance."@en .
+
+atw:Approval a owl:Class ;
+    rdfs:label "Approval"@en ;
+    rdfs:comment "A steward's decision that one specific definition revision is governed, or that a previous approval is withdrawn. An approval binds the revision's bytes, not its name."@en .
+
+atw:LanguageAct a owl:Class ;
+    rdfs:label "Language act"@en ;
+    rdfs:comment "A typed, addressed statement about a term or sense: propose, challenge, confirm, defer or clarify."@en .
+
+# Kinds that never overlap. A record that is two of these is an inconsistency,
+# not a richer record.
+[] a owl:AllDisjointClasses ;
+    owl:members (
+        atw:Owner
+        atw:Lexicon
+        atw:Term
+        atw:Surface
+        atw:Sense
+        atw:Definition
+        atw:Observation
+        atw:Occurrence
+        atw:Clarification
+        atw:Relation
+        atw:Approval
+        atw:LanguageAct
+    ) .
+
+atw:HumanLexicon owl:disjointWith atw:AgentLexicon .
+
+# A lane's kind is a value, and the kind selects its named class. This is the
+# one nominal rule we use: R2RML cannot express a class that depends on a column
+# value, so the value is mapped and OWL derives the class.
+atw:HumanLexicon owl:equivalentClass [
+    a owl:Restriction ;
+    owl:onProperty atw:kind ;
+    owl:hasValue "human"
+] .
+atw:AgentLexicon owl:equivalentClass [
+    a owl:Restriction ;
+    owl:onProperty atw:kind ;
+    owl:hasValue "agent"
+] .
+
+# ---------------------------------------------------------------------------
+# Relationships and details.
+# ---------------------------------------------------------------------------
+
+atw:owner a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Lexicon ;
+    rdfs:range atw:Owner ;
+    rdfs:label "owner"@en ;
+    rdfs:comment "The person whose lane this is."@en .
+
+atw:kind a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Lexicon ;
+    rdfs:range xsd:string ;
+    rdfs:label "kind"@en ;
+    rdfs:comment "human or agent. The value is governed by a shape and selects HumanLexicon or AgentLexicon."@en .
+
+atw:model a owl:DatatypeProperty ;
+    rdfs:range xsd:string ;
+    rdfs:label "model"@en ;
+    rdfs:comment "The model identifier attached to a lane, a definition revision or an observation. It is deliberately allowed on several kinds, so it has no single domain."@en .
+
+atw:normalizedForm a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Term ;
+    rdfs:range xsd:string ;
+    rdfs:label "normalized form"@en ;
+    rdfs:comment "The comparison key of a term inside one lane: Unicode NFKC, lowercased, whitespace collapsed."@en .
+
+atw:stem a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Term ;
+    rdfs:range xsd:string ;
+    rdfs:label "stem"@en ;
+    rdfs:comment "A conservative display and retrieval hint. It never merges two terms."@en .
+
+atw:hasSurface a owl:ObjectProperty ;
+    rdfs:domain atw:Term ;
+    rdfs:range atw:Surface ;
+    owl:inverseOf atw:surfaceOf ;
+    rdfs:label "has surface"@en ;
+    rdfs:comment "An observed spelling of the term."@en .
+
+atw:surfaceOf a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Surface ;
+    rdfs:range atw:Term ;
+    owl:inverseOf atw:hasSurface ;
+    rdfs:label "surface of"@en ;
+    rdfs:comment "The term this observed spelling belongs to."@en .
+
+atw:surface a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Surface ;
+    rdfs:range xsd:string ;
+    rdfs:label "surface"@en ;
+    rdfs:comment "The observed spelling exactly as written."@en .
+
+atw:hasSense a owl:ObjectProperty ;
+    rdfs:domain atw:Term ;
+    rdfs:range atw:Sense ;
+    owl:inverseOf atw:senseOf ;
+    rdfs:label "has sense"@en ;
+    rdfs:comment "One meaning of the term."@en .
+
+atw:senseOf a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Sense ;
+    rdfs:range atw:Term ;
+    owl:inverseOf atw:hasSense ;
+    rdfs:label "sense of"@en ;
+    rdfs:comment "The term this meaning belongs to. A sense has one term."@en .
+
+atw:currentRevision a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Sense ;
+    rdfs:range atw:Definition ;
+    owl:inverseOf atw:revisionOf ;
+    rdfs:label "current revision"@en ;
+    rdfs:comment "The latest revision written for the sense, whether or not it is approved."@en .
+
+atw:revisionOf a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Definition ;
+    rdfs:range atw:Sense ;
+    owl:inverseOf atw:currentRevision ;
+    rdfs:label "revision of"@en ;
+    rdfs:comment "The sense this revision belongs to. A revision belongs to exactly one sense."@en .
+
+atw:approvedRevision a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Sense ;
+    rdfs:range atw:Definition ;
+    rdfs:label "approved revision"@en ;
+    rdfs:comment "The revision a steward approved as the governed definition. It stays fixed when a newer unapproved revision is written."@en .
+
+atw:supersedes a owl:ObjectProperty, owl:TransitiveProperty ;
+    rdfs:domain atw:Definition ;
+    rdfs:range atw:Definition ;
+    rdfs:label "supersedes"@en ;
+    rdfs:comment "The next revision of the same sense. Transitive: the current revision supersedes every earlier one in its history."@en .
+
+atw:supersededBy a owl:ObjectProperty ;
+    rdfs:domain atw:Definition ;
+    rdfs:range atw:Definition ;
+    owl:inverseOf atw:supersedes ;
+    rdfs:label "superseded by"@en ;
+    rdfs:comment "The later revision that replaced this one."@en .
+
+atw:definitionText a owl:DatatypeProperty ;
+    rdfs:domain atw:Definition ;
+    rdfs:range xsd:string ;
+    rdfs:label "definition text"@en ;
+    rdfs:comment "The text of this revision. The current text is also skos:definition on the sense."@en .
+
+atw:confidence a owl:DatatypeProperty ;
+    rdfs:range xsd:decimal ;
+    rdfs:label "confidence"@en ;
+    rdfs:comment "Declared provenance confidence in the range 0 to 1. It is not a calibrated probability."@en .
+
+atw:source a owl:DatatypeProperty ;
+    rdfs:range xsd:string ;
+    rdfs:label "source"@en ;
+    rdfs:comment "Where the definition came from: surface, manual, agent, import or llm."@en .
+
+atw:usageCount a owl:DatatypeProperty ;
+    rdfs:domain atw:Sense ;
+    rdfs:range xsd:integer ;
+    rdfs:label "usage count"@en ;
+    rdfs:comment "Cumulative uses assigned to this sense."@en .
+
+atw:createdAt a owl:DatatypeProperty ;
+    rdfs:range xsd:dateTime ;
+    rdfs:label "created at"@en ;
+    rdfs:comment "UTC timestamp."@en .
+
+atw:updatedAt a owl:DatatypeProperty ;
+    rdfs:range xsd:dateTime ;
+    rdfs:label "updated at"@en ;
+    rdfs:comment "UTC timestamp of the last change to the record."@en .
+
+atw:observedAt a owl:DatatypeProperty ;
+    rdfs:range xsd:dateTime ;
+    rdfs:label "observed at"@en ;
+    rdfs:comment "UTC timestamp of the utterance or observation."@en .
+
+atw:firstSeen a owl:DatatypeProperty ;
+    rdfs:range xsd:dateTime ;
+    rdfs:label "first seen"@en ;
+    rdfs:comment "UTC timestamp of first use."@en .
+
+atw:lastSeen a owl:DatatypeProperty ;
+    rdfs:range xsd:dateTime ;
+    rdfs:label "last seen"@en ;
+    rdfs:comment "UTC timestamp of most recent use."@en .
+
+atw:count a owl:DatatypeProperty ;
+    rdfs:range xsd:integer ;
+    rdfs:label "count"@en ;
+    rdfs:comment "A positive count."@en .
+
+atw:note a owl:DatatypeProperty ;
+    rdfs:range xsd:string ;
+    rdfs:label "note"@en ;
+    rdfs:comment "A short provenance note supplied by the actor."@en .
+
+atw:observedIn a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Observation ;
+    rdfs:range atw:Lexicon ;
+    rdfs:label "observed in"@en ;
+    rdfs:comment "The lane the observation was written to."@en .
+
+atw:observedText a owl:DatatypeProperty ;
+    rdfs:domain atw:Observation ;
+    rdfs:range xsd:string ;
+    rdfs:label "observed text"@en ;
+    rdfs:comment "The utterance as recorded."@en .
+
+atw:authorKind a owl:DatatypeProperty ;
+    rdfs:domain atw:Observation ;
+    rdfs:range xsd:string ;
+    rdfs:label "author kind"@en ;
+    rdfs:comment "human or agent."@en .
+
+atw:authorName a owl:DatatypeProperty ;
+    rdfs:domain atw:Observation ;
+    rdfs:range xsd:string ;
+    rdfs:label "author name"@en ;
+    rdfs:comment "The person or agent label recorded on the observation."@en .
+
+atw:role a owl:DatatypeProperty ;
+    rdfs:domain atw:Observation ;
+    rdfs:range xsd:string ;
+    rdfs:label "role"@en ;
+    rdfs:comment "The speaker role: user, assistant, tool or another recorded role."@en .
+
+atw:conversation a owl:DatatypeProperty ;
+    rdfs:domain atw:Observation ;
+    rdfs:range xsd:string ;
+    rdfs:label "conversation"@en ;
+    rdfs:comment "Optional conversation identifier."@en .
+
+atw:observation a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Definition ;
+    rdfs:range atw:Observation ;
+    rdfs:label "observation"@en ;
+    rdfs:comment "The observation that supplied the revision's evidence, when there was one."@en .
+
+atw:occurrenceOf a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Occurrence ;
+    rdfs:range atw:Term ;
+    rdfs:label "occurrence of"@en ;
+    rdfs:comment "The term this use counts."@en .
+
+atw:occurrenceIn a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Occurrence ;
+    rdfs:range atw:Observation ;
+    rdfs:label "occurrence in"@en ;
+    rdfs:comment "The observation this use appears in."@en .
+
+atw:occurrenceSense a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Occurrence ;
+    rdfs:range atw:Sense ;
+    rdfs:label "occurrence sense"@en ;
+    rdfs:comment "The sense this use was assigned to, when the assignment was confident."@en .
+
+atw:raises a owl:ObjectProperty ;
+    rdfs:domain atw:Clarification ;
+    rdfs:range atw:Sense ;
+    rdfs:label "raises"@en ;
+    rdfs:comment "One of the two senses this question is about. A clarification raises exactly two."@en .
+
+atw:question a owl:DatatypeProperty ;
+    rdfs:domain atw:Clarification ;
+    rdfs:range xsd:string ;
+    rdfs:label "question"@en ;
+    rdfs:comment "The distinction the owner is asked to resolve."@en .
+
+atw:status a owl:DatatypeProperty ;
+    rdfs:range xsd:string ;
+    rdfs:label "status"@en ;
+    rdfs:comment "open, resolved or dismissed."@en .
+
+atw:resolution a owl:DatatypeProperty ;
+    rdfs:range xsd:string ;
+    rdfs:label "resolution"@en ;
+    rdfs:comment "same or different. Present only on a resolved clarification."@en .
+
+atw:resolvedAt a owl:DatatypeProperty ;
+    rdfs:domain atw:Clarification ;
+    rdfs:range xsd:dateTime ;
+    rdfs:label "resolved at"@en ;
+    rdfs:comment "UTC timestamp of the answer."@en .
+
+atw:relates a owl:ObjectProperty ;
+    rdfs:domain atw:Relation ;
+    rdfs:range atw:Sense ;
+    rdfs:label "relates"@en ;
+    rdfs:comment "One of the two senses the human decision relates. A relation relates exactly two."@en .
+
+atw:relationKind a owl:DatatypeProperty ;
+    rdfs:domain atw:Relation ;
+    rdfs:range xsd:string ;
+    rdfs:label "relation kind"@en ;
+    rdfs:comment "equivalent or contrast."@en .
+
+atw:equivalentTo a owl:ObjectProperty, owl:SymmetricProperty ;
+    rdfs:domain atw:Sense ;
+    rdfs:range atw:Sense ;
+    rdfs:label "equivalent to"@en ;
+    rdfs:comment "A human-confirmed equivalence between two senses. It is asserted only from a relation row; it is not closed transitively and is never used to merge rows."@en .
+
+atw:contrastsWith a owl:ObjectProperty, owl:SymmetricProperty ;
+    rdfs:domain atw:Sense ;
+    rdfs:range atw:Sense ;
+    rdfs:label "contrasts with"@en ;
+    rdfs:comment "A human-confirmed distinction between two senses."@en .
+
+atw:approvalOf a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Approval ;
+    rdfs:range atw:Sense ;
+    rdfs:label "approval of"@en ;
+    rdfs:comment "The sense whose revision is approved or withdrawn."@en .
+
+atw:approvesRevision a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:Approval ;
+    rdfs:range atw:Definition ;
+    rdfs:label "approves revision"@en ;
+    rdfs:comment "The exact revision this approval binds. Absent for a withdrawal."@en .
+
+atw:approvedBy a owl:DatatypeProperty ;
+    rdfs:domain atw:Approval ;
+    rdfs:range xsd:string ;
+    rdfs:label "approved by"@en ;
+    rdfs:comment "The steward identity recorded on the approval."@en .
+
+atw:decision a owl:DatatypeProperty ;
+    rdfs:domain atw:Approval ;
+    rdfs:range xsd:string ;
+    rdfs:label "decision"@en ;
+    rdfs:comment "approve or withdraw."@en .
+
+atw:validationDigest a owl:DatatypeProperty ;
+    rdfs:domain atw:Approval ;
+    rdfs:range xsd:string ;
+    rdfs:label "validation digest"@en ;
+    rdfs:comment "The SHA-256 digest of the graph the steward validated before this approval was recorded. A migrated human-lane approval carries the migration note instead."@en .
+
+atw:validationTriples a owl:DatatypeProperty ;
+    rdfs:domain atw:Approval ;
+    rdfs:range xsd:integer ;
+    rdfs:label "validation triples"@en ;
+    rdfs:comment "The number of graph triples the steward's validation covered."@en .
+
+atw:actKind a owl:DatatypeProperty ;
+    rdfs:domain atw:LanguageAct ;
+    rdfs:range xsd:string ;
+    rdfs:label "act kind"@en ;
+    rdfs:comment "propose, challenge, confirm, defer or clarify."@en .
+
+atw:aboutTerm a owl:ObjectProperty ;
+    rdfs:domain atw:LanguageAct ;
+    rdfs:range atw:Term ;
+    rdfs:label "about term"@en ;
+    rdfs:comment "An act is grounded in a term that exists in the owner's lexicons."@en .
+
+atw:aboutSense a owl:ObjectProperty ;
+    rdfs:domain atw:LanguageAct ;
+    rdfs:range atw:Sense ;
+    rdfs:label "about sense"@en ;
+    rdfs:comment "Optional sense when the distinction matters."@en .
+
+atw:fromLexicon a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain atw:LanguageAct ;
+    rdfs:range atw:Lexicon ;
+    rdfs:label "from lexicon"@en ;
+    rdfs:comment "The lane whose principal sent the act."@en .

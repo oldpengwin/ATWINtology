@@ -187,17 +187,22 @@ endpoints: it captures both sides of a completed turn through the durable
 queue, and its define/act tools re-read and acknowledge the feed after a
 successful write. The adapter adds pre-turn context injection and turn capture;
 it does not add a second write path or bypass the lane check, the credential
-recheck, or the `409` gate. The server remains the enforcement point.
+recheck, or the `409` gate. The server remains the enforcement point. Its
+injection prefers an `approved_definition`, labels a current unapproved revision
+as a proposal, and carries the `sense.approved`/`sense.withdrawn` delta events.
 
 ## 5. Read and translate
 
 The read-only MCP server is the canonical agent read path. When it is attached
 (section 7), use `atwin_lookup`, `atwin_search`, `atwin_suggest`, `atwin_stats`,
-and `atwin_validate` for the reads and grammar check they expose instead of ad
-hoc SQL or free-form HTTP reads. `atwin_validate` is a read-only language-mesh
-grammar check, not a write. The CLI and HTTP reads below remain the same read
-model for operators, for translation and clarification reads that the MCP tools
-do not expose, and for host adapters that do not attach MCP.
+`atwin_validate`, `atwin_describe`, `atwin_validate_ontology` and
+`atwin_sparql` for the reads, grammar check and semantic checks they expose
+instead of ad hoc SQL or free-form HTTP reads. Approved meanings are
+`approved_definition`; a current definition without approval is a proposal, and
+an `approval_stale` sense has a newer unapproved revision. Agents cannot approve
+or withdraw. The CLI and HTTP reads below remain the same read model for
+operators, for translation, export and approval history that the MCP tools do
+not expose, and for host adapters that do not attach MCP.
 
 ```sh
 atwintology look rigorous --owner alex
@@ -260,13 +265,16 @@ uv run --extra mcp atwintology-mcp --owner alex
 ```
 
 The server is bound to one owner and default lane. It exposes `atwin_lookup`,
-`atwin_search`, `atwin_suggest`, `atwin_stats`, and `atwin_validate`. The last is
-a read-only grammar check for a language-mesh act: it runs the same act kind,
+`atwin_search`, `atwin_suggest`, `atwin_stats`, `atwin_validate`,
+`atwin_describe`, `atwin_validate_ontology` and `atwin_sparql`. The grammar tool
+is a read-only check for a language-mesh act: it runs the same act kind,
 term/sense, addressed-owner, actor-lane, and sync-cursor validation as the HTTP
-act, but it emits no event or act and does not create an agent lane. There are
-no MCP tools for ingest, define, record, or act. A valid result is advisory; the
-host still writes through the HTTP API or the DSH Cordis adapter, which rechecks
-the cursor inside its transaction.
+act, but it emits no event or act and does not create an agent lane. The
+semantic tools read the owner's materialized graph: describe, SHACL/OWL report and
+bounded SELECT/ASK, with no write path and no approval tool. There are no MCP
+tools for ingest, define, record, act, approve or withdraw. A valid result is
+advisory; the host still writes through the HTTP API or the DSH Cordis adapter,
+which rechecks the cursor inside its transaction.
 
 The MCP process authenticates `ATWINTOLOGY_MCP_TOKEN` on every call and refuses
 to fall back to `ATWINTOLOGY_TOKEN` (the HTTP master). Use an agent credential
@@ -284,10 +292,11 @@ boundary summary are in [MCP.md](MCP.md).
 
 ## Boundaries
 
-- The MCP server is read-only. It has no ingest, define, record, or act tools,
-  and `atwin_validate` only checks language-mesh grammar. Every write, including
-  the DSH adapter's define/act tools, goes through the HTTP API or CLI and its
-  per-call lane and sync enforcement.
+- The MCP server is read-only. It has no ingest, define, record, act, approve or
+  withdraw tools; `atwin_validate` checks language-mesh grammar, and the
+  semantic tools describe, validate and query one owner's graph. Every write,
+  including the DSH adapter's define/act tools, goes through the HTTP API or CLI
+  and its per-call lane and sync enforcement.
 - The MCP owner binding is not an OS sandbox; a host with the local account can
   still read the store and the process environment.
 - The language mesh is a shared update record, not authentication of a model.

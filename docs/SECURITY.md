@@ -18,7 +18,11 @@ What it does provide is:
 - a refusal to let an agent credential write the human lane or name another
   model;
 - named provenance on every observation, sense, and definition revision;
-- visible clarification instead of a silent merge.
+- an append-only approval record that only the owner or a human credential can
+  create, binding one exact revision and the validation digest that was checked;
+- visible clarification instead of a silent merge;
+- a read-only, owner-scoped semantic surface (describe, validate, export and a
+  bounded SPARQL worker) that never writes.
 
 A control assessment that needs to know *which person or model produced this
 meaning, and when*, can use those properties. A control assessment that needs to
@@ -97,10 +101,13 @@ What the server enforces:
   are validated by the shared view resolver and cannot leave the bound owner or
   the credential's lane. No tool has an `owner` parameter, so a model cannot
   override the startup owner.
-- **No writes.** There are no ingest, define, record, or act tools.
-  `atwin_validate` runs the language-mesh act grammar in a no-write mode: it
-  emits no event or act, creates no agent lane, and reserves no id, request key,
-  or cursor. A valid result is advisory; the HTTP write path rechecks inside its
+- **No writes.** There are no ingest, define, record, act, approve, or withdraw
+  tools. `atwin_validate` runs the language-mesh act grammar in a no-write mode:
+  it emits no event or act, creates no agent lane, and reserves no id, request
+  key, or cursor. `atwin_describe`, `atwin_validate_ontology` and `atwin_sparql`
+  are read-only; the SPARQL worker uses a read-only SQLite connection and
+  refuses SPARQL Update, `SERVICE`, `FROM`, `REGEX`, `REPLACE` and unbounded
+  paths. A valid result is advisory; the HTTP write path rechecks inside its
   transaction.
 - **No master-token fallback.** If `ATWINTOLOGY_TOKEN` is set, the MCP process
   refuses to start without `ATWINTOLOGY_MCP_TOKEN`. It does not silently inherit
@@ -113,7 +120,7 @@ Consequences:
 
 - **Host compromise.** A malicious or compromised host controls which tools are
   called and can read the process environment, so it can exercise the full
-  authority of the token it was given, not only the five exposed tools. If that
+  authority of the token it was given, not only the eight exposed tools. If that
   token is a master credential, the host can write through HTTP. Give the MCP
   process a scoped agent credential and revoke it when the host is retired; the
   MCP's read-only surface is not a containment for the token.
@@ -125,7 +132,8 @@ Consequences:
   host is a bearer credential for its full authority.
 - **No transcript.** The MCP tools do not receive the conversation and cannot
   force a recall or a write; a tool call is not proof of model intent. The
-  server keeps no conversation transcript and offers no approval step. The host
+  server keeps no conversation transcript and offers no approval tool; approval
+  is a human action on the HTTP API, CLI or UI. The host
   adapter's pre-turn injection, the HTTP `409` language-sync gate, and the
   per-call lane checks remain the enforcement points. A malicious host can
   ignore all of them, which is why MCP is compatibility, not enforcement.
@@ -244,12 +252,28 @@ the same durability trade-off as the lexicon store, not a power-loss guarantee.
   is refused; the frontend is not a general static file server.
 - `GET /api/v1/health` is public and reports only name, version, and whether auth
   is required. It does not return tokens, paths, or model credentials.
+- **Approval is human-only.** `POST /api/v1/approve` rejects an agent credential,
+  and a credential from another owner is refused. The approval pointer change and
+  the append-only `sense_approvals` row are committed in one transaction only
+  after the focus graph conforms; a failed SHACL/OWL/dangling check rolls back
+  and returns `422 validation_failed` with the report.
+- **The semantic endpoints are read-only and owner-scoped.** Describe, validate,
+  export, mapping and approval history require owner read authority. SPARQL runs
+  in a child process with a read-only SQLite URI, no network, bounded resources
+  and a hard timeout. It cannot write the store or reach another owner.
+- **The shipped ontology is trusted package data.** The T-Box, SHACL shapes and
+  generated R2RML are files in the installed package; a local account that can
+  rewrite them can change what validation means. The describe report exposes the
+  loaded T-Box, shapes and mapping digests so a caller can compare what it
+  expected with what the process loaded. The digest is not a signature or a
+  provenance proof.
 
 ## MCP attachment
 
 The stdio MCP server (`atwintology.mcp.server`) is a **read-only** adapter over
-the same `LexiconService` and `RetrievalService` as the HTTP API. It does not
-add domain rules and has no ingest, define, record, or act tools.
+the same `LexiconService`, `RetrievalService` and `SemanticService` as the HTTP
+API. It does not add domain rules and has no ingest, define, record, act,
+approve or withdraw tools.
 
 - **Owner binding:** one owner is fixed at startup. No tool accepts an `owner`
   parameter, so a model cannot point the process at another owner's lexicon.

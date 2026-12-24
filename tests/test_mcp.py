@@ -9,7 +9,7 @@ pytest.importorskip("mcp")
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from atwintology.errors import AtwintologyError
+from atwintology.errors import AtwintologyError, ValidationError
 from atwintology.mcp.server import ActTarget, AtwinMcpTools, McpSession, build_server
 from conftest import make_runtime, mcp_tool_golden_path
 from test_api import request, serve
@@ -64,7 +64,34 @@ def test_read_tools_return_structured_evidence(runtime):
     assert stats["language"]["latest_cursor"] >= 2
 
 
-def test_server_exposes_five_read_only_tools_with_owner_and_lane_instructions(runtime):
+def test_semantic_tools_are_read_only_and_owner_scoped(runtime):
+    _seed(runtime)
+    tools = _tools(runtime)
+    connection = runtime.service.db.connection()
+    before = connection.execute(
+        "SELECT value FROM meta WHERE key = 'mutation_epoch'"
+    ).fetchone()[0]
+    described = tools.describe()
+    assert described["vocabulary"]
+    assert any(item["label"] == "Sense" for item in described["classes"])
+    report = tools.validate_ontology()
+    assert report["conforms"] is True
+    assert report["owl"]["consistent"] is True
+    result = tools.sparql(
+        "SELECT ?term WHERE { ?term a atw:Term } ORDER BY ?term",
+        limit=5,
+    )
+    assert result["row_count"] >= 2
+    assert result["truncated"] is False
+    after = connection.execute(
+        "SELECT value FROM meta WHERE key = 'mutation_epoch'"
+    ).fetchone()[0]
+    assert before == after
+    with pytest.raises(ValidationError):
+        tools.sparql("SELECT * WHERE { ?s atw:supersedes+ ?o }")
+
+
+def test_server_exposes_eight_read_only_tools_with_owner_and_lane_instructions(runtime):
     server = build_server(McpSession(runtime=runtime, owner="alice", scope="collated"))
     result = asyncio.run(server.list_tools())
     by_name = {tool.name: tool for tool in result}
@@ -74,6 +101,9 @@ def test_server_exposes_five_read_only_tools_with_owner_and_lane_instructions(ru
         "atwin_suggest",
         "atwin_stats",
         "atwin_validate",
+        "atwin_describe",
+        "atwin_validate_ontology",
+        "atwin_sparql",
     }
     for tool in by_name.values():
         assert tool.annotations is not None

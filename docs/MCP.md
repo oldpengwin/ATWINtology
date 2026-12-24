@@ -100,14 +100,17 @@ makes subsequent MCP calls fail even if the stdio process is still alive. The
 bookkeeping the HTTP path performs); that is authentication bookkeeping, not a
 lexicon write.
 
-Every tool accepts optional `scope` / `model` values for the read view. They are
-validated through the same `LexiconService.resolve_view` / owner checks used by
-`GET /api/v1/terms` and `GET /api/v1/term`. The default values are fixed at
-startup.
+The lookup, search, suggest and stats tools accept optional `scope` / `model`
+values for the read view. They are validated through the same
+`LexiconService.resolve_view` / owner checks used by `GET /api/v1/terms` and
+`GET /api/v1/term`. The default values are fixed at startup. The semantic tools
+(`atwin_describe`, `atwin_validate_ontology`, `atwin_sparql`) are owner-wide and
+take no lane; they read the same owner's materialized graph as the HTTP semantic
+endpoints.
 
 ## Tools
 
-All five tools are advertised with the MCP `readOnlyHint`, `destructiveHint:
+All eight tools are advertised with the MCP `readOnlyHint`, `destructiveHint:
 false`, `idempotentHint: true`, and `openWorldHint: false` annotations.
 
 | Tool | Input | Result |
@@ -117,6 +120,27 @@ false`, `idempotentHint: true`, and `openWorldHint: false` annotations.
 | `atwin_suggest` | `query`, optional `scope`/`model`, `limit` 1–20 | A short ranked search, not a prefix-only trie. Exact lookup is folded into the ranking; the evidence shape matches `atwin_search`. |
 | `atwin_stats` | optional `scope`/`model` | The selected view's overview/counts plus the bound owner's language-feed status. Never global or cross-owner totals. |
 | `atwin_validate` | `act`, `term`, optional `sense_id`, `text`, `to`, `reply_to`, `request_key`, `client_id` | A read-only language-mesh grammar check (below). |
+| `atwin_describe` | none | The owner's T-Box classes, reused vocabularies, properties, SHACL rules, mapping file and digests. | |
+| `atwin_validate_ontology` | none | SHACL + OWL-RL report over the owner's materialized graph: `conforms`, results, inferred `owl:sameAs`, contradictions, dangling references and digest. | |
+| `atwin_sparql` | `query`, optional `limit` 1–1,000, optional `infer` | A bounded, read-only SELECT/ASK result with rows, truncation flag, inferred triples, warnings and digest. | |
+
+### `atwin_describe`, `atwin_validate_ontology` and `atwin_sparql`
+
+These expose the semantic layer described in [ONTOLOGY.md](ONTOLOGY.md). They do
+not write, and they are bound to the session owner. `atwin_validate_ontology`
+runs SHACL and OWL-RL over the materialized graph and returns the same report as
+`GET /api/v1/ontology/validate`; OWL `owl:sameAs` inferences are warnings, not
+merges. `atwin_sparql` accepts only SELECT or ASK and refuses SPARQL Update,
+`SERVICE`, `FROM`, `REGEX`, `REPLACE` and unbounded property paths. It runs the
+same separate read-only worker as the HTTP endpoint, with the 30-second,
+1,000-row, 16,000-character, 400-line and 64-pattern bounds. `limit` defaults to
+200; `infer` defaults to true. A query that hits the row limit returns the rows
+with `truncated: true`.
+
+An agent credential can call these tools for its own owner and is refused for
+another owner. Because they are owner-wide, they see the same owner's human and
+agent lanes that a collated read sees. The human-only approval action is not an
+MCP tool; approvals and withdrawals remain on the HTTP API, CLI and UI.
 
 ### `atwin_validate`: read-only language grammar
 
@@ -256,7 +280,9 @@ not passed on the command line.
 - **Principal:** from the environment token, re-authenticated per call, with the
   credential's lane and owner. Revocation is immediate on the next call.
 - **No writes:** no ingest/define/act/record tools; `atwin_validate` is a no-write
-  path. The HTTP API and host adapter remain the write and enforcement boundary.
+  path and the semantic tools only describe, validate, export-query or boundedly
+  query one owner's graph. The HTTP API and host adapter remain the write and
+  enforcement boundary; approval is not exposed as an MCP action.
 - **Tool control:** the model decides whether to call these tools; it cannot be
   forced to recall or act. They are advisory evidence, not proof of model intent.
 - **Local process trust:** the owner binding is not a container or OS sandbox.
@@ -276,9 +302,10 @@ uv run --extra mcp --extra dev pytest tests/test_mcp.py \
   tests/test_mcp_stdio.py tests/test_mcp_parity.py -q
 ```
 
-`tests/test_mcp.py` covers the five tool surfaces, owner binding, per-call
+`tests/test_mcp.py` covers the eight tool surfaces, owner binding, per-call
 authentication, revocation, read-lane parity with HTTP, structured grammar
-issues, the read-only validator (no act/event/lexicon writes), idempotent
+issues, the read-only validator (no act/event/lexicon writes), the semantic
+describe/validate/SPARQL tools and their unsafe-query refusal, idempotent
 deduplication, the golden tool contract, and the HTTP act parity for valid and
 invalid acts. `tests/test_mcp_stdio.py` starts the real
 `python -m atwintology.mcp` child and performs the MCP initialize/list/call

@@ -2,6 +2,7 @@ include LICENSE README.md CONTRIBUTING.md PRODUCT.md DESIGN.md
 recursive-include docs *
 recursive-include skill *
 recursive-include benchmarks *
+recursive-include src/atwintology/ontology *
 recursive-include tests *
 prune tests/ui/node_modules
 prune tests/ui/artifacts

@@ -21,12 +21,14 @@ parts:
 ## Shapes
 
 An **event** is durable, ordered, and written in the same transaction as the
-sense change, clarification, relation, or act it describes:
+sense change, clarification, relation, approval, or act it describes:
 
 | `kind` | written when |
 |---|---|
 | `sense.created` | a sense is first created (a provisional surface sense included) |
 | `sense.revised` | a sense definition or its provenance changes |
+| `sense.approved` | a human or owner approves one exact revision |
+| `sense.withdrawn` | a prior approval is withdrawn (the pointer is cleared) |
 | `clarification.opened` | a near-duplicate distinction is queued |
 | `clarification.resolved` / `clarification.dismissed` | the person answers |
 | `relation.created` | the answer creates an `equivalent` or `contrast` relation |
@@ -34,9 +36,19 @@ sense change, clarification, relation, or act it describes:
 
 Each event carries its owner, lane, event sequence, optional term/sense/revision
 ids, actor kind/model, and a JSON payload with the term, definition, source,
-confidence, provisional flag, or the act and its addressee. The feed is
-semantic: an observation that adds no new sense does not create an event. This is
-what keeps the delta small enough for an agent to read every turn.
+confidence, provisional flag, approval revision/digest, or the act and its
+addressee. The feed is semantic: an observation that adds no new sense does not
+create an event. This is what keeps the delta small enough for an agent to read
+every turn.
+
+`sense.revised` means the current meaning moved. `sense.approved` means the
+governed revision moved, or was first recorded. A new agent revision after an
+approval emits `sense.revised` but not `sense.approved`; the approved pointer
+and the current pointer differ, and the sense is `approval_stale`. An agent
+credential cannot emit `sense.approved`/`sense.withdrawn`. The approval event is
+written on the human lane (the steward's act) with the sense, revision and
+validation digest in the payload (and the target lane when it differs), so the
+decision is visible in the same owner-wide feed as the language change.
 
 A **cursor** is a language event sequence. `agent_cursors` stores it per
 `credential_id` and `client_id`; one credential can run several cursor

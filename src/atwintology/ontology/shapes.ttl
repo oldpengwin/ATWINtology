@@ -1,0 +1,619 @@
+@prefix atw: <https://atwintology.example/ns#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Shapes are the closed-world half of the semantic layer: inference works out
+# what follows from the data; these checks say what the data must look like
+# before an inference may be trusted. Every message names the rule.
+
+atw:OwnerShape a sh:NodeShape ;
+    sh:targetClass atw:Owner ;
+    sh:property [
+        sh:path rdfs:label ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An owner has one label."@en
+    ] .
+
+atw:LexiconShape a sh:NodeShape ;
+    sh:targetClass atw:Lexicon ;
+    sh:property [
+        sh:path atw:owner ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class atw:Owner ;
+        sh:message "A lexicon has exactly one owner."@en
+    ] ;
+    sh:property [
+        sh:path atw:kind ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:in ( "human" "agent" ) ;
+        sh:message "A lexicon kind is human or agent."@en
+    ] ;
+    sh:property [
+        sh:path rdfs:label ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "A lexicon has one label."@en
+    ] ;
+    sh:sparql [
+        sh:message "An agent lexicon carries exactly one model and a human lexicon carries none."@en ;
+        sh:select """
+            PREFIX atw: <https://atwintology.example/ns#>
+            SELECT $this WHERE {
+                $this atw:kind ?kind .
+                FILTER (
+                    (?kind = "agent" && NOT EXISTS { $this atw:model ?m })
+                    || (?kind = "human" && EXISTS { $this atw:model ?m })
+                )
+            }
+        """
+    ] .
+
+atw:TermShape a sh:NodeShape ;
+    sh:targetClass atw:Term ;
+    sh:property [
+        sh:path schema:inDefinedTermSet ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class atw:Lexicon ;
+        sh:message "A term belongs to exactly one lexicon."@en
+    ] ;
+    sh:property [
+        sh:path atw:normalizedForm ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1 ;
+        sh:message "A term has one non-empty normalized form."@en
+    ] ;
+    sh:property [
+        sh:path rdfs:label ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "A term has one display label."@en
+    ] ;
+    sh:property [
+        sh:path atw:hasSense ;
+        sh:minCount 1 ;
+        sh:message "A term is at least one meaning, even a provisional one."@en
+    ] ;
+    sh:property [
+        sh:path atw:stem ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "A term has at most one stem hint."@en
+    ] .
+
+atw:SurfaceShape a sh:NodeShape ;
+    sh:targetClass atw:Surface ;
+    sh:property [
+        sh:path atw:surfaceOf ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class atw:Term ;
+        sh:message "An observed surface belongs to exactly one term."@en
+    ] ;
+    sh:property [
+        sh:path atw:surface ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1 ;
+        sh:message "A surface has one non-empty observed spelling."@en
+    ] ;
+    sh:property [
+        sh:path atw:count ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 1 ;
+        sh:message "An observed surface has a positive count."@en
+    ] ;
+    sh:property [
+        sh:path atw:firstSeen ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:dateTime ;
+        sh:message "An observed surface records when it was first seen."@en
+    ] .
+
+atw:SenseShape a sh:NodeShape ;
+    sh:targetClass atw:Sense ;
+    sh:property [
+        sh:path skos:inScheme ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class atw:Lexicon ;
+        sh:message "A sense belongs to exactly one lexicon."@en
+    ] ;
+    sh:property [
+        sh:path atw:senseOf ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class atw:Term ;
+        sh:message "A sense belongs to exactly one term."@en
+    ] ;
+    sh:property [
+        sh:path atw:currentRevision ;
+        sh:maxCount 1 ;
+        sh:class atw:Definition ;
+        sh:message "A sense has at most one current revision."@en
+    ] ;
+    sh:property [
+        sh:path skos:definition ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "A sense has at most one definition."@en
+    ] ;
+    sh:property [
+        sh:path atw:confidence ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:decimal ;
+        sh:minInclusive 0 ;
+        sh:maxInclusive 1 ;
+        sh:message "A sense's confidence is one decimal between 0 and 1."@en
+    ] ;
+    sh:property [
+        sh:path atw:source ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:in ( "surface" "manual" "agent" "import" "llm" ) ;
+        sh:message "A sense source is surface, manual, agent, import or llm."@en
+    ] ;
+    sh:property [
+        sh:path atw:usageCount ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 0 ;
+        sh:message "A sense usage count is one non-negative integer."@en
+    ] ;
+    sh:property [
+        sh:path atw:approvedRevision ;
+        sh:maxCount 1 ;
+        sh:class atw:Definition ;
+        sh:message "A sense has at most one approved revision."@en
+    ] ;
+    sh:or (
+        [
+            sh:property [
+                sh:path atw:source ;
+                sh:hasValue "surface" ;
+            ]
+        ]
+        [
+            sh:property [
+                sh:path atw:currentRevision ;
+                sh:minCount 1 ;
+                sh:class atw:Definition ;
+            ] ;
+            sh:property [
+                sh:path skos:definition ;
+                sh:minCount 1 ;
+                sh:minLength 1 ;
+            ]
+        ]
+    ) ;
+    sh:sparql [
+        sh:message "Two senses are never both equivalent and contrasting."@en ;
+        sh:select """
+            PREFIX atw: <https://atwintology.example/ns#>
+            SELECT $this ?value WHERE {
+                $this atw:equivalentTo ?other .
+                $this atw:contrastsWith ?other .
+                BIND(?other AS ?value)
+            }
+        """
+    ] .
+
+atw:DefinitionShape a sh:NodeShape ;
+    sh:targetClass atw:Definition ;
+    sh:property [
+        sh:path atw:revisionOf ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class atw:Sense ;
+        sh:message "A definition revision belongs to exactly one sense."@en
+    ] ;
+    sh:property [
+        sh:path atw:definitionText ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1 ;
+        sh:message "A definition revision carries one non-empty definition."@en
+    ] ;
+    sh:property [
+        sh:path atw:confidence ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:decimal ;
+        sh:minInclusive 0 ;
+        sh:maxInclusive 1 ;
+        sh:message "A revision confidence is one decimal between 0 and 1."@en
+    ] ;
+    sh:property [
+        sh:path atw:source ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:in ( "manual" "agent" "import" "llm" ) ;
+        sh:message "A definition revision source is manual, agent, import or llm."@en
+    ] ;
+    sh:property [
+        sh:path atw:createdAt ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:dateTime ;
+        sh:message "A definition revision records when it was written."@en
+    ] ;
+    sh:property [
+        sh:path atw:observedAt ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:dateTime ;
+        sh:message "A definition revision has at most one observed time."@en
+    ] ;
+    sh:property [
+        sh:path atw:observation ;
+        sh:maxCount 1 ;
+        sh:class atw:Observation ;
+        sh:message "A definition revision cites at most one observation as evidence."@en
+    ] ;
+    sh:property [
+        sh:path atw:supersedes ;
+        sh:maxCount 1 ;
+        sh:class atw:Definition ;
+        sh:message "A definition revision immediately supersedes at most one earlier revision."@en
+    ] ;
+    sh:sparql [
+        sh:message "A definition that is a sense's current revision must belong to that sense."@en ;
+        sh:select """
+            PREFIX atw: <https://atwintology.example/ns#>
+            SELECT $this ?value WHERE {
+                ?sense atw:currentRevision $this .
+                FILTER NOT EXISTS { $this atw:revisionOf ?sense }
+                BIND(?sense AS ?value)
+            }
+        """
+    ] ;
+    sh:sparql [
+        sh:message "A definition that is a sense's approved revision must belong to that sense."@en ;
+        sh:select """
+            PREFIX atw: <https://atwintology.example/ns#>
+            SELECT $this ?value WHERE {
+                ?sense atw:approvedRevision $this .
+                FILTER NOT EXISTS { $this atw:revisionOf ?sense }
+                BIND(?sense AS ?value)
+            }
+        """
+    ] ;
+    sh:sparql [
+        sh:message "A sense's definition must be the text of its current revision."@en ;
+        sh:select """
+            PREFIX atw: <https://atwintology.example/ns#>
+            PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+            SELECT $this ?value WHERE {
+                ?sense atw:currentRevision $this ;
+                       skos:definition ?current .
+                $this atw:definitionText ?stored .
+                FILTER (STR(?current) != STR(?stored))
+                BIND(?sense AS ?value)
+            }
+        """
+    ] .
+
+atw:ObservationShape a sh:NodeShape ;
+    sh:targetClass atw:Observation ;
+    sh:property [
+        sh:path atw:observedIn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class atw:Lexicon ;
+        sh:message "An observation was written to exactly one lexicon."@en
+    ] ;
+    sh:property [
+        sh:path atw:observedText ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An observation records the text it observed."@en
+    ] ;
+    sh:property [
+        sh:path atw:authorKind ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:in ( "human" "agent" ) ;
+        sh:message "An observation author is human or agent."@en
+    ] ;
+    sh:property [
+        sh:path atw:authorName ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An observation records its author label."@en
+    ] ;
+    sh:property [
+        sh:path atw:role ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An observation records the speaker role."@en
+    ] ;
+    sh:property [
+        sh:path atw:source ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An observation records where it came from."@en
+    ] ;
+    sh:property [
+        sh:path atw:observedAt ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:dateTime ;
+        sh:message "An observation records when the utterance was observed."@en
+    ] .
+
+atw:OccurrenceShape a sh:NodeShape ;
+    sh:targetClass atw:Occurrence ;
+    sh:property [
+        sh:path atw:occurrenceOf ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class atw:Term ;
+        sh:message "An occurrence counts exactly one term."@en
+    ] ;
+    sh:property [
+        sh:path atw:occurrenceIn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class atw:Observation ;
+        sh:message "An occurrence appears in exactly one observation."@en
+    ] ;
+    sh:property [
+        sh:path atw:occurrenceSense ;
+        sh:maxCount 1 ;
+        sh:class atw:Sense ;
+        sh:message "An occurrence is assigned to at most one sense."@en
+    ] ;
+    sh:property [
+        sh:path atw:count ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 1 ;
+        sh:message "An occurrence has a positive count."@en
+    ] .
+
+atw:ClarificationShape a sh:NodeShape ;
+    sh:targetClass atw:Clarification ;
+    sh:property [
+        sh:path atw:raises ;
+        sh:minCount 2 ;
+        sh:maxCount 2 ;
+        sh:class atw:Sense ;
+        sh:message "A clarification raises exactly two distinct senses."@en
+    ] ;
+    sh:property [
+        sh:path atw:question ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1 ;
+        sh:message "A clarification carries one question."@en
+    ] ;
+    sh:property [
+        sh:path atw:status ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:in ( "open" "resolved" "dismissed" ) ;
+        sh:message "A clarification status is open, resolved or dismissed."@en
+    ] ;
+    sh:property [
+        sh:path atw:resolution ;
+        sh:maxCount 1 ;
+        sh:in ( "same" "different" ) ;
+        sh:message "A clarification resolution is same or different."@en
+    ] ;
+    sh:sparql [
+        sh:message "A clarification records a resolution only when it is resolved, and a resolved one always has one."@en ;
+        sh:select """
+            PREFIX atw: <https://atwintology.example/ns#>
+            SELECT $this ?value WHERE {
+                $this atw:status ?status .
+                OPTIONAL { $this atw:resolution ?resolution }
+                FILTER (
+                    (?status = "resolved" && !BOUND(?resolution))
+                    || (?status != "resolved" && BOUND(?resolution))
+                )
+                BIND(?status AS ?value)
+            }
+        """
+    ] .
+
+atw:RelationShape a sh:NodeShape ;
+    sh:targetClass atw:Relation ;
+    sh:property [
+        sh:path atw:relates ;
+        sh:minCount 2 ;
+        sh:maxCount 2 ;
+        sh:class atw:Sense ;
+        sh:message "A relation relates exactly two distinct senses."@en
+    ] ;
+    sh:property [
+        sh:path atw:relationKind ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:in ( "equivalent" "contrast" ) ;
+        sh:message "A relation kind is equivalent or contrast."@en
+    ] ;
+    sh:property [
+        sh:path atw:createdAt ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:dateTime ;
+        sh:message "A relation records when the human decided it."@en
+    ] ;
+    sh:sparql [
+        sh:message "A relation node and its sense-to-sense axiom agree: equivalent."@en ;
+        sh:select """
+            PREFIX atw: <https://atwintology.example/ns#>
+            SELECT $this ?value WHERE {
+                $this atw:relates ?a ;
+                      atw:relates ?b ;
+                      atw:relationKind "equivalent" .
+                FILTER (?a != ?b)
+                FILTER NOT EXISTS {
+                    { ?a atw:equivalentTo ?b }
+                    UNION
+                    { ?b atw:equivalentTo ?a }
+                }
+                BIND(?a AS ?value)
+            }
+        """
+    ] ;
+    sh:sparql [
+        sh:message "A relation node and its sense-to-sense axiom agree: contrast."@en ;
+        sh:select """
+            PREFIX atw: <https://atwintology.example/ns#>
+            SELECT $this ?value WHERE {
+                $this atw:relates ?a ;
+                      atw:relates ?b ;
+                      atw:relationKind "contrast" .
+                FILTER (?a != ?b)
+                FILTER NOT EXISTS {
+                    { ?a atw:contrastsWith ?b }
+                    UNION
+                    { ?b atw:contrastsWith ?a }
+                }
+                BIND(?a AS ?value)
+            }
+        """
+    ] .
+
+atw:ApprovalShape a sh:NodeShape ;
+    sh:targetClass atw:Approval ;
+    sh:property [
+        sh:path atw:approvalOf ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class atw:Sense ;
+        sh:message "An approval concerns exactly one sense."@en
+    ] ;
+    sh:property [
+        sh:path atw:decision ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:in ( "approve" "withdraw" ) ;
+        sh:message "An approval decision is approve or withdraw."@en
+    ] ;
+    sh:property [
+        sh:path atw:approvesRevision ;
+        sh:maxCount 1 ;
+        sh:class atw:Definition ;
+        sh:message "An approval binds at most one definition revision."@en
+    ] ;
+    sh:property [
+        sh:path atw:approvedBy ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An approval records its steward."@en
+    ] ;
+    sh:property [
+        sh:path atw:createdAt ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:dateTime ;
+        sh:message "An approval records when it was made."@en
+    ] ;
+    sh:property [
+        sh:path atw:validationDigest ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "An approval carries at most one validation digest."@en
+    ] ;
+    sh:property [
+        sh:path atw:validationTriples ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:message "An approval carries at most one validation triple count."@en
+    ] ;
+    sh:sparql [
+        sh:message "A new approval records the graph digest and triple count it validated; a migrated human-lane approval may carry the migration marker instead."@en ;
+        sh:select """
+            PREFIX atw: <https://atwintology.example/ns#>
+            SELECT $this ?value WHERE {
+                $this atw:decision "approve" ;
+                      atw:approvedBy ?steward .
+                FILTER (?steward != "migration")
+                OPTIONAL { $this atw:validationDigest ?digest }
+                OPTIONAL { $this atw:validationTriples ?count }
+                FILTER (!BOUND(?digest) || !BOUND(?count))
+                BIND(?this AS ?value)
+            }
+        """
+    ] ;
+    sh:sparql [
+        sh:message "An approval binds a revision of the sense it approves, and a withdrawal binds no revision."@en ;
+        sh:select """
+            PREFIX atw: <https://atwintology.example/ns#>
+            SELECT $this ?value WHERE {
+                $this atw:decision ?decision ;
+                      atw:approvalOf ?sense .
+                OPTIONAL { $this atw:approvesRevision ?revision }
+                FILTER (
+                    (?decision = "approve" && !BOUND(?revision))
+                    || (?decision = "withdraw" && BOUND(?revision))
+                    || (BOUND(?revision) && NOT EXISTS { ?revision atw:revisionOf ?sense })
+                )
+                BIND(COALESCE(?revision, ?sense) AS ?value)
+            }
+        """
+    ] .
+
+atw:LanguageActShape a sh:NodeShape ;
+    sh:targetClass atw:LanguageAct ;
+    sh:property [
+        sh:path atw:actKind ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:in ( "propose" "challenge" "confirm" "defer" "clarify" ) ;
+        sh:message "A language act is propose, challenge, confirm, defer or clarify."@en
+    ] ;
+    sh:property [
+        sh:path atw:aboutTerm ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class atw:Term ;
+        sh:message "A language act is grounded in one existing term."@en
+    ] ;
+    sh:property [
+        sh:path atw:aboutSense ;
+        sh:maxCount 1 ;
+        sh:class atw:Sense ;
+        sh:message "A language act refers to at most one sense."@en
+    ] ;
+    sh:property [
+        sh:path atw:fromLexicon ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class atw:Lexicon ;
+        sh:message "A language act comes from exactly one lane."@en
+    ] ;
+    sh:property [
+        sh:path atw:createdAt ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:dateTime ;
+        sh:message "A language act records when it was sent."@en
+    ] .

@@ -612,8 +612,11 @@ class RetrievalService:
                 "SELECT s.id, s.term_id, s.definition, s.definition_vector, s.source, "
                 "s.model, s.confidence, s.usage_count, s.first_seen, s.last_seen, "
                 "s.created_at, s.updated_at, s.current_revision_id, s.context_vector, "
-                "s.context_count, s.dim "
-                "FROM senses s WHERE s.term_id IN (" + placeholders + ")",
+                "s.context_count, s.dim, s.approved_revision_id, s.approved_at, "
+                "s.approved_by, ar.definition AS approved_definition "
+                "FROM senses s LEFT JOIN sense_revisions ar "
+                "ON ar.id = s.approved_revision_id "
+                "WHERE s.term_id IN (" + placeholders + ") ORDER BY s.id",
                 chunk,
             ).fetchall()
             rows.extend(found)
@@ -655,6 +658,32 @@ class RetrievalService:
         if activity is None:
             activity = term_activity(conn, term_id, now_ms=now, window_days=14, spark_days=14)
             activity_cache[term_id] = activity
+        approved_senses = sorted(
+            (sense for sense in senses if sense["approved_revision_id"] is not None),
+            key=lambda sense: (
+                -int(sense["usage_count"] or 0),
+                -float(sense["confidence"] or 0.0),
+                -int(sense["id"]),
+            ),
+        )
+        approved_payload = [
+            {
+                "sense_id": int(sense["id"]),
+                "revision_id": int(sense["approved_revision_id"]),
+                "definition": str(sense["approved_definition"] or ""),
+                "current_revision_id": (
+                    int(sense["current_revision_id"])
+                    if sense["current_revision_id"] is not None
+                    else None
+                ),
+                "stale": sense["current_revision_id"] is None
+                or int(sense["current_revision_id"]) != int(sense["approved_revision_id"]),
+                "approved_at": int(sense["approved_at"]) if sense["approved_at"] else None,
+                "approved_by": sense["approved_by"],
+                "usage_count": int(sense["usage_count"] or 0),
+            }
+            for sense in approved_senses
+        ]
         return {
             "term_id": term_id,
             "lexicon_id": str(term_row["lexicon_id"]),
@@ -672,6 +701,9 @@ class RetrievalService:
                 self._measured_confidence(dominant) if dominant is not None else 0.0
             ),
             "provisional": bool(dominant is None or str(dominant["source"]) == "surface"),
+            "approved": bool(approved_payload),
+            "approved_definition": approved_payload[0]["definition"] if approved_payload else "",
+            "approved_senses": approved_payload,
             "sense_count": len(senses),
             "usage": int(term_row["usage"] or 0),
             "first_seen": int(term_row["first_seen"]) if term_row["first_seen"] else None,
@@ -850,6 +882,16 @@ class RetrievalService:
         self, sense: sqlite3.Row, revisions: Sequence[sqlite3.Row]
     ) -> dict[str, Any]:
         provisional = str(sense["source"]) == "surface"
+        approved_revision_id = (
+            int(sense["approved_revision_id"])
+            if sense["approved_revision_id"] is not None
+            else None
+        )
+        current_revision_id = (
+            int(sense["current_revision_id"])
+            if sense["current_revision_id"] is not None
+            else None
+        )
         return {
             "id": int(sense["id"]),
             "definition": "" if provisional else str(sense["definition"]),
@@ -864,6 +906,19 @@ class RetrievalService:
             "created_at": int(sense["created_at"]),
             "updated_at": int(sense["updated_at"]),
             "current_revision_id": sense["current_revision_id"],
+            "approved": approved_revision_id is not None,
+            "approved_revision_id": approved_revision_id,
+            "approved_at": int(sense["approved_at"]) if sense["approved_at"] else None,
+            "approved_by": sense["approved_by"],
+            "approved_definition": (
+                str(sense["approved_definition"] or "")
+                if approved_revision_id is not None
+                else ""
+            ),
+            "approval_stale": (
+                approved_revision_id is not None
+                and approved_revision_id != current_revision_id
+            ),
             "revision_count": len(revisions),
             "revisions": [
                 {
@@ -875,7 +930,8 @@ class RetrievalService:
                     "observed_at": int(row["observed_at"]),
                     "created_at": int(row["created_at"]),
                     "note": row["note"],
-                    "current": int(sense["current_revision_id"] or 0) == int(row["id"]),
+                    "current": current_revision_id == int(row["id"]),
+                    "approved": approved_revision_id == int(row["id"]),
                 }
                 for row in revisions
             ],
@@ -1256,6 +1312,7 @@ class RetrievalService:
                     "lexicons": [],
                     "term_ids": [],
                     "definitions": [],
+                    "approved_definitions": [],
                     "provisional": True,
                 },
             )
@@ -1275,6 +1332,14 @@ class RetrievalService:
                 )
                 if str(dominant["source"]) != "surface":
                     entry["provisional"] = False
+                if dominant["approved_revision_id"] is not None:
+                    entry["approved_definitions"].append(
+                        (
+                            weight,
+                            str(dominant["approved_definition"] or ""),
+                            str(dominant["source"]),
+                        )
+                    )
             if weight > 0 and entry["weight"] <= weight:
                 entry["term"] = str(row["display"])
         points = []
@@ -1288,12 +1353,20 @@ class RetrievalService:
                     entry["definitions"],
                     key=lambda item: (item[2] != "surface", item[0]),
                 )[1]
+            approved_definition = ""
+            if entry["approved_definitions"]:
+                approved_definition = max(
+                    entry["approved_definitions"],
+                    key=lambda item: (item[2] != "surface", item[0]),
+                )[1]
             points.append(
                 {
                     "id": entry["id"],
                     "norm": entry["norm"],
                     "term": entry["term"],
                     "definition": definition,
+                    "approved": bool(approved_definition),
+                    "approved_definition": approved_definition,
                     "provisional": entry["provisional"],
                     "usage": entry["usage"],
                     "last_seen": entry["last_seen"],
@@ -1425,6 +1498,26 @@ def _merge_lanes(norm: str, lanes: Sequence[dict[str, Any]]) -> dict[str, Any]:
         meaning = matched[0]
     else:
         meaning = max(defined, key=lambda lane: (lane["weight"], lane["usage"])) if defined else display
+    approved_definitions = sorted(
+        (
+            {
+                **entry,
+                "lexicon_id": lane["lexicon_id"],
+                "lexicon_kind": lane["lexicon_kind"],
+                "model": lane["model"],
+                "term": lane["term"],
+                "weight": lane["weight"],
+            }
+            for lane in lanes
+            for entry in lane.get("approved_senses", [])
+        ),
+        key=lambda entry: (
+            -float(entry.get("weight", 0.0)),
+            -int(entry.get("usage_count", 0)),
+            str(entry.get("lexicon_id", "")),
+            int(entry.get("sense_id", 0)),
+        ),
+    )
     return {
         "norm": norm,
         "term_id": display["term_id"],
@@ -1436,6 +1529,14 @@ def _merge_lanes(norm: str, lanes: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "confidence": meaning["confidence"],
         "measured_confidence": meaning.get("measured_confidence", meaning["confidence"]),
         "provisional": meaning["provisional"],
+        "approved": bool(approved_definitions),
+        "approved_definition": (
+            approved_definitions[0]["definition"] if approved_definitions else ""
+        ),
+        "approved_stale": bool(
+            approved_definitions and approved_definitions[0].get("stale")
+        ),
+        "approved_definitions": approved_definitions,
         "usage": sum(int(lane["usage"]) for lane in lanes),
         "sense_count": sum(int(lane["sense_count"]) for lane in lanes),
         "last_seen": max(
