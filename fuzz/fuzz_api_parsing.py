@@ -34,6 +34,7 @@ _LABELS = {
     "Content-Type must be application/json": ("invalid_request", 400),
     "Content-Length is required": ("invalid_request", 400),
     "Content-Length is invalid": ("invalid_request", 400),
+    "Multiple Content-Length values are not allowed": ("invalid_request", 400),
     "Request body is empty": ("invalid_request", 400),
     "Request body is too large": ("payload_too_large", 413),
     "Request body ended early": ("invalid_request", 400),
@@ -132,18 +133,43 @@ def _fuzz_path_id(fdp: atheris.FuzzedDataProvider) -> None:
     _check_path_id(f"{api.API_PREFIX}/clarifications/{tail}")
 
 
+class _Headers:
+    """The two header lookups ApiHandler uses, with the real case folding."""
+
+    def __init__(self, content_type: str, content_length: str | None) -> None:
+        self._values = {"content-type": content_type}
+        if content_length is not None:
+            self._values["content-length"] = content_length
+
+    def get(self, name: str, default: str | None = None) -> str | None:
+        return self._values.get(name.lower(), default)
+
+    def get_all(self, name: str) -> list[str]:
+        value = self._values.get(name.lower())
+        return [] if value is None else [value]
+
+
+class _Handler:
+    """Just enough of ApiHandler for the body parser, using the real helpers."""
+
+    def __init__(self, headers: _Headers, body: bytes, runtime) -> None:
+        self.headers = headers
+        self.rfile = io.BytesIO(body)
+        self.close_connection = False
+        self._body_consumed = False
+        self._runtime_reference = runtime
+
+    def _runtime(self):
+        return self._runtime_reference
+
+    def _content_length(self) -> int | None:
+        return api.ApiHandler._content_length(self)
+
+
 def _read_json(content_type: str, content_length: str | None, body: bytes, limit: int) -> None:
-    headers = {"Content-Type": content_type}
-    if content_length is not None:
-        headers["Content-Length"] = content_length
+    headers = _Headers(content_type, content_length)
     runtime = SimpleNamespace(config=SimpleNamespace(max_body_bytes=limit))
-    handler = SimpleNamespace(
-        headers=headers,
-        rfile=io.BytesIO(body),
-        close_connection=False,
-        _body_consumed=False,
-        _runtime=lambda: runtime,
-    )
+    handler = _Handler(headers, body, runtime)
     try:
         payload = api.ApiHandler._read_json(handler)
     except AtwintologyError as error:

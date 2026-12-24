@@ -105,6 +105,10 @@ jobs:
 
   security:
     runs-on: ubuntu-latest
+    env:
+      # The Atheris pin names CPython 3.12 wheels; audit the interpreter the
+      # fuzz jobs actually use, not whichever one uv selects by default.
+      UV_PYTHON: "3.12"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

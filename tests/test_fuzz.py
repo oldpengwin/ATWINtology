@@ -10,6 +10,7 @@ from hypothesis import strategies as st
 from atwintology.errors import ValidationError
 from atwintology.tokenize import (
     content_tokens,
+    has_control,
     normalize_surface,
     normalize_term,
     validate_observation_text,
@@ -23,7 +24,11 @@ FUZZ = settings(
 
 
 @given(st.text(max_size=512))
-def test_normalize_surface_accepts_arbitrary_text(raw):
+def test_normalize_surface_is_total_or_refuses(raw):
+    if has_control(raw, allow_whitespace=True):
+        with pytest.raises(ValueError):
+            normalize_surface(raw)
+        return
     assert isinstance(normalize_surface(raw), str)
 
 
@@ -38,8 +43,12 @@ def test_normalize_term_is_total_or_refuses(raw):
 
 
 @given(st.text(max_size=1000))
-def test_content_tokens_never_crashes(raw):
-    tokens = content_tokens(raw)
+def test_content_tokens_is_total_or_refuses(raw):
+    try:
+        tokens = content_tokens(raw)
+    except ValueError:
+        assert has_control(raw, allow_whitespace=True)
+        return
     assert all(isinstance(token.norm, str) for token in tokens)
 
 
