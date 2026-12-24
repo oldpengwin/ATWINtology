@@ -200,6 +200,27 @@ class ApiHandler(BaseHTTPRequestHandler):
             raise AuthError("Authentication is required")
         return None
 
+    def _content_length(self) -> int | None:
+        values = self.headers.get_all("Content-Length") or []
+        if not values:
+            return None
+        parsed: list[int] = []
+        for value in values:
+            for piece in value.split(","):
+                piece = piece.strip()
+                if not piece.isascii() or not piece.isdigit():
+                    self.close_connection = True
+                    raise ValidationError("Content-Length is invalid")
+                try:
+                    parsed.append(int(piece))
+                except ValueError as exc:
+                    self.close_connection = True
+                    raise ValidationError("Content-Length is invalid") from exc
+        if len(parsed) != 1:
+            self.close_connection = True
+            raise ValidationError("Multiple Content-Length values are not allowed")
+        return parsed[0]
+
     def _has_declared_body(self) -> bool:
         if self.headers.get("Transfer-Encoding") is not None:
             return True
@@ -223,15 +244,11 @@ class ApiHandler(BaseHTTPRequestHandler):
         content_type = self.headers.get("Content-Type", "")
         if content_type.split(";", 1)[0].strip().lower() != "application/json":
             raise ValidationError("Content-Type must be application/json")
-        length_header = self.headers.get("Content-Length")
-        if length_header is None:
+        length = self._content_length()
+        if length is None:
             raise ValidationError("Content-Length is required")
-        try:
-            length = int(length_header)
-        except ValueError as exc:
-            raise ValidationError("Content-Length is invalid") from exc
         runtime = self._runtime()
-        limit = min(runtime.config.max_body_bytes, JSON_LIMIT)
+        limit = runtime.config.max_body_bytes
         if length < 1:
             raise ValidationError("Request body is empty")
         if length > limit:
@@ -258,6 +275,7 @@ class ApiHandler(BaseHTTPRequestHandler):
         try:
             if not self._host_allowed():
                 raise ForbiddenError("This host is not allowed")
+            self._content_length()
             self._enforce_origin()
             if self._has_declared_body():
                 # A 204 carries no read of the request body. Leave the socket
@@ -291,13 +309,21 @@ class ApiHandler(BaseHTTPRequestHandler):
         # socket. Under HTTP/1.1 keep-alive the bytes would be parsed as the
         # next request; close instead of attempting to resynchronise.
         self._body_consumed = False
+        self._declared_body = False
         try:
             if self.headers.get("Transfer-Encoding") is not None:
                 self.close_connection = True
                 raise ValidationError("Transfer-Encoding is not supported")
+            self._declared_body = self._has_declared_body()
             if not self._host_allowed():
                 raise ForbiddenError("This host is not allowed")
-            split = urlsplit(self.path)
+            self._content_length()
+            if method in {"GET", "HEAD", "DELETE"} and self._declared_body:
+                self.close_connection = True
+            try:
+                split = urlsplit(self.path)
+            except ValueError as exc:
+                raise ValidationError("The request target is invalid") from exc
             path = unquote(split.path)
             query = parse_qs(split.query, keep_blank_values=True)
             if path.startswith(API_PREFIX):
@@ -308,7 +334,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             else:
                 raise NotFoundError("Route not found")
         except AtwintologyError as error:
-            if not self._body_consumed and self._has_declared_body():
+            if not self._body_consumed and self._declared_body:
                 self.close_connection = True
             self._send_error_json(error)
             status = error.status
@@ -341,6 +367,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             )
             status = 500
         finally:
+            if self._declared_body and not self._body_consumed:
+                self.close_connection = True
             try:
                 request_path = urlsplit(self.path).path
             except ValueError:
