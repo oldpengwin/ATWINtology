@@ -13,18 +13,15 @@ updates:
           - "*"
         update-types: ["minor", "patch"]
 
-  # Hash-pinned pip requirements used by the Python matrix. The uv entry above
-  # owns pyproject.toml/uv.lock, so exclude it here to avoid duplicate updates
-  # that would break `uv lock --check`.
+  # The main Python environments all come from pyproject.toml/uv.lock. The only
+  # separate pinned pip environment is the Linux Atheris harness.
   - package-ecosystem: "pip"
-    directory: "/"
+    directory: "/fuzz"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
-    exclude-paths:
-      - "pyproject.toml"
+    open-pull-requests-limit: 3
     groups:
-      ci-requirements:
+      fuzz-requirements:
         patterns:
           - "*"
         update-types: ["minor", "patch"]
