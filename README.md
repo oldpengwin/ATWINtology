@@ -37,9 +37,10 @@ When multiple coding agents work on the same repository, they attach different o
 **ATWINtology** puts the shared definition in the agent's path:
 - **Pre-turn delta injection** supplies the effective definitions before each model call. Current mode makes the latest revision effective immediately; steward mode uses the approved baseline and labels an unapproved meaning as a proposal.
 - **Server-enforced `409` sync gate** refuses writes from agents operating on a stale cursor (`23 µs` check).
+- **Autonomy guards** stop a two-agent overwrite loop (per-word contention cooldown with a lead-lane break), bound the clarification queue with current-mode auto-expiry and high-similarity resolution, and isolate branch work in separate stores.
 - **Isolated write lanes** separate `human:<owner>` from `agent:<owner>:<model>` so agents cannot overwrite human definitions.
 - **Optional written semantics** express the meaning as open-standard RDF, RDFS, OWL-RL, SHACL and R2RML over SQLite. A human can pin an exact revision as an optional baseline; an agent credential cannot approve.
-- **Zero-build local stack** — Python service, CLI, bundled browser UI, and one SQLite WAL file with no cloud account or telemetry.
+- **Zero-build local stack** — Python service, CLI, bundled browser UI, and one SQLite WAL store per workspace with no cloud account or telemetry.
 
 ---
 
@@ -68,9 +69,11 @@ The full model, the rules and the deliberate deviations are in [docs/ONTOLOGY.md
 
 - Start a turn with `atwin_resume`: it returns the latest handoff, the feed delta, current effective meanings, the taxonomy and open clarifications.
 - `atwin_sync` reads and acknowledges the cursor. A write without a current cursor returns `language_sync_required`; sync and retry.
-- `atwin_define`, `atwin_ingest`, `atwin_act`, `atwin_classify`, `atwin_unclassify` and `atwin_handoff` use the same lane and sync rules as HTTP.
+- `atwin_define`, `atwin_ingest`, `atwin_act`, `atwin_classify`, `atwin_unclassify`, `atwin_resolve` and `atwin_handoff` use the same lane and sync rules as HTTP.
 - A leaving agent calls `atwin_handoff` with the complete continuation state (stored whole or refused above 65,536 bytes). A new agent calls `atwin_resume`; this is the end-to-end handoff path.
-- Client configs, rules and a SessionStart hook example are in [integrations/claude-code](integrations/claude-code/README.md) and [integrations/cursor](integrations/cursor/README.md). Any other client can use [integrations/generic-mcp](integrations/generic-mcp/README.md).
+- `atwin_clarifications` reads the distinction queue. In current mode an agent may resolve a high-similarity pair as `same` or `dismiss`; `different` and steward mode remain human decisions, and stale current-mode questions auto-expire with a feed event.
+- Repeated agent revisions or challenges on one word return `term_contention` and a cooldown. A configured lead lane (`atwintology lead --owner alice --model architect`) or a human write breaks it. This makes a two-agent overwrite loop stop without turning ordinary current-mode writes into a human gate.
+- Client configs, rules and the SessionStart, UserPromptSubmit, PreToolUse and Stop hook examples are in [integrations/claude-code](integrations/claude-code/README.md) and [integrations/cursor](integrations/cursor/README.md). Any other client can use [integrations/generic-mcp](integrations/generic-mcp/README.md). The delta hooks run between turns; the Stop hook can queue bounded, idempotent code/transcript harvest.
 
 ```sh
 python -m pip install -e ".[mcp,semantics]"
@@ -78,7 +81,17 @@ atwintology token create --owner alice --kind agent --model claude-sonnet --labe
 atwintology-mcp --owner alice --scope agent --model claude-sonnet --write --client-id claude-code
 ```
 
-The client uses its own agent credential in `ATWINTOLOGY_MCP_TOKEN`; a human credential cannot write the agent lane, and an agent credential cannot approve a definition. For a hook, `atwintology resume --owner alice --scope collated --context` prints the prompt-ready block.
+The client uses its own agent credential in `ATWINTOLOGY_MCP_TOKEN`; a human credential cannot write the agent lane, and an agent credential cannot approve a definition. `atwintology resume --owner alice --scope collated --context --detect-workspace` prints the prompt-ready block for a SessionStart hook. `atwintology-hook-delta` injects only new feed events between turns, without acknowledging the MCP cursor.
+
+## Branch workspaces
+
+`ATWINTOLOGY_WORKSPACE` or `atwintology-mcp --detect-workspace` selects a branch-scoped store. It starts as a snapshot of main, so a feature-branch experiment cannot leak into main while agents are working. Merge the branch's definition revisions deliberately:
+
+```sh
+atwintology workspace merge --from feat/oauth --owner alice --strategy skip
+```
+
+`skip` is the default and leaves a sense that main changed since the snapshot; `overwrite` is explicit. The merge applies new revisions to main and reports skipped conflicts. Observations, approvals and taxonomy assignments stay in their own store. The Claude Code and Cursor configs include `--detect-workspace`. `ATWINTOLOGY_DB` is a single explicit store and cannot be combined with a non-main workspace.
 
 ## Taxonomy overlay
 
@@ -159,7 +172,7 @@ Measured locally on Ryzen 9 3950X, Windows 11, Python 3.13.5, `hash-256` embedde
 | Language feed page (100 events) | **~1 ms** | Keyset-paginated with payload parsing |
 | Warm hybrid search (FTS5 + RRF) | **16–20 ms** | Incremental vector index over 2,000 terms |
 | Semantic grid projection (PCA) | **0.19–0.24 s** | Computed on demand, off the write path |
-| Storage / memory footprint | **17 MB / 80 MB RSS** | Single SQLite file, zero external services |
+| Storage / memory footprint | **17 MB / 80 MB RSS** | Single SQLite store per workspace, zero external services |
 
 Reproduce locally:
 

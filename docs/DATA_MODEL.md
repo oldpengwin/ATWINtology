@@ -1,13 +1,18 @@
 # Data model
 
-Storage is one SQLite database at `<home>/lexicon.db`, WAL mode, schema version
-6, with foreign keys enabled for every connection. All timestamps are UTC epoch
-milliseconds unless a column name ends in `_token` or `minute`.
+The main store is one SQLite database at `<home>/lexicon.db`, WAL mode, schema
+version 7, with foreign keys enabled for every connection. A branch workspace
+is a separate full store at `<home>/workspaces/<slug>/lexicon.db`, seeded from
+main on first use. All timestamps are UTC epoch milliseconds unless a column
+name ends in `_token` or `minute`.
 
 The schema is in `src/atwintology/schema.sql`. Initialization migrates schema 1
-through 5 forward to 6; an unknown `PRAGMA user_version` is refused rather than
-guessed at. There is no down-migration. Schema 6 adds the handoff checkpoint and
-the owner taxonomy tables.
+through 6 forward to 7; an unknown `PRAGMA user_version` is refused rather than
+guessed at. There is no down-migration. Schema 6 added the handoff checkpoint
+and the owner taxonomy tables. Schema 7 adds `term_contentions` and the
+language-event lookup index used by the contention guard. A workspace sidecar
+`base.json` records the snapshot's maximum revision, sense and term ids; it is
+not part of the main store.
 
 ## Ownership and lanes
 
@@ -187,6 +192,20 @@ that may read the owner; they are not a private per-agent mailbox. A new agent
 uses the latest handoff plus the current meanings, taxonomy and open
 clarifications.
 
+## Workspaces
+
+A branch workspace is a second SQLite store under
+`<home>/workspaces/<slug>/lexicon.db`. It starts as an online backup of main and
+the sidecar `base.json` records `base_revision_id`, `base_sense_id` and
+`base_term_id`. There is no shared table between main and the branch. A merge
+opens both stores, selects senses in the branch that have a `sense_revisions` row
+newer than the base revision, and applies their effective definition to main as
+a new revision. It does not copy observations, approval history or taxonomy
+assignments. If main changed the same base sense since the snapshot, the default
+`skip` merge leaves it alone and reports the conflict; `overwrite` is explicit.
+The workspace directory name is a sanitized branch name plus a hash of the
+original name; the original name is kept in the manifest.
+
 ## Credentials
 
 | Table | Purpose |
@@ -219,6 +238,13 @@ are separate committed transactions; the model call is not transactional.
 | `language_events` | append-only semantic delta: sequence, owner, lane, kind, term/sense/revision ids, actor, JSON payload, time |
 | `language_acts` | typed agent act: id, owner, event sequence, sender lane/credential/kind/model, addressee owner/model/client, term/sense, act kind, short text, reply-to, request key, time |
 | `agent_cursors` | last acknowledged event sequence per credential and client id, with last-seen/acked times |
+| `term_contentions` | owner and normalized term, active cooldown, incident count/backoff, last incident/cleared time, last actor; shared across lanes |
+
+`term_contentions` is keyed by `(owner_id, term_norm)` because a word has a
+different `terms.id` in each lane. It is not a per-credential mute: the guard
+counts distinct agent actors in the recent language-event window. The table is
+advisory state for the current-mode guard; the language evidence remains in
+`language_events`.
 
 A language event is inserted in the same transaction as the sense change,
 clarification, relation, approval, act, handoff or taxonomy change it describes.

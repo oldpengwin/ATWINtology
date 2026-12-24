@@ -72,10 +72,13 @@ The benchmark script and the machine/time details are in
   append-only. The record is inspectable; it is not a Git-like version tree.
 - **Clarification detection is pairwise and exact.** A new or changed sense is
   compared with other senses in its lexicon. The queue has a cap of 250 open
-  rows per owner; beyond that, new pairs are skipped with a warning. The
-  comparison is vector similarity plus a polarity guard, not an adjudication by
-  a model. The cache removes database reloads; the all-pairs dot remains
-  quadratic at very large vocabularies.
+  rows per owner; beyond that, new pairs are skipped with a warning. Current mode
+  expires open questions older than `ATWINTOLOGY_CLARIFY_AUTO_EXPIRE_DAYS`
+  (default 14) on the next queue/resume read, and an agent may answer
+  `same`/`dismiss` only at or above `ATWINTOLOGY_CLARIFY_AGENT_MIN` (default
+  0.97). The comparison is vector similarity plus a polarity guard, not an
+  adjudication by a model. The cache removes database reloads; the all-pairs dot
+  remains quadratic at very large vocabularies.
 - **Durability is process-crash, not power-loss, by default.** The store uses
   SQLite WAL with `synchronous=NORMAL`. Committed rows survive a process crash;
   the last transaction may be lost on an OS or power failure. The inbox is the
@@ -103,6 +106,24 @@ The benchmark script and the machine/time details are in
   effective meanings and taxonomy, so it does not depend on unbounded feed
   history. Old handoffs are not automatically pruned; the latest one is the
   active checkpoint.
+- **Branch workspaces are file snapshots, not a DAG.** A non-main
+  `ATWINTOLOGY_WORKSPACE` is a separate SQLite file seeded from main on first
+  use. No live inheritance exists after the seed; a later main change is seen
+  only when a branch is deliberately recreated or a merge reports a conflict.
+  The merge transfers a branch sense's effective definition into main as a new
+  revision; it does not transplant observations, approvals, taxonomy assignments
+  or deletions. `ATWINTOLOGY_DB` is a single explicit store and is rejected with
+  a non-main workspace rather than silently bypassing isolation. The default `skip` refuses a sense that main changed since the
+  snapshot. The base manifest's ids are only a marker; there is no three-way
+  merge algorithm. Back up each workspace file separately.
+- **The automatic harvest is best-effort extraction, not a complete vocabulary.**
+  The hook reads a bounded tail of git diff/commit/transcript and sends it to the
+  configured chat model. The content hash (through an inbox id) makes the
+  observation effect exactly-once, and the text is capped at 12,000 characters
+  per source. A missing chat model skips the harvest instead of storing an empty
+  observation. It cannot recover a term that never appears in the scanned text,
+  and it may extract a wrong definition. The hook is opt-in client code; a
+  project without it gets no automatic extraction.
 - **Taxonomy writes are owner-wide.** Classes are shared across lanes; the
   service checks the lane of the sense being classified. There is no update/reparent
   endpoint in this release; create a class with its parent, delete it, or assign
@@ -115,10 +136,13 @@ The benchmark script and the machine/time details are in
   delivery guarantee while an agent is offline. A cursor below the pruned floor
   gets `resync_required` and must read the current lexicon. The event log grows
   with semantic changes and acts, not with observations; the master can prune it.
-  There is no per-agent rate limit or per-agent event quota. The strict sync gate
-  is a consistency control, not authentication. The default is on
-  (`ATWINTOLOGY_AGENT_SYNC=off` disables it) with a lag of 64 shown events. A
-  private meaning kept outside the feed cannot be detected.
+  There is no global per-agent rate limit or per-agent event quota. The term
+  contention guard is a per-owner/per-word cooldown after repeated agent
+  revisions or challenges (default 4 in 600 s, 900 s cooldown, incident backoff
+  capped at 24 h); it does not stop a determined agent from using other words.
+  The strict sync gate is a consistency control, not authentication. The default
+  is on (`ATWINTOLOGY_AGENT_SYNC=off` disables it) with a lag of 64 shown events.
+  A private meaning kept outside the feed cannot be detected.
 - **No web corpus or external lookup.** Nothing fetches an encyclopedia, a
   search result, or a citation. The store is what you and your agents put into
   it.

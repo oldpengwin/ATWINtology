@@ -26,11 +26,13 @@ A principal can be:
   owner and write only `agent:<owner>:<model>`.
 
 A scoped credential cannot create another credential, create an owner, seed a
-demo, or resolve a human distinction. An agent credential also cannot approve or
-withdraw a definition; a human credential can do so for its own owner, and the
-master can for any owner. A contradictory `owner`, `model`, or `author_kind` is
-rejected with `403`, not silently replaced. The master token can cross owner
-boundaries.
+demo, or set the lead lane. An agent credential may resolve a clarification in
+current mode only as `same` or `dismiss` at or above the configured similarity
+threshold; `different` and steward-mode resolutions remain human-only. An agent
+credential cannot approve or withdraw a definition; a human credential can do so
+for its own owner, and the master can for any owner. A contradictory `owner`,
+`model`, or `author_kind` is rejected with `403`, not silently replaced. The
+master token can cross owner boundaries.
 
 `GET /api/v1/health` is the only endpoint that is always public. It reports
 whether auth is required, the active `governance` mode, whether the optional
@@ -92,13 +94,14 @@ per-request override.
 | GET | `/term?owner=&scope=&model=&term=` | one term: senses, revisions, evidence, timestamp token, dense 30-day timeline, pragmatics, stem/forms, lanes, entropy |
 | GET | `/observations?owner=&scope=&model=&limit=` | recent observations (max 100) |
 | GET | `/grid?owner=&scope=&model=` | current plate: dimensions, capacity, empty cells, nodes |
-| GET | `/clarifications?owner=&status=&limit=` | the distinction queue (`open`, `resolved`, `dismissed`) |
+| GET | `/clarifications?owner=&status=&limit=` | the distinction queue (`open`, `resolved`, `dismissed`); current-mode stale items are auto-dismissed before the listing |
 | GET | `/queue?owner=` | inbox counts, total, oldest pending age, last finish |
 | GET | `/queue/{id}` | one inbox receipt: status, attempts, availability, error |
 | GET | `/credentials?owner=` | credential metadata, never a token; a scoped credential sees only itself |
 | GET | `/language/updates?owner=&since=&client=&limit=` | owner-scoped language-event delta; omit `since` to use the acknowledged cursor |
 | GET | `/language/agents?owner=` | each agent instance's cursor, lag, last-seen time, and revocation state |
 | GET | `/resume?owner=&scope=collated&since=&limit=&term_limit=&term_offset=` | latest handoff, feed delta, effective meanings, taxonomy and open clarifications |
+| GET | `/lead?owner=` | the owner's configured lead agent lane, or null |
 | GET | `/taxonomy?owner=` | owner taxonomy classes with parent links and paths |
 | GET | `/ontology?owner=` | T-Box classes, reused vocabularies, properties, SHACL rules, mapping file and digests (requires the semantic layer) |
 | GET | `/ontology/validate?owner=&occurrences=` | SHACL + OWL-RL report, inferred `owl:sameAs`, contradictions, dangling references and graph digest |
@@ -352,10 +355,29 @@ source word.
 
 `resolution` is `same`, `different`, or `dismiss`. The result becomes an
 `equivalent` or `contrast` relation with the note; `dismiss` records no
-relation. An agent credential is refused. An `equivalent` relation is a positive
-translation relation for that pair; a `contrast` relation blocks the pair even
-when vectors are close. A pair is not re-asked while both senses keep their
-current revisions; a later revision reopens the question.
+relation. In current mode an agent credential may answer `same` or `dismiss`
+only when the stored definition similarity is at or above
+`ATWINTOLOGY_CLARIFY_AGENT_MIN` (default 0.97) and the write has a current sync
+cursor; `different` and all steward-mode resolutions are human-only. An
+`equivalent` relation is a positive translation relation for that pair; a
+`contrast` relation blocks the pair even when vectors are close. A pair is not
+re-asked while both senses keep their current revisions; a later revision
+reopens the question. Current-mode open items older than
+`ATWINTOLOGY_CLARIFY_AUTO_EXPIRE_DAYS` (default 14, 0 disables) are
+auto-dismissed on the next queue or resume read and emit `clarification.dismissed`.
+
+### `POST /lead`
+
+Set or clear the owner's lead agent lane for term contention:
+
+```json
+{"owner": "alex", "model": "architect-model"}
+```
+
+Use `{"owner": "alex", "model": ""}` or omit `model` to clear. A lead lane can
+write a contended term during its cooldown; a human write also clears the
+cooldown. Only open mode, a master token, or the owner's human credential may
+set the lead lane. `GET /lead?owner=` returns the value.
 
 ### `POST /credentials`
 
@@ -457,6 +479,7 @@ Common codes and HTTP statuses:
 | `not_found` | 404 | no such route, term, sense, or credential |
 | `conflict` | 409 | a conflicting write |
 | `language_sync_required` | 409 | an agent write is behind the language feed; sync and acknowledge first |
+| `term_contention` | 409 | repeated agent revisions or challenges on one term; retry after the cooldown or use the lead/human break |
 | `payload_too_large` | 413 | request body exceeds the cap |
 | `uri_too_long` | 414 | the request URI exceeds the server limit |
 | `validation_failed` | 422 | the SHACL/OWL check did not conform; `error.validation` carries the report |
@@ -469,8 +492,11 @@ Common codes and HTTP statuses:
 | `semantic_error` | 500 | the semantic graph could not be built or queried; run doctor |
 | `semantic_unavailable` | 503 | the optional semantic extra is absent or disabled; install `atwintology[semantics]` and check `ATWINTOLOGY_SEMANTICS` |
 
-Remote model error text is not copied into the API error. The model output is
-validated against the requested JSON shape before it is used.
+A `term_contention` error also carries `term`, `retry_after_seconds`,
+`locked_until` and the optional `lead_model`. A `language_sync_required` error
+carries `cursor`, `latest_cursor`, `max_lag` and `client_id`. Remote model error
+text is not copied into the API error. The model output is validated against the
+requested JSON shape before it is used.
 
 ## Bounds and transport rules
 

@@ -5,6 +5,68 @@ the versioning policy in [docs/RELEASE.md](docs/RELEASE.md).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+Autonomy guards for concurrent agents: stop a current-mode overwrite loop, keep
+the language fresh between turns, harvest new terms without a separate reminder,
+bound the clarification queue, and isolate branch work.
+
+### Added
+
+- **Term contention cooldown.** A per-owner, per-normalized-word guard counts
+  recent agent revisions and challenges across all lanes. At the threshold a
+  write or act gets `409 term_contention` with `retry_after_seconds`,
+  `locked_until` and the optional `lead_model`; the cooldown backs off by
+  incident and is capped at 24 hours. A per-owner lead lane
+  (`atwintology lead --owner alice --model architect`) or a human write clears
+  it. `ATWINTOLOGY_CONTENTION_THRESHOLD=0` disables the guard deliberately.
+- **Mid-session delta hooks.** `atwintology-hook-delta` reads only the events
+  after its own session cursor and prints a compact reference block. The Claude
+  Code example installs it on `UserPromptSubmit` and `PreToolUse`; the
+  `SessionStart` hook runs `atwintology resume --context` with
+  `--detect-workspace`. It does not acknowledge the MCP cursor, so `atwin_sync`
+  remains the write-gate step.
+- **Automatic code harvest.** `atwintology harvest` scans bounded git diffs, the
+  last commit, the commit message, a transcript or direct text with the
+  configured local chat model. A deterministic inbox id makes the observation
+  effect idempotent. `atwintology-hook-harvest` queues it in the background from
+  a Claude Code `Stop` hook; a missing chat model skips instead of storing an
+  empty observation.
+- **Clarification policy.** Current mode auto-dismisses open questions older
+  than `ATWINTOLOGY_CLARIFY_AUTO_EXPIRE_DAYS` (default 14) on the next queue or
+  resume read, and records `clarification.dismissed`. An agent may resolve
+  `same` or `dismiss` through `atwin_resolve` / `POST /clarifications/{id}` only
+  at or above `ATWINTOLOGY_CLARIFY_AGENT_MIN` (default 0.97) with a current sync
+  cursor; `different` and steward mode stay human. `atwin_clarifications` is
+  the read tool.
+- **Branch and worktree workspaces.** `ATWINTOLOGY_WORKSPACE` or
+  `atwintology-mcp --detect-workspace` selects a separate store seeded from main
+  on first use. Each workspace has a `base.json` snapshot marker.
+  `atwintology workspace merge --from <branch> --owner <owner> --strategy skip`
+  applies branch definition revisions to main and reports conflicts; `skip` is
+  the default and does not overwrite a main sense that changed since the
+  snapshot. Observations, approval baselines and taxonomy assignments are not
+  transplanted.
+- **`atwin_resolve` and `atwin_clarifications` MCP tools.** The read-only server
+  gains the queue; write mode gains the current-mode high-similarity resolver.
+  The 2.3 and 2.4 contracts are updated.
+- **Schema v7.** Adds `term_contentions` and the language-event term/time index,
+  with a v6→v7 migration.
+- **Operations and client docs.** Hooks, lead lanes, contention, clarification
+  policy, workspaces and merge are documented in the skill, MCP/API docs and the
+  Claude Code, Cursor and generic client guides.
+
+### Changed
+
+- **Current mode is still latest-wins, but no longer unbounded.** Normal writes
+  remain immediate; only repeated cross-agent changes on the same word enter a
+  cooldown. The lead lane is a workflow tie-breaker, not an auth role.
+- **MCP tool count.** Read-only servers now advertise 9 tools plus the optional
+  semantic three; write servers add 8 write tools. The MCP goldens are pinned for
+  the SDK 2.3 and 2.4 lines.
+- **The client configs use branch workspaces.** Claude Code and Cursor configs
+  include `--detect-workspace`; the hooks use the same branch detection.
+
 ## [0.3.0] - 2026-12-24
 
 Agent-native alignment, optional semantics, and a headless-safe governance

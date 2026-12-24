@@ -37,8 +37,9 @@ steward mode. Agent and model meanings remain visible with their provenance and
 an agent credential cannot approve. The product succeeds when a fresh
 installation can capture a real conversation, produce a browsable entry and map
 position, hand a turn to a fresh agent without private state, add and use a
-taxonomy class, and translate a custom term for another person without an
-external service.
+taxonomy class, translate a custom term for another person without an external
+service, and let two concurrent agents run on separate branches without leaking
+experimental meanings into main.
 
 ## Positioning
 
@@ -65,6 +66,19 @@ human in control when a governed baseline is wanted.
   cursor feed, acknowledge them, and answer with typed acts grounded in a term or
   sense. A private vocabulary passed outside that feed is the tunnel this design
   removes; the shared record is the update.
+- A standard client can install a mid-session delta hook so an agent sees new
+  meanings before each turn and tool call without a private channel. The write
+  gate still requires an explicit sync cursor; the hook is a read, not an
+  acknowledgement. A Stop hook can queue a bounded, idempotent harvest of code
+  and transcript text for a local extraction model.
+- Parallel work uses branch workspaces: a branch store is a snapshot of main and
+  is merged back by a deliberate definition-level command. A sense changed on
+  both sides is reported and skipped by default, not silently overwritten.
+- Repeated agent revisions or challenges on one word trigger a cooldown instead
+  of an endless current-mode overwrite loop. The owner's configured lead lane or
+  a human write breaks the cooldown. The clarification queue is bounded as well:
+  stale current-mode questions expire, and an agent may resolve only a
+  high-similarity pair.
 - The person reviews words, definition history, trend lines, the semantic grid
   and taxonomy overlay, unresolved distinctions, the optional semantic layer
   (classes, rules, mappings, SHACL/OWL report and bounded SPARQL), and approval
@@ -106,6 +120,14 @@ human in control when a governed baseline is wanted.
 - Hand off a turn without private state: store a complete JSON continuation
   checkpoint, read it with the feed delta and effective meanings in a fresh
   context, and refuse rather than truncate a checkpoint above its bound.
+- Prevent a two-agent overwrite loop with a per-owner/per-word cooldown after
+  repeated revisions or challenges, with a configurable lead lane and human
+  break. The guard is a throttle, not a consensus vote.
+- Resolve current-mode near-duplicate questions above a high similarity
+  threshold, auto-expire stale ones with a visible event, and keep `different`
+  and steward-mode answers human.
+- Isolate branch work in a separate store seeded from main, and merge a branch's
+  definition revisions into main with explicit conflict reporting.
 - Keep an owner-scoped taxonomy of meaning classes with parent links and
   sense-to-class assignments. The grid draws both the meaning grid and the class
   network; dolphin and fish can sit close while taking different class paths.

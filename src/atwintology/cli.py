@@ -481,7 +481,165 @@ def _resume_context(result: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _apply_workspace_args(args: argparse.Namespace) -> None:
+    if getattr(args, "workspace", None):
+        os.environ["ATWINTOLOGY_WORKSPACE"] = str(args.workspace)
+        return
+    if getattr(args, "detect_workspace", False) and not os.environ.get(
+        "ATWINTOLOGY_WORKSPACE"
+    ):
+        from .workspace import detect_git_workspace
+
+        os.environ["ATWINTOLOGY_WORKSPACE"] = detect_git_workspace()
+
+
+def _cmd_workspace(args: argparse.Namespace) -> int:
+    from .workspace import list_workspaces, merge_workspace
+
+    config = load_config()
+    if args.action == "list":
+        workspaces = list_workspaces(config)
+        if args.json:
+            _emit_json({"workspaces": workspaces})
+        else:
+            for item in workspaces:
+                base = item.get("base") or {}
+                print(
+                    f"{item['workspace']}: {item['db']}"
+                    + (
+                        f" (base revision {base.get('base_revision_id')})"
+                        if base.get("base_revision_id") is not None
+                        else ""
+                    )
+                )
+        return 0
+    merged = merge_workspace(
+        config,
+        source_workspace=args.source,
+        owner=args.owner,
+        strategy=args.strategy,
+    )
+    if args.json:
+        _emit_json(merged)
+    else:
+        print(
+            f"merged {merged['source_workspace']} into main: "
+            f"{merged['applied']} applied, {merged['skipped']} skipped"
+        )
+        for item in merged["results"]:
+            if item["status"] == "applied":
+                print(f"  applied {item['term']} (sense {item['sense_id']})")
+            else:
+                print(f"  skipped {item['term']} (sense {item['sense_id']}): {item['reason']}")
+    return 0
+
+
+def _cmd_harvest(args: argparse.Namespace) -> int:
+    from .harvest import (
+        MAX_HARVEST_CHARS,
+        collect_git_sources,
+        collect_transcript,
+        harvest_all,
+    )
+
+    _apply_workspace_args(args)
+    runtime = _runtime()
+    try:
+        if args.scope == "agent" and not args.model:
+            raise ValidationError("harvest into an agent lane needs --model")
+        max_chars = max(256, min(int(args.max_chars), MAX_HARVEST_CHARS))
+        sources: list[tuple[str, str, str]] = []
+        if args.text:
+            sources.append(("text", "doc", args.text[-max_chars:]))
+        if args.file:
+            path = Path(args.file)
+            if not path.is_file():
+                raise ValidationError("harvest file does not exist")
+            with path.open("rb") as handle:
+                handle.seek(0, os.SEEK_END)
+                handle.seek(max(0, handle.tell() - max_chars * 4))
+                raw = handle.read().decode("utf-8", errors="replace")
+            suffix = path.suffix.lower()
+            source = "code" if suffix in {".py", ".js", ".ts", ".tsx", ".jsx", ".rs", ".go", ".java", ".sql"} else "doc"
+            sources.append((path.name, source, raw[-max_chars:]))
+        if args.git:
+            repo = Path(args.repo or ".")
+            for label, source, text in collect_git_sources(repo, max_chars=max_chars):
+                sources.append((label, source, text))
+        if args.transcript:
+            text = collect_transcript(args.transcript, max_chars=max_chars)
+            if text:
+                sources.append(("transcript", "doc", text))
+        if not sources:
+            raise ValidationError("nothing to harvest: pass --text, --file, --git or --transcript")
+        if args.dry_run:
+            payload = [
+                {"label": label, "source": source, "chars": len(text)}
+                for label, source, text in sources
+            ]
+            if args.json:
+                _emit_json({"dry_run": True, "sources": payload})
+            else:
+                for item in payload:
+                    print(f"{item['label']}: {item['source']} ({item['chars']} chars)")
+            return 0
+        results = harvest_all(
+            runtime,
+            sources,
+            owner=args.owner,
+            scope=args.scope,
+            model=args.model,
+        )
+        if args.json:
+            _emit_json({"results": results})
+        else:
+            for item in results:
+                if item.get("ingested"):
+                    print(
+                        f"{item['label']}: {item['definitions']} definition(s)"
+                        + (" (duplicate)" if item.get("duplicate") else "")
+                    )
+                else:
+                    print(f"{item['label']}: skipped ({item.get('reason')})")
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_updates(args: argparse.Namespace) -> int:
+    _apply_workspace_args(args)
+    runtime = _runtime()
+    try:
+        result = runtime.service.language_updates(
+            owner=args.owner,
+            since=args.since,
+            limit=args.limit,
+            client_id=args.client_id,
+        )
+        if args.json:
+            _emit_json(result)
+        elif args.context:
+            lines = [
+                f"ATWINtology feed delta: {len(result['events'])} events; "
+                f"cursor {result['cursor']} of {result['latest_cursor']}.",
+            ]
+            for event in result["events"]:
+                lines.append(_resume_event_line(event))
+            if not result["events"]:
+                lines.append("No new language events.")
+            print("\n".join(lines))
+        else:
+            print(
+                f"events: {len(result['events'])}; cursor {result['cursor']}; "
+                f"latest {result['latest_cursor']}"
+            )
+        return 0
+    finally:
+        runtime.close()
+
+
 def _cmd_resume(args: argparse.Namespace) -> int:
+    _apply_workspace_args(args)
     runtime = _runtime()
     try:
         result = runtime.retrieval.resume(
@@ -517,6 +675,29 @@ def _cmd_resume(args: argparse.Namespace) -> int:
                 f"feed: {len(feed['events'])} events; cursor {feed['cursor']} "
                 f"of {feed['latest_cursor']}"
             )
+        return 0
+    finally:
+        runtime.close()
+
+
+def _cmd_lead(args: argparse.Namespace) -> int:
+    runtime = _runtime()
+    try:
+        if args.clear and args.model:
+            raise ValidationError("pass either --model or --clear")
+        if args.model or args.clear:
+            data = runtime.service.set_lead_model(
+                owner=args.owner,
+                model=None if args.clear else args.model,
+            )
+        else:
+            data = runtime.service.lead_model(args.owner)
+        if args.json:
+            _emit_json(data)
+        elif data.get("lead_model"):
+            print(f"lead lane: {data['lead_model']}")
+        else:
+            print("no lead lane")
         return 0
     finally:
         runtime.close()
@@ -899,6 +1080,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     runtime = _runtime()
     try:
         status = runtime.service.status(probe=True)
+        effective_lead = runtime.service.lead_model(args.owner)["lead_model"]
         sync_markers = ("onedrive", "dropbox", "google drive", "icloud", "box sync")
         db_path_lower = str(runtime.config.db_path.resolve()).lower()
         in_sync_root = any(marker in db_path_lower for marker in sync_markers)
@@ -941,6 +1123,22 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
                     "status": status,
                     "checks": checks,
                     "semantics": semantics_status,
+                    "workspace": {
+                        "name": runtime.config.workspace,
+                        "db": str(runtime.config.db_path),
+                    },
+                    "lead_owner": args.owner,
+                    "lead_model": effective_lead,
+                    "lead_model_default": runtime.config.lead_model or None,
+                    "contention": {
+                        "threshold": runtime.config.contention_threshold,
+                        "window_seconds": runtime.config.contention_window,
+                        "cooldown_seconds": runtime.config.contention_cooldown,
+                    },
+                    "clarifications": {
+                        "auto_expire_days": runtime.config.clarify_auto_expire_days,
+                        "agent_min": runtime.config.clarify_agent_min,
+                    },
                     "warnings": warnings,
                 }
             )
@@ -948,6 +1146,27 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             print(f"database: {runtime.config.db_path} ({'ok' if checks['database'] else 'missing'})")
             print(f"web ui: {'ok' if checks['web_ui'] else 'missing'}")
             print(f"agent skill: {'ok' if checks['agent_skill'] else 'missing'}")
+            print(f"workspace: {runtime.config.workspace} ({runtime.config.db_path})")
+            print(
+                f"lead lane ({args.owner}): "
+                + (effective_lead or "not configured")
+                + (
+                    f" (env default {runtime.config.lead_model})"
+                    if runtime.config.lead_model
+                    else ""
+                )
+            )
+            print(
+                "contention: "
+                f"{runtime.config.contention_threshold} changes in "
+                f"{runtime.config.contention_window}s => "
+                f"{runtime.config.contention_cooldown}s cooldown"
+            )
+            print(
+                "clarifications: "
+                f"auto-expire {runtime.config.clarify_auto_expire_days}d; "
+                f"agent same/dismiss >= {runtime.config.clarify_agent_min}"
+            )
             print(f"ontology: {'ok' if checks['ontology'] else 'missing or invalid'}")
             if semantics_status.get("enabled"):
                 print("semantics: available")
@@ -1299,6 +1518,7 @@ def build_parser() -> argparse.ArgumentParser:
     worker.set_defaults(func=_cmd_worker)
 
     doctor = sub.add_parser("doctor", help="check storage, UI assets, and model endpoints")
+    doctor.add_argument("--owner", default="me")
     doctor.add_argument("--json", action="store_true")
     doctor.set_defaults(func=_cmd_doctor)
 
@@ -1331,6 +1551,15 @@ def build_parser() -> argparse.ArgumentParser:
     install_skill.add_argument("--force", action="store_true")
     install_skill.set_defaults(func=_cmd_install_skill)
 
+    lead = sub.add_parser(
+        "lead", help="show or set the owner's lead agent lane for term contention"
+    )
+    lead.add_argument("--owner", default="me")
+    lead.add_argument("--model", default=None)
+    lead.add_argument("--clear", action="store_true")
+    lead.add_argument("--json", action="store_true")
+    lead.set_defaults(func=_cmd_lead)
+
     handoff = sub.add_parser(
         "handoff", help="store a complete continuation checkpoint for the next agent"
     )
@@ -1340,6 +1569,49 @@ def build_parser() -> argparse.ArgumentParser:
     handoff.add_argument("--note", default=None)
     handoff.add_argument("--json", action="store_true")
     handoff.set_defaults(func=_cmd_handoff)
+
+    workspace = sub.add_parser(
+        "workspace",
+        help="list branch workspaces and merge branch definitions into main",
+    )
+    workspace.add_argument("action", choices=("list", "merge"))
+    workspace.add_argument("--from", dest="source", default=None)
+    workspace.add_argument("--owner", default="me")
+    workspace.add_argument("--strategy", choices=("skip", "overwrite"), default="skip")
+    workspace.add_argument("--json", action="store_true")
+    workspace.set_defaults(func=_cmd_workspace)
+
+    harvest = sub.add_parser(
+        "harvest",
+        help="bounded automatic extraction from code, a transcript or a text source",
+    )
+    harvest.add_argument("--owner", default="me")
+    harvest.add_argument("--scope", choices=("human", "agent"), default="agent")
+    harvest.add_argument("--model", default=None)
+    harvest.add_argument("--text", default=None)
+    harvest.add_argument("--file", default=None)
+    harvest.add_argument("--git", action="store_true")
+    harvest.add_argument("--repo", default=".")
+    harvest.add_argument("--transcript", default=None)
+    harvest.add_argument("--max-chars", type=int, default=12_000)
+    harvest.add_argument("--workspace", default=None)
+    harvest.add_argument("--detect-workspace", action="store_true")
+    harvest.add_argument("--dry-run", action="store_true")
+    harvest.add_argument("--json", action="store_true")
+    harvest.set_defaults(func=_cmd_harvest)
+
+    updates = sub.add_parser(
+        "updates", help="read the owner's language-feed delta without acknowledging it"
+    )
+    updates.add_argument("--owner", default="me")
+    updates.add_argument("--since", type=int, default=None)
+    updates.add_argument("--client-id", default=None)
+    updates.add_argument("--limit", type=int, default=200)
+    updates.add_argument("--json", action="store_true")
+    updates.add_argument("--workspace", default=None)
+    updates.add_argument("--detect-workspace", action="store_true")
+    updates.add_argument("--context", action="store_true")
+    updates.set_defaults(func=_cmd_updates)
 
     resume = sub.add_parser(
         "resume", help="read the latest handoff, the feed delta and current meanings"
@@ -1352,6 +1624,8 @@ def build_parser() -> argparse.ArgumentParser:
     resume.add_argument("--term-limit", type=int, default=500)
     resume.add_argument("--term-offset", type=int, default=0)
     resume.add_argument("--json", action="store_true")
+    resume.add_argument("--workspace", default=None)
+    resume.add_argument("--detect-workspace", action="store_true")
     resume.add_argument(
         "--context",
         action="store_true",

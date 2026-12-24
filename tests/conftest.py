@@ -91,6 +91,7 @@ def make_env(
     max_body: int = 2_000_000,
     semantics: str = "auto",
     governance: str = "current",
+    extra_env: dict[str, str] | None = None,
 ):
     env = {
         "ATWINTOLOGY_HOME": str(home),
@@ -101,6 +102,8 @@ def make_env(
         "ATWINTOLOGY_SEMANTICS": semantics,
         "ATWINTOLOGY_GOVERNANCE": governance,
     }
+    if extra_env:
+        env.update(extra_env)
     if token:
         env["ATWINTOLOGY_TOKEN"] = token
     return env
@@ -115,6 +118,8 @@ def make_runtime(
     max_body: int = 2_000_000,
     semantics: str = "auto",
     governance: str = "current",
+    extra_env: dict[str, str] | None = None,
+    clock=None,
 ) -> Runtime:
     provider = "auto" if embedder is not None else "hash"
     config = load_config(
@@ -126,11 +131,12 @@ def make_runtime(
             max_body=max_body,
             semantics=semantics,
             governance=governance,
+            extra_env=extra_env,
         ),
     )
     if token:
         config = replace(config, token=token)
-    service = LexiconService(config, embedder=embedder, chat=chat)
+    service = LexiconService(config, embedder=embedder, chat=chat, clock=clock)
     retrieval = RetrievalService(service)
     translation = TranslationService(service, retrieval)
     taxonomy = TaxonomyService(service, retrieval)

@@ -51,8 +51,10 @@ If you need per-instance write isolation, give each instance a distinct model id
 or a distinct owner; the system's lane identity is `(owner, model)`.
 
 The credential cannot write `human:alex`, name another model, create another
-credential, create an owner, seed a demo, or resolve a clarification. Those
-boundaries are checked by the service, not only by the client.
+credential, create an owner, seed a demo, or set the lead lane. In current mode
+it may resolve a clarification as `same` or `dismiss` only above the configured
+similarity threshold; `different` and steward-mode resolutions are human-only.
+Those boundaries are checked by the service, not only by the client.
 
 ## 3. Start the service in authenticated mode
 
@@ -199,8 +201,9 @@ events. Standard MCP clients can use the same effective fields through
 
 The MCP server is the canonical agent read path. When it is attached (section
 7), use `atwin_lookup`, `atwin_search`, `atwin_suggest`, `atwin_stats`,
-`atwin_validate`, `atwin_resume`, `atwin_updates`, `atwin_taxonomy` and the
-optional semantic tools instead of ad hoc SQL or free-form HTTP reads. A sense
+`atwin_validate`, `atwin_resume`, `atwin_updates`, `atwin_taxonomy`,
+`atwin_clarifications` and the optional semantic tools instead of ad hoc SQL or
+free-form HTTP reads. A sense
 carries `effective_definition` and `effective_status`: current mode (the default)
 uses the latest revision, while steward mode uses the approved baseline and
 labels an unapproved meaning as a proposal. Agents cannot approve or withdraw.
@@ -232,9 +235,14 @@ Read the clarification queue and surface questions to the person:
 atwintology clarify list --owner alex
 ```
 
-An agent must not resolve a human distinction. The person answers `same`,
-`different`, or `dismiss` in the UI/API; that answer becomes a relation or is
-recorded as dismissed. The system never silently merges two terms.
+In current mode an agent may answer `same` or `dismiss` when the stored
+similarity is at or above `ATWINTOLOGY_CLARIFY_AGENT_MIN`; `different` and every
+steward-mode answer remain human decisions. The person answers in the UI/API;
+that answer becomes a relation or is recorded as dismissed. Current-mode open
+questions older than `ATWINTOLOGY_CLARIFY_AUTO_EXPIRE_DAYS` are auto-dismissed
+with a language event. A high-similarity agent answer is recorded with its actor
+and proceeds through the same clarify events; the system never silently merges a
+pair below that threshold.
 
 ## 6. A reliable loop
 
@@ -249,9 +257,10 @@ recorded as dismissed. The system never silently merges two terms.
    matched, not merely the most-used sense.
 4. Use `--mode update` when the person is sharpening an existing meaning;
    use `--mode new` only for a genuinely separate sense.
-5. Surface clarifications instead of choosing for the person. Their `same` and
-   `different` answers become translation relations and can reopen a changed
-   pair.
+5. Surface clarifications below the current-mode agent threshold. A
+   high-similarity current-mode pair may be resolved as `same` or `dismiss` by
+   an agent; a changed pair can reopen. Stale current-mode questions auto-expire.
+   `different` and steward mode stay human decisions.
 6. Preserve unmapped terms in translation; do not invent a synonym.
 7. If a model endpoint or extraction fails, report the degraded result and the
    fixed error label. Transient queue failures retry with backoff; a terminal
@@ -267,14 +276,16 @@ agent lane's write tools.
 ```sh
 uv sync --extra mcp --extra semantics
 uv run --extra mcp --extra semantics atwintology-mcp --owner alex \
-  --scope agent --model atlas-4b --write --client-id my-client
+  --scope agent --model atlas-4b --write --client-id my-client \
+  --detect-workspace
 ```
 
 Read tools: `atwin_lookup`, `atwin_search`, `atwin_suggest`, `atwin_stats`,
-`atwin_validate`, `atwin_resume`, `atwin_updates`, `atwin_taxonomy`, and the
-optional `atwin_describe`, `atwin_validate_ontology`, `atwin_sparql`. Write tools
-with `--write`: `atwin_sync`, `atwin_define`, `atwin_ingest`, `atwin_act`,
-`atwin_handoff`, `atwin_classify`, `atwin_unclassify`.
+`atwin_validate`, `atwin_resume`, `atwin_updates`, `atwin_taxonomy`,
+`atwin_clarifications`, and the optional `atwin_describe`,
+`atwin_validate_ontology`, `atwin_sparql`. Write tools with `--write`:
+`atwin_sync`, `atwin_define`, `atwin_ingest`, `atwin_act`, `atwin_handoff`,
+`atwin_classify`, `atwin_unclassify`, `atwin_resolve`.
 
 The grammar tool is a read-only check for a language-mesh act: it runs the same
 act kind, term/sense, addressed-owner, actor-lane and sync-cursor validation as
@@ -303,13 +314,19 @@ The tools are model-controlled and cannot force recall or act. They are a native
 client path and the service enforces the write rules; they are not a transcript
 capture or an execution sandbox.
 
-Client configs, rules and a SessionStart hook example are in
+Client configs, rules and the hook examples are in
 [integrations/claude-code](../integrations/claude-code/README.md),
 [integrations/cursor](../integrations/cursor/README.md) and
-[integrations/generic-mcp](../integrations/generic-mcp/README.md). A Claude Code
-hook can run `atwintology resume --owner alex --scope collated --context` for
-pre-turn injection. The full tool table, effective-meaning rules and trust
-boundary are in [MCP.md](MCP.md).
+[integrations/generic-mcp](../integrations/generic-mcp/README.md). The Claude
+Code `SessionStart` hook runs `atwintology resume --context`;
+`UserPromptSubmit` and `PreToolUse` run `atwintology-hook-delta` for feed deltas
+between turns; `Stop` can run `atwintology-hook-harvest` for bounded, idempotent
+git/transcript extraction. The delta hook reads only; the MCP write gate still
+requires `atwin_sync`. The MCP configs use `--detect-workspace`, so branches get
+their own store seeded from main. Merge deliberately with
+`atwintology workspace merge --from <branch> --owner <owner>`; the default skip
+leaves a sense that main changed since the snapshot. The full tool table,
+effective-meaning rules and trust boundary are in [MCP.md](MCP.md).
 
 ## Boundaries
 

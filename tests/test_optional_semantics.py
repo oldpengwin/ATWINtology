@@ -114,6 +114,7 @@ def test_mcp_omits_semantic_tools_when_the_extra_is_absent(tmp_path):
             "atwin_resume",
             "atwin_updates",
             "atwin_taxonomy",
+            "atwin_clarifications",
         }
         assert "not installed" in (server.instructions or "")
     finally:

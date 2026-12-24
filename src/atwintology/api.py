@@ -627,6 +627,11 @@ class ApiHandler(BaseHTTPRequestHandler):
                 200, runtime.service.language_agents(owner=owner, principal=principal)
             )
             return 200
+        if path == f"{API_PREFIX}/lead":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            self._send_json(200, runtime.service.lead_model(owner))
+            return 200
         if path == f"{API_PREFIX}/taxonomy":
             owner = _required(query, "owner")
             _require_owner_read(principal, owner)
@@ -734,6 +739,16 @@ class ApiHandler(BaseHTTPRequestHandler):
         if path == f"{API_PREFIX}/define":
             body = self._read_json()
             return self._define(body, principal)
+        if path == f"{API_PREFIX}/lead":
+            body = self._read_json()
+            owner = _body_owner(body, principal)
+            result = runtime.service.set_lead_model(
+                owner=owner,
+                model=body.get("model"),
+                principal=principal,
+            )
+            self._send_json(200, result)
+            return 200
         if path == f"{API_PREFIX}/handoff":
             body = self._read_json()
             owner = _body_owner(body, principal)
@@ -913,13 +928,12 @@ class ApiHandler(BaseHTTPRequestHandler):
         if path.startswith(f"{API_PREFIX}/clarifications/"):
             clarification_id = _path_int(path)
             body = self._read_json()
-            if principal is not None and principal.kind == "agent":
-                raise ForbiddenError("An agent credential cannot resolve a human distinction")
             result = runtime.service.answer_clarification(
                 clarification_id,
                 resolution=_required_body(body, "resolution"),
                 note=body.get("note"),
                 principal=principal,
+                client_id=self._agent_client(),
             )
             self._send_json(200, result)
             return 200

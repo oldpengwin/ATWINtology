@@ -91,6 +91,46 @@ class LanguageSyncRequired(AtwintologyError):
         return payload
 
 
+class TermContention(AtwintologyError):
+    code = "term_contention"
+    status = 409
+
+    def __init__(
+        self,
+        *,
+        term: str,
+        retry_after_seconds: int,
+        locked_until: int,
+        lead_model: str | None = None,
+    ) -> None:
+        self.term = term
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+        self.locked_until = int(locked_until)
+        self.lead_model = lead_model
+        hint = (
+            f"Retry after {self.retry_after_seconds}s; repeated agent revisions or "
+            "challenges on this term triggered a cooldown."
+        )
+        if lead_model:
+            hint += f" The lead lane {lead_model!r} or a human can resolve it."
+        super().__init__(
+            "This term is changing too fast; the definition is locked for a cooldown",
+            hint=hint,
+        )
+
+    def public(self) -> dict[str, Any]:
+        payload = super().public()
+        payload.update(
+            {
+                "term": self.term,
+                "retry_after_seconds": self.retry_after_seconds,
+                "locked_until": self.locked_until,
+                "lead_model": self.lead_model,
+            }
+        )
+        return payload
+
+
 class PayloadTooLarge(AtwintologyError):
     code = "payload_too_large"
     status = 413

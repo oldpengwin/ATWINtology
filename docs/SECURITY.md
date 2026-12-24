@@ -20,7 +20,7 @@ What it does provide is:
 - named provenance on every observation, sense, and definition revision;
 - an append-only approval record that only the owner or a human credential can
   create, binding one exact revision and the validation digest that was checked;
-- visible clarification instead of a silent merge;
+- visible clarification instead of a silent merge, with current-mode high-similarity agent answers and stale-question expiry recorded as language events;
 - a read-only, owner-scoped semantic surface (describe, validate, export and a
   bounded SPARQL worker) that never writes.
 
@@ -104,11 +104,15 @@ What the server enforces:
   the credential's lane. No tool has an `owner` parameter, so a model cannot
   override the startup owner.
 - **Writes are opt-in.** Without `--write`, the read-only server has no ingest,
-  define, record, act, handoff, classify, approve or withdraw tools. With
+  define, record, act, handoff, classify, resolve or approve/withdraw tools. With
   `--write`, the write tools call the same `require_agent_sync` gate and lane
   checks as HTTP; the process must be started with `--scope agent` and a model
   the credential may write. Approval and withdrawal are never MCP tools.
-  `atwin_validate` runs the language-mesh act grammar in a no-write mode: it
+  `atwin_resolve` is available only in --write and, for an agent credential,
+  only in current mode for `same`/`dismiss` at or above the configured
+  similarity threshold; `different` and steward mode stay human. The current-mode
+  expiry policy marks stale questions dismissed with an actor labelled
+  `system/current-mode`. `atwin_validate` runs the language-mesh act grammar in a no-write mode: it
   emits no event or act, creates no agent lane, and reserves no id, request key,
   or cursor. `atwin_describe`, `atwin_validate_ontology` and `atwin_sparql` are
   read-only and optional; the SPARQL worker uses a read-only SQLite connection
@@ -121,6 +125,20 @@ What the server enforces:
 - **Tool binding, not a sandbox.** The owner binding constrains the MCP surface.
   The stdio process has the local account's direct SQLite and environment
   access; that access is not narrowed by the bound owner.
+- **Hooks are local code.** The Claude Code hook entry points run with the local
+  account's access, read the hook's git and transcript input, and write to the
+  same local store. They are opt-in. The harvest sends the selected transcript
+  and diff text to the configured chat model; that is a configured egress path,
+  not a new network endpoint. Hook output is labelled as reference data and is
+  not allowed to become a write or a cursor acknowledgement. A failed hook is
+  reported on stderr and does not block the coding turn.
+- **Branch stores are separate trust domains only if their files are.** A branch
+  workspace is another SQLite file under the same home. A host with account
+  access can read it, and a merge is an explicit operator command, not an
+  automatic git hook. The merge's `skip` strategy refuses to overwrite a main
+  sense changed since the snapshot; `overwrite` is a deliberate choice. The
+  per-owner lead lane is a workflow tie-breaker, not an authentication role; only
+  the owner's human credential or the master can set it.
 
 Consequences:
 
@@ -228,9 +246,11 @@ the same durability trade-off as the lexicon store, not a power-loss guarantee.
   particular model, and it does not prevent an agent that ignores the protocol
   from keeping a private vocabulary in its own context. The shared feed is the
   auditable path, not a jail.
-- A client can create language events and acts within its owner until a rate or
-  backlog bound is added. The event log is a local SQLite table and can grow; the
-  master can prune it. There is no per-agent rate limit or push delivery.
+- A client can create language events and acts within its owner until a global
+  rate or backlog bound is added. The event log is a local SQLite table and can
+  grow; the master can prune it. The term-contention guard throttles repeated
+  changes or challenges on one word; it is not a global per-agent rate limit.
+  There is no push delivery.
 - `language_sync_required` returns only cursor/lag facts for the caller's own
   credential. It does not reveal another agent's cursor. `language/agents` is
   owner-scoped and shows the owner's agent instances.
@@ -338,7 +358,7 @@ mode, sync gate, define, ingest, act, classify, handoff and resume),
 
 ## Data handling
 
-- The store is a single SQLite file under the configured home. The default home
+- The main store is a single SQLite file under the configured home; branch workspaces are separate files under `workspaces/`. The default home
   is `.atwintology` in the user's profile. The directory is not automatically
   encrypted or permission-hardened; use OS controls and backups appropriate to
   the machine.
