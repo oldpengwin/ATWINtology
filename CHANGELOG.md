@@ -101,8 +101,10 @@ does not wait on a reasoner.
 - **Migration resilience:** the v4→v5 migration checks for existing columns,
   tables, indexes and the view before creating them, and only backfills when the
   approval log is genuinely new.
-- **Review blockers:** the five unmerged review-blocker commits remain in this
-  branch's ancestry and are included in the release candidate.
+- **Review blockers:** the earlier five hardening commits are included: worker
+  transaction fencing and read-only MCP reads, backup receipts and staged fsync
+  restore, HTTP framing/body/request-target guards, the centralized C0/C1/DEL
+  input policy with aligned MCP bounds, and the CI matrix with the release gate.
 
 ## [0.1.1] - 2026-12-23
 
