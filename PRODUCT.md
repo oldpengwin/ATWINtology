@@ -9,31 +9,36 @@ web
 ## Stack
 
 A local Python 3.10+ service with SQLite (WAL, FTS5), numeric vectors, an
-explicit open-standards semantic layer (RDF, RDFS, OWL-RL, SHACL, R2RML), and a
-zero-build HTML/CSS/JS interface. The command line and HTTP API use the same
-engine. No hosted account, browser extension, or required model vendor.
+optional open-standards semantic layer (RDF, RDFS, OWL-RL, SHACL, R2RML), a
+stdio MCP server, and a zero-build HTML/CSS/JS interface. The command line, MCP,
+and HTTP API use the same engine. No hosted account, browser extension, or
+required model vendor.
 
 ## Users
 
 People who work with one or more AI agents and want their agents to use their
 own vocabulary correctly. A second user is the agent itself: it reads and writes
-the lexicon through a command or HTTP request without depending on a particular
-agent framework. A third user is a collaborator who receives a translated
-utterance rendered in their own vocabulary.
+the lexicon through MCP, the CLI, or HTTP without depending on a particular
+agent framework. Standard MCP clients (Claude Code, Cursor and others) can use
+the shared store directly. A third user is a collaborator who receives a
+translated utterance rendered in their own vocabulary.
 
 ## Product Purpose
 
 ATWINtology keeps a private, changing dictionary of how an individual uses
 words and how that usage changes over time. It records each use with a
-timestamp and context, attaches definitions and local embeddings, writes the
-meaning down as open-standard RDF with SHACL checks and an R2RML mapping back to
-SQLite, builds a semantic map, and translates meaning between two vocabularies.
-A human steward approves the exact revision that is governed; agent and model
-proposals remain visible but are not authoritative. The product succeeds when a
-fresh installation can capture a real conversation, produce a browsable entry
-and map position, approve an exact revision, validate and export the semantic
-graph, and translate a custom term for another person without an external
-service.
+timestamp and context, attaches definitions and local embeddings, builds a
+semantic map and a shared taxonomy overlay, and translates meaning between two
+vocabularies. When the semantic extra is installed, it also writes the meaning
+down as open-standard RDF with SHACL checks and an R2RML mapping back to SQLite.
+Current mode makes the latest revision effective by default so headless agents
+can continue; a human can pin an exact revision as an optional baseline in
+steward mode. Agent and model meanings remain visible with their provenance and
+an agent credential cannot approve. The product succeeds when a fresh
+installation can capture a real conversation, produce a browsable entry and map
+position, hand a turn to a fresh agent without private state, add and use a
+taxonomy class, and translate a custom term for another person without an
+external service.
 
 ## Positioning
 
@@ -53,18 +58,23 @@ human in control when a governed baseline is wanted.
 
 - A person works in a chat, coding session, or research session with one or more
   agents. Each turn can be sent to the lexicon with its timestamp and speaker.
-- Agents run locally or remotely and write through the same small API. A shell
-  command is the smallest integration; no agent-specific protocol is required.
+- Agents run locally or remotely and write through the same small API or the
+  stdio MCP server. Standard clients can use MCP without running the ATWINtology
+  HTTP server; a shell command remains the smallest integration.
 - Agents that work together read each other's language changes from a shared
   cursor feed, acknowledge them, and answer with typed acts grounded in a term or
   sense. A private vocabulary passed outside that feed is the tunnel this design
   removes; the shared record is the update.
-- The person reviews words, definition history, trend lines, the semantic grid,
-  unresolved distinctions, the semantic layer (classes, rules, mappings,
-  SHACL/OWL report and bounded SPARQL), and approval state in the browser.
-- A person or an owner-authorised human credential approves the exact revision
-  that is governed. An agent credential cannot approve, and a later agent
-  revision never moves the approved pointer.
+- The person reviews words, definition history, trend lines, the semantic grid
+  and taxonomy overlay, unresolved distinctions, the optional semantic layer
+  (classes, rules, mappings, SHACL/OWL report and bounded SPARQL), and approval
+  state in the browser.
+- Current mode is the default governance: a newly recorded meaning is effective
+  immediately and approval is an optional pinned baseline. Steward mode keeps the
+  approved revision effective and labels unapproved meanings as proposals. A
+  person or an owner-authorised human credential approves or withdraws; an agent
+  credential cannot, and a later agent revision never moves the approved
+  pointer.
 - Collaborators can translate a message from one person's lexicon into another
   person's vocabulary while keeping the underlying concept visible.
 - The data stays on the person's machine by default. Configured model endpoints
@@ -83,14 +93,22 @@ human in control when a governed baseline is wanted.
   `confirm`, `defer`, `clarify`), a strict sync gate on agent writes, and visible
   lag. The feed is semantic, not every observation, so it scales by deltas rather
   than full-lexicon polling.
-- Write the meaning as explicit RDF/RDFS/OWL/SHACL semantics over an R2RML
-  mapping, materialized from SQLite on demand. Expose describe, validation,
-  RDF export and a bounded, read-only, owner-scoped SPARQL surface.
+- Optionally write the meaning as explicit RDF/RDFS/OWL/SHACL semantics over an
+  R2RML mapping, materialized from SQLite on demand. Expose describe, validation,
+  RDF export and a bounded, read-only, owner-scoped SPARQL surface. The core
+  lexicon, MCP, taxonomy and handoff work without this extra.
 - Keep an append-only approval log and a single approved-revision pointer per
-  sense. A human, agent, model, imported or surface-only meaning stays a
-  proposal until a human explicitly approves one exact revision. Approval
-  validates the focus neighbourhood and binds the revision and the validation
-  digest; the normal write path does not run the reasoner.
+  sense. Approval is optional in current mode and authoritative in steward mode.
+  A human, agent, model, imported or surface-only meaning is visible with its
+  provenance; an approval validates the focus neighbourhood and binds the
+  revision and the validation digest. The normal write path does not run the
+  reasoner.
+- Hand off a turn without private state: store a complete JSON continuation
+  checkpoint, read it with the feed delta and effective meanings in a fresh
+  context, and refuse rather than truncate a checkpoint above its bound.
+- Keep an owner-scoped taxonomy of meaning classes with parent links and
+  sense-to-class assignments. The grid draws both the meaning grid and the class
+  network; dolphin and fish can sit close while taking different class paths.
 - Show the observed spellings and conservative stem hint beside the word, and
   the speaker-role/source/author distribution behind its use.
 - Keep definition revisions instead of flattening them into one string.
@@ -126,18 +144,20 @@ must come from measurements made on the running product.
    evidence, dates and approval state is incomplete.
 2. **Local first, explicit network.** The default path is a loopback service
    and local files. A model endpoint is configuration, not a hidden dependency.
-3. **Agent-agnostic by construction.** The interface is a CLI and an HTTP API;
-   no framework owns the data.
+3. **Agent-agnostic by construction.** The interface is MCP, a CLI and an HTTP
+   API; no framework owns the data.
 4. **Ask for a distinction, not for permission.** Ambiguity becomes a small,
    answerable question instead of a silent merge.
 5. **Transparent translation.** Show the concept and confidence behind every
    substitution so a person can disagree with the machine.
-6. **Write the meaning down.** Facts, kinds, rules, checks and mappings are
-   explicit open-standard data, not an inference hidden in application code.
-   Vectors help retrieval; they do not decide what is true.
-7. **A human owns the governed meaning.** Approval names one exact revision and
-   its validation receipt. Agents propose; a person approves or withdraws, and
-   the record never pretends the machine decided.
+6. **Write the meaning down when the layer is wanted.** The optional semantic
+   layer makes facts, kinds, rules, checks and mappings explicit open-standard
+   data, not an inference hidden in application code. Vectors help retrieval;
+   they do not decide what is true.
+7. **A human owns the governance choice.** Current mode makes the latest meaning
+   effective; steward mode names one exact approved revision and its validation
+   receipt. Agents can propose; a person approves or withdraws, and the record
+   never pretends the machine decided.
 
 ## Accessibility & Inclusion
 

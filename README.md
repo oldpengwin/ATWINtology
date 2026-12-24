@@ -35,21 +35,21 @@
 When multiple coding agents work on the same repository, they attach different operational definitions to loaded words like `safe`, `ship`, `clean`, `trace`, and `done`. Passive docs and opt-in wikis fail because agents skip them and keep writing.
 
 **ATWINtology** puts the shared definition in the agent's path:
-- **Pre-turn delta injection** supplies the relevant approved definitions before each model call, and labels a current unapproved meaning as a proposal.
+- **Pre-turn delta injection** supplies the effective definitions before each model call. Current mode makes the latest revision effective immediately; steward mode uses the approved baseline and labels an unapproved meaning as a proposal.
 - **Server-enforced `409` sync gate** refuses writes from agents operating on a stale cursor (`23 µs` check).
 - **Isolated write lanes** separate `human:<owner>` from `agent:<owner>:<model>` so agents cannot overwrite human definitions.
-- **Written semantics** express the meaning as open-standard RDF, RDFS, OWL-RL, SHACL and R2RML over SQLite; a human steward approves the exact revision that is governed.
+- **Optional written semantics** express the meaning as open-standard RDF, RDFS, OWL-RL, SHACL and R2RML over SQLite. A human can pin an exact revision as an optional baseline; an agent credential cannot approve.
 - **Zero-build local stack** — Python service, CLI, bundled browser UI, and one SQLite WAL file with no cloud account or telemetry.
 
 ---
 
 ## The semantic foundation
 
-The meaning layer is explicit: write the facts, kinds and rules in open standards; check the data closed-world; map the classes back to where the data lives; and keep a human in control when a governed baseline is wanted.
+The meaning layer is optional; the lexicon, MCP server, CLI, UI, sync gate, taxonomy and handoff work without RDFLib, OWL-RL or pyshacl. Install the semantic extra when you want the graph. The meaning layer is explicit: write the facts, kinds and rules in open standards; check the data closed-world; map the classes back to where the data lives; and keep a human in control when a governed baseline is wanted.
 
 - **RDF facts, RDFS kinds, OWL rules, SHACL checks, R2RML mappings.** The T-Box is [`atwintology.ttl`](src/atwintology/ontology/atwintology.ttl); the checks are [`shapes.ttl`](src/atwintology/ontology/shapes.ttl); the mapping is generated from one table in [`semantics.py`](src/atwintology/semantics.py) and pinned by a test.
-- **The graph is materialized from SQLite on demand.** The store of record stays the single WAL file; the A-Box is not copied into a graph store. The mapping turns definitions, revisions, evidence, relations, approvals and language acts into named resources.
-- **The steward's approval is explicit.** A human- or agent-written meaning remains a proposal until a human approves one exact revision. Approval validates the focus neighbourhood and records the receipt; the write path itself does not run the reasoner. An agent credential cannot approve. The approval log is append-only; a later agent revision never moves the approved pointer.
+- **The graph is materialized from SQLite on demand.** The store of record stays the single WAL file; the A-Box is not copied into a graph store. The mapping turns definitions, revisions, evidence, relations, approvals and language acts into named resources; taxonomy classes are added from the same store.
+- **Approval is an optional baseline.** Current mode (`ATWINTOLOGY_GOVERNANCE=current`, the default) makes the latest revision effective immediately, so a headless agent is never stuck in proposal limbo. Steward mode (`ATWINTOLOGY_GOVERNANCE=steward`) keeps the approved revision effective and labels an unapproved meaning as a proposal. Approval validates the focus neighbourhood and records the receipt; an agent credential cannot approve. The approval log is append-only; a later agent revision never moves the approved pointer.
 - **The checks run both ways.** SHACL reports what the data does not satisfy; OWL-RL adds what follows, including `owl:sameAs` from functional properties, which is reported and never used to merge terms. `atwintology ontology validate` returns the whole report and a graph digest.
 - **The semantic tools are read-only and owner-scoped.** Describe, validate, export Turtle/N-Triples/RDF-XML/JSON-LD, print the R2RML, and run a bounded SELECT/ASK query in a separate process. SPARQL Update, `SERVICE`, `FROM`, `REGEX`, `REPLACE` and unbounded paths are refused.
 
@@ -60,13 +60,45 @@ atwintology ontology query --owner alex \
   --query "SELECT ?sense ?definition WHERE { ?sense a atw:Sense ; skos:definition ?definition }"
 ```
 
-The full model, the rules and the deliberate deviations are in [docs/ONTOLOGY.md](docs/ONTOLOGY.md). Use the **Semantics** view in the browser to run the SHACL/OWL check, read the classes and mapping, and query the graph with the bounded SPARQL form.
+The full model, the rules and the deliberate deviations are in [docs/ONTOLOGY.md](docs/ONTOLOGY.md). Use the **Semantics** view in the browser to run the SHACL/OWL check, read the classes and mapping, and query the graph with the bounded SPARQL form. Without the semantic extra, the Semantics view reports the install command and the rest of the product keeps working.
+
+## Claude, Cursor and any MCP client
+
+`atwintology-mcp` is a stdio MCP server over the same store. It is read-only by default; `--write --scope agent --model <model>` exposes the agent-lane write tools. No ATWINtology HTTP server is required.
+
+- Start a turn with `atwin_resume`: it returns the latest handoff, the feed delta, current effective meanings, the taxonomy and open clarifications.
+- `atwin_sync` reads and acknowledges the cursor. A write without a current cursor returns `language_sync_required`; sync and retry.
+- `atwin_define`, `atwin_ingest`, `atwin_act`, `atwin_classify`, `atwin_unclassify` and `atwin_handoff` use the same lane and sync rules as HTTP.
+- A leaving agent calls `atwin_handoff` with the complete continuation state (stored whole or refused above 65,536 bytes). A new agent calls `atwin_resume`; this is the end-to-end handoff path.
+- Client configs, rules and a SessionStart hook example are in [integrations/claude-code](integrations/claude-code/README.md) and [integrations/cursor](integrations/cursor/README.md). Any other client can use [integrations/generic-mcp](integrations/generic-mcp/README.md).
+
+```sh
+python -m pip install -e ".[mcp,semantics]"
+atwintology token create --owner alice --kind agent --model claude-sonnet --label "Claude Code"
+atwintology-mcp --owner alice --scope agent --model claude-sonnet --write --client-id claude-code
+```
+
+The client uses its own agent credential in `ATWINTOLOGY_MCP_TOKEN`; a human credential cannot write the agent lane, and an agent credential cannot approve a definition. For a hook, `atwintology resume --owner alice --scope collated --context` prints the prompt-ready block.
+
+## Taxonomy overlay
+
+A word can be close to another word in meaning space and still take a different path through the shared hierarchy. The taxonomy is an owner-scoped class graph (classes can have parents; a sense can belong to more than one class). The Map view draws shared-class ropes and the class hierarchy over the grid.
+
+```sh
+atwintology taxonomy add Animal --owner alice
+atwintology taxonomy add Mammal --owner alice --parent Animal
+atwintology taxonomy add Fish --owner alice --parent Animal
+atwintology taxonomy assign --owner alice --term dolphin --class Mammal
+atwintology taxonomy assign --owner alice --term fish --class Fish
+```
+
+Dolphin and fish can sit near one another on the grid; the ropes show connected classes, not merely proximity. The taxonomy works without the semantic extra and also appears in the optional graph as `atw:TaxonomyClass` and `atw:inClass`.
 
 ---
 
 ## Same migration. Twice.
 
-Prompt: *"Make the migration safe."*
+Prompt: *"Make the migration safe."* (steward mode: a human-pinned baseline is the effective meaning.)
 
 | | Without ATWINtology | With ATWINtology |
 | --- | --- | --- |
@@ -85,12 +117,12 @@ Prompt: *"Make the migration safe."*
 ## How it works
 
 ### 1. Inject a bounded delta before the turn
-The host adapter reads the owner's feed and injects the relevant approved definitions, labelling a newer unapproved revision as a proposal—no linguistic metadata bloat:
+The host adapter reads the owner's feed and injects the effective definitions (current mode by default; steward mode uses the approved baseline), without linguistic metadata bloat:
 
 ```text
 # injected before turn (cursor 414)
-safe: reversible, zero data loss, covered by tests (approved · #414)
-ship: CI green, changelog updated, tagged release (approved · #398)
+safe: reversible, zero data loss, covered by tests (current · #414)
+ship: CI green, changelog updated, tagged release (current · #398)
 ```
 
 ### 2. Refuse stale writes at the boundary (`409`)
@@ -147,12 +179,14 @@ Requires **Python 3.10+** (SQLite is bundled). All web assets and fonts ship ins
 git clone https://github.com/oldpengwin/ATWINtology.git
 cd ATWINtology
 python -m pip install -e .
+# optional extras: the semantic graph and/or the MCP server
+python -m pip install -e ".[semantics,mcp]"
 atwintology demo --owner demo && atwintology serve --open
 ```
 
 Or with the uv project manager:
 ```sh
-uv sync
+uv sync --extra semantics --extra mcp
 uv run atwintology demo --owner demo && uv run atwintology serve --open
 ```
 
@@ -180,7 +214,7 @@ atwintology serve --open
 
 ## Agent integration
 
-An API, a skill file, and a read-only MCP attachment are **opt-in**—an agent can ignore all three. ATWINtology pairs a portable contract with a first-party host adapter:
+An API, a skill file and an MCP attachment are **opt-in**—an agent can ignore all three. ATWINtology pairs a portable contract with a first-party host adapter:
 
 1. **First-party host adapter (Cordis):** [`integrations/dsh-atwintology`](integrations/dsh-atwintology/README.md) hooks into the turn lifecycle—injecting the bounded delta before each model call, queueing both human and agent turns after completion, and registering 5 tools (`atwintology_look`, `atwintology_search`, `atwintology_sync`, `atwintology_define`, `atwintology_act`). Fails open if the service is down; the server still enforces `409` on writes.
 2. **Portable agent skill:** Install [skill/SKILL.md](skill/SKILL.md) into any workspace for Claude Code, Cursor, Codex, or custom harnesses:
@@ -189,7 +223,7 @@ An API, a skill file, and a read-only MCP attachment are **opt-in**—an agent c
    atwintology token create --owner alex --model <model-id> --label "coding agent"
    ```
 3. **Loopback HTTP API + durable async inbox:** Send `X-Atwin-Agent-Id`, sync via `GET /api/v1/language/updates`, acknowledge via `POST /api/v1/language/ack`, and enqueue high-rate turns with `"async": true` (`202` receipt with `Idempotency-Key` protection).
-4. **Read-only MCP attachment (stdio):** `uv run --extra mcp atwintology-mcp --owner <owner>` serves lookup, search, suggest, stats, the `atwin_validate` language-grammar check, and the semantic tools `atwin_describe`, `atwin_validate_ontology` and `atwin_sparql`. The process is bound to one owner and default lane, re-authenticates on every call, and never writes. The HTTP API and host adapter remain the write path and enforcement point. See [docs/MCP.md](docs/MCP.md).
+4. **MCP attachment (stdio):** `uv run --extra mcp atwintology-mcp --owner <owner>` serves lookup, search, suggest, stats, the `atwin_validate` grammar check, `atwin_resume`, `atwin_updates`, `atwin_taxonomy`, and the optional semantic tools. Add `--write --scope agent --model <model>` to expose the agent-lane write tools; they enforce the same 409 sync gate as HTTP. No ATWINtology HTTP server is required. Client configs for Claude Code and Cursor are in [integrations/claude-code](integrations/claude-code/README.md) and [integrations/cursor](integrations/cursor/README.md). See [docs/MCP.md](docs/MCP.md).
 
 See [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md), [docs/LANGUAGE_MESH.md](docs/LANGUAGE_MESH.md), and [docs/MCP.md](docs/MCP.md) for the full wire protocol and MCP trust boundaries.
 
@@ -221,14 +255,16 @@ OpenAI-compatible local endpoints (`ATWINTOLOGY_EMBED_PROVIDER=openai`, `ATWINTO
 | `ingest` / `define` | Record observations or create/update versioned definitions |
 | `look` / `search` / `terms` | Inspect a word's revisions & 30-day timeline, hybrid search, or browse |
 | `overview` / `grid` / `translate` | Ledger summary, PCA semantic plate, or concept-first translation |
-| `ontology` | Describe, validate (SHACL + OWL-RL), export RDF, print the R2RML, or run a bounded SPARQL query |
-| `approve` / `withdraw` / `approvals` | Bind an exact sense revision as governed, withdraw that approval, or list the approval log |
+| `ontology` | Describe, validate (SHACL + OWL-RL), export RDF, print the R2RML, or run a bounded SPARQL query (requires the `semantics` extra) |
+| `approve` / `withdraw` / `approvals` | Pin an exact sense revision as the approved baseline, withdraw that approval, or list the approval log (the default current mode does not require it) |
+| `taxonomy` | Add, delete, assign and list the owner's class hierarchy and sense classes |
+| `handoff` / `resume` | Store a complete continuation checkpoint, or read the latest handoff and current meanings; `--context` prints a hook-ready block |
 | `clarify` | List or resolve near-duplicate meaning prompts (`same` / `different`) |
 | `token` | Create, list, or revoke scoped per-model credentials (SHA-256 hashed) |
 | `serve` / `worker` | Run the local API + UI + inbox worker, or drain the inbox separately |
 | `doctor` / `backup` / `reindex` | Check health, snapshot SQLite, or rebuild vectors in a new embedding space |
 | `skill` / `install-skill` | Print or write `SKILL.md` for agent harnesses |
-| `atwintology-mcp` | Read-only stdio MCP attachment (optional `mcp` extra; see [docs/MCP.md](docs/MCP.md)) |
+| `atwintology-mcp` | Stdio MCP attachment; read-only by default, `--write --scope agent` for agent-lane writes (optional `mcp` extra; see [docs/MCP.md](docs/MCP.md)) |
 
 Run `atwintology <command> --help` for flags (`--json` is supported across data commands).
 
@@ -238,7 +274,7 @@ Run `atwintology <command> --help` for flags (`--json` is supported across data 
 
 - **Local by default:** Data stays in `.atwintology/` on your machine. Nothing leaves localhost unless you configure a remote model endpoint.
 - **Scoped credentials:** With `ATWINTOLOGY_TOKEN` set, tokens are stored as SHA-256 hashes (shown once). Agent tokens can only write `agent:<owner>:<model>` and cannot write `human:<owner>` or resolve clarifications.
-- **Read-only MCP:** The stdio MCP attachment is bound to one owner and lane, re-authenticates every call, has no write tools, and does not fall back to the HTTP master token. It is a compatibility surface, not an enforcement point. See [docs/MCP.md](docs/MCP.md).
+- **MCP write mode is explicit:** The stdio MCP attachment is bound to one owner and lane and re-authenticates every call. Without `--write` it is read-only. `--write --scope agent --model <model>` exposes agent-lane tools that require `atwin_sync`; they do not fall back to the HTTP master token. A human credential cannot write an agent lane, and an agent credential cannot approve. See [docs/MCP.md](docs/MCP.md).
 - **Human-only approval:** Agent credentials cannot approve or withdraw. Every approval names one sense revision, the steward and the validation digest; the approval log is append-only. Owner scoping applies to describe, validate, export, SPARQL and approval history.
 - **Bounded semantic reads:** The graph is materialized from one owner's rows on demand, and SPARQL runs in a read-only child process with a 30-second timeout and row, character, line and pattern caps. It makes no network requests.
 - **Language record, not an execution sandbox:** ATWINtology tracks who defined what, when, and blocks stale semantic writes. It does not replace tool permissions or execution sandboxes. See [docs/SECURITY.md](docs/SECURITY.md).
@@ -249,19 +285,19 @@ Run `atwintology <command> --help` for flags (`--json` is supported across data 
 
 ```sh
 python -m pytest -q
-uv run --extra mcp --extra dev pytest -q
+uv run --extra mcp --extra semantics --extra dev pytest -q
 python tests/ui/run_smoke.py
-uv run --extra mcp --extra dev ruff check src tests
-uv run --extra mcp --extra dev mypy src/atwintology
-uv run --extra mcp --extra dev bandit -c pyproject.toml -r src/atwintology -q
-uv run --extra mcp --extra dev pytest tests/test_fuzz.py -q
+uv run --extra mcp --extra semantics --extra dev ruff check src tests
+uv run --extra mcp --extra semantics --extra dev mypy src/atwintology
+uv run --extra mcp --extra semantics --extra dev bandit -c pyproject.toml -r src/atwintology -q
+uv run --extra mcp --extra semantics --extra dev pytest tests/test_fuzz.py -q
 ```
 
-The test suite covers tokenization, Unicode, timestamp timelines, revision lineage, lanes, scoped auth, CSRF/origin checks, hostile inputs, concurrent writers, async inbox receipts/idempotency/crash replay, worker lease expiry/fencing, secret handling, backup/restore, MCP stdio and lane parity, Hypothesis properties, the semantic layer (T-Box inference, R2RML freshness, SHACL/OWL reports, SPARQL bounds and timeout, dangling mappings), approval lifecycle and rollback, owner/credential boundaries, and a Playwright + axe-core browser smoke suite across `360px`, `390px`, `720px`, and `1440px` viewports. CI also runs the CVE audit from the hash-pinned lock and a tag-driven signed release workflow (see [docs/RELEASE.md](docs/RELEASE.md)).
+The test suite covers tokenization, Unicode, timestamp timelines, revision lineage, lanes, scoped auth, CSRF/origin checks, hostile inputs, concurrent writers, async inbox receipts/idempotency/crash replay, worker lease expiry/fencing, secret handling, backup/restore, MCP stdio and write-mode lane parity, handoff/resume and taxonomy, Hypothesis properties, the optional semantic layer (T-Box inference, R2RML freshness, SHACL/OWL reports, SPARQL bounds and timeout, dangling mappings), approval lifecycle, owner/credential boundaries, and a Playwright + axe-core browser smoke suite across `360px`, `390px`, `720px`, and `1440px` viewports. CI also runs the CVE audit from the hash-pinned lock and a tag-driven signed release workflow (see [docs/RELEASE.md](docs/RELEASE.md)).
 
 ```text
-src/atwintology/   Engine, HTTP API, CLI, bundled web UI, agent skill, read-only MCP adapter, and the ontology assets
-integrations/      First-party Cordis host adapter (dsh-atwintology)
+src/atwintology/   Engine, HTTP API, CLI, bundled web UI, agent skill, MCP adapter and the ontology assets
+integrations/      Cordis host adapter plus Claude Code, Cursor and generic MCP configs
 site/              Public GitHub Pages site (zero-build static HTML/CSS/JS)
 skill/             Vendor-neutral agent instruction (SKILL.md)
 docs/              Architecture, API, data model, ontology, language mesh, MCP, security, limits

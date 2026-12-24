@@ -3,10 +3,10 @@
 ## One sentence
 
 Observations become terms; definitions become ranked senses with vectors; the
-owner's written meaning maps to an RDF graph that is checked by SHACL and OWL-RL
-and approved by a human steward; a lexicon's senses become a moving, expanding
-grid; and a translation maps one lexicon's concepts into another lexicon's
-nearest senses.
+owner's written meaning can be mapped to an RDF graph that is checked by SHACL
+and OWL-RL; a lexicon's senses become a moving, expanding grid with an optional
+class overlay; a handoff checkpoint lets a fresh agent continue; and a
+translation maps one lexicon's concepts into another lexicon's nearest senses.
 
 ## Goals and non-goals
 
@@ -60,7 +60,8 @@ CLI / HTTP API / browser / MCP stdio
 | `tokenize.py` | Unicode surface tokens, normalization, timestamp tokens |
 | `providers.py` | embedding and definition gateways, local model health |
 | `lexicon.py` | core ingestion, sense assignment, revisions, clarification, approval and validation gating |
-| `semantics.py` | T-Box loading, mapping table, A-Box materialization, OWL-RL/SHACL validation, R2RML, SPARQL worker |
+| `semantics_gate.py` | optional-layer probe; returns a disabled state instead of importing RDFLib when the extra is absent |
+| `semantics.py` | T-Box loading, mapping table, A-Box materialization (including taxonomy), OWL-RL/SHACL validation, R2RML, SPARQL worker |
 | `ontology/` | `atwintology.ttl` (T-Box), `shapes.ttl` (checks), `mappings.ttl` (generated R2RML) |
 | `grid.py` | PCA projection, grid dimensions, semantic cell assignment |
 | `trends.py` | bucket aggregation, velocity, sparklines, stamp tokens |
@@ -69,7 +70,8 @@ CLI / HTTP API / browser / MCP stdio
 | `worker.py` | durable inbox claim, retry, lease, and ingest |
 | `api.py` | local HTTP contract, auth, CSRF, static UI |
 | `web/` | zero-build browser client |
-| `mcp/` | read-only stdio MCP attachment: one owner/lane, per-call auth, shared services, no writes |
+| `taxonomy.py` | owner classes, parent links, sense assignments, taxonomy feed events, grid overlay |
+| `mcp/` | stdio MCP attachment: one owner/lane, per-call auth, shared services; read-only default, explicit agent-lane write mode with the same sync gate |
 
 ## Core data model
 
@@ -105,6 +107,13 @@ agents, and per-credential/client read cursors. The event row is written in the
 same transaction as the sense change, clarification, relation, approval, or act
 it describes. The strict gate uses the acknowledged cursor to refuse an agent
 write that is too far behind.
+
+`taxonomy_classes` and `sense_classes` hold owner-scoped classes, parent links
+and sense assignments. The taxonomy is shared across lanes and read by both the
+grid overlay and the optional semantic graph. `handoffs` holds a complete JSON
+continuation checkpoint for the next agent, its canonical digest and the feed
+cursor after the handoff event. A handoff is stored whole or refused above 65,536
+bytes.
 
 `inbox` holds async agent writes until `LexiconWorker` claims them. A claim
 commits a lease token, status, and availability before any model call; the worker
@@ -197,15 +206,22 @@ reasoner. Functional-property `owl:sameAs` inferences are surfaced as warnings;
 the service never merges two resources on them. The graph digest is a content
 hash, not a signature.
 
+The semantic layer is an optional extra. `semantics_gate.load_semantics` probes
+it at runtime; `off` or a missing extra produces a disabled state rather than an
+import failure. The API, CLI, MCP, UI, taxonomy, grid, handoff and sync gate all
+work without it. When present, the graph includes the owner taxonomy as
+`atw:TaxonomyClass`, `atw:inClass` and `skos:broader`.
+
 Writes do not rebuild the graph, and a definition write does not approve
 itself; the normal write path does not run the reasoner. An explicit approval
 validates the sense's focus neighbourhood in its own transaction. If SHACL, OWL
 consistency or the dangling check fails, the transaction rolls back and the HTTP
-API returns `422 validation_failed` with the report. Human, agent, model,
-imported and surface meanings are all proposals until a human approves one
-exact revision. An agent credential cannot approve. The approval pointer, the
-append-only `sense_approvals` log, and the `sense.approved`/`sense.withdrawn`
-language events are the governance record.
+API returns `422 validation_failed` with the report. Approval is optional in
+current mode (the default) and authoritative in steward mode; an agent credential
+cannot approve. The current and approved pointers, the append-only
+`sense_approvals` log, and the `sense.approved`/`sense.withdrawn` language
+events are the governance record. Read payloads expose `effective_definition`,
+`effective_status` and `effective_revision_id` so the mode is never implicit.
 
 SPARQL runs in a separate process on a read-only SQLite connection, with bounded
 characters, lines, patterns, rows and wall time. It cannot write and cannot reach
@@ -251,7 +267,12 @@ Placement:
 All of this runs on read and is deterministic for a given vector set. A
 definition change changes a term's vector and therefore can move it. "Reflow"
 is not random; it is the same function with new inputs. The browser animates
-cells from their previous coordinates when the same view is refreshed.
+cells from their previous coordinates when the same view is refreshed. The same
+grid also receives the owner taxonomy: shared-class ropes join senses, dashes
+join class parents, and a class hub sits at the centroid of its members. The
+overlay is computed from SQLite and does not require the semantic layer. It is
+drawn under the labels so a word stays readable while its class path remains
+visible.
 
 ## Retrieval
 
@@ -322,11 +343,14 @@ refuses an agent write with `409 language_sync_required` when the agent has not
 synced. The Bridge page exposes cursors and lag.
 
 A new agent does not poll the whole lexicon. It resumes from its stored cursor,
-paging at most 500 events. The master can prune old events; a cursor below the
-pruned floor gets `resync_required` and the agent must read the current meanings.
-The event log is semantic, so usage-only observations do not grow it. This is
-the scale boundary: the read is a keyset page, not a full store scan, and the
-private "tunnel" becomes an explicit, auditable act. See
+paging at most 500 events. A handoff checkpoint gives the fresh agent the full
+continuation state plus the feed position after the handoff event; `resume`
+returns the handoff, the later delta, the current effective meanings, the
+taxonomy and open clarifications. The master can prune old events; a cursor
+below the pruned floor gets `resync_required` and the agent must read the current
+meanings. The event log is semantic, so usage-only observations do not grow it.
+This is the scale boundary: the read is a keyset page, not a full store scan, and
+the private "tunnel" becomes an explicit, auditable act. See
 [LANGUAGE_MESH.md](LANGUAGE_MESH.md).
 
 ## Security boundaries

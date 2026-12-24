@@ -24,7 +24,7 @@ const state = {
   bootError: null,
   overview: null,
   lexicon: { query: "", sort: "usage", offset: 0, limit: 50, data: null, loadToken: 0 },
-  map: { zoom: 1, data: null, view: null },
+  map: { zoom: 1, data: null, view: null, showClasses: true },
   liveMaps: new Set(),
   ontology: {
     data: null,
@@ -1650,9 +1650,11 @@ function renderLexiconResults(data, container, line) {
       Boolean(item.approved) &&
       typeof item.approved_definition === "string" &&
       item.approved_definition.trim();
-    const shownDefinition = approved
-      ? item.approved_definition
-      : item.definition;
+    const effectiveStatus =
+      item.effective_status || (approved ? "approved" : "current");
+    const shownDefinition =
+      item.effective_definition ||
+      (approved ? item.approved_definition : item.definition);
     const word = h(
       "button",
       {
@@ -1670,10 +1672,18 @@ function renderLexiconResults(data, container, line) {
       ? h("span", { class: "provisional-badge", text: "provisional" })
       : h(
           "span",
-          { class: `provisional-badge${approved ? " is-approved" : ""}` },
-          approved
-            ? `approved${item.approved_stale ? " · newer revision" : ""}`
-            : "proposal"
+          {
+            class: `provisional-badge${effectiveStatus === "approved" ? " is-approved" : ""}`,
+            title:
+              approved && effectiveStatus !== "approved"
+                ? "An approved baseline is recorded; the current revision is effective."
+                : "",
+          },
+          effectiveStatus === "approved"
+            ? `approved${item.approved_stale ? " · newer current" : ""}`
+            : effectiveStatus === "proposal"
+              ? "proposal"
+              : "current"
         );
     tbody.append(
       h(
@@ -1774,7 +1784,40 @@ function renderLexiconResults(data, container, line) {
 // Semantic map
 // ---------------------------------------------------------------------------
 
+
+const TAXONOMY_COLORS = [
+  "#2f6b5e",
+  "#a8623b",
+  "#5566a8",
+  "#8a6d2f",
+  "#7a4a73",
+  "#3b7f8c",
+];
+
+function taxonomyRootId(classes, classId) {
+  const byId = new Map((classes || []).map((item) => [item.id, item]));
+  let current = byId.get(classId);
+  const seen = new Set();
+  while (current && current.parent_id != null && !seen.has(current.id)) {
+    seen.add(current.id);
+    const parent = byId.get(current.parent_id);
+    if (!parent) break;
+    current = parent;
+  }
+  return current ? current.id : classId;
+}
+
+function taxonomyClassColor(classes, classId) {
+  const roots = [
+    ...new Set((classes || []).map((item) => taxonomyRootId(classes, item.id))),
+  ].sort((a, b) => a - b);
+  const root = taxonomyRootId(classes, classId);
+  const index = Math.max(0, roots.indexOf(root));
+  return TAXONOMY_COLORS[index % TAXONOMY_COLORS.length];
+}
+
 class SemanticMap {
+
   constructor({
     canvas,
     wrapper,
@@ -1783,6 +1826,7 @@ class SemanticMap {
     zoom = 1,
     liveSet = null,
     labelLimit = null,
+    showTaxonomy = null,
     onOpen = null,
   }) {
     this.canvas = canvas;
@@ -1793,6 +1837,7 @@ class SemanticMap {
     this.zoom = zoom;
     this.liveSet = liveSet;
     this.labelLimit = labelLimit;
+    this.showTaxonomy = showTaxonomy !== false && mode === "full";
     this.onOpen = onOpen;
     this.colors = this.readColors();
     this.cellSize = 48;
@@ -1918,6 +1963,137 @@ class SemanticMap {
       this.canvas.height = Math.max(1, Math.round(this.logicalHeight * scale));
     }
     this.ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    this.buildTaxonomy();
+  }
+
+  buildTaxonomy() {
+    this.classes = this.data.taxonomy || [];
+    this.classById = new Map(this.classes.map((item) => [item.id, item]));
+    this.classChildren = new Map();
+    for (const item of this.classes) {
+      if (item.parent_id == null) continue;
+      if (!this.classChildren.has(item.parent_id)) this.classChildren.set(item.parent_id, []);
+      this.classChildren.get(item.parent_id).push(item.id);
+    }
+    this.nodesById = new Map((this.data.nodes || []).map((node) => [node.id, node]));
+    this.directClassMembers = new Map();
+    for (const node of this.data.nodes || []) {
+      for (const classId of node.class_ids || []) {
+        if (!this.directClassMembers.has(classId)) this.directClassMembers.set(classId, new Set());
+        this.directClassMembers.get(classId).add(node.id);
+      }
+    }
+    const memo = new Map();
+    const collect = (classId) => {
+      if (memo.has(classId)) return memo.get(classId);
+      const members = new Set(this.directClassMembers.get(classId) || []);
+      for (const childId of this.classChildren.get(classId) || []) {
+        for (const id of collect(childId)) members.add(id);
+      }
+      memo.set(classId, members);
+      return members;
+    };
+    this.hubByClass = new Map();
+    this.nodesById.forEach((node) => {
+      for (const classId of node.class_ids || []) collect(classId);
+    });
+    for (const item of this.classes) {
+      const members = collect(item.id);
+      if (!members.size) continue;
+      let sx = 0;
+      let sy = 0;
+      let count = 0;
+      for (const nodeId of members) {
+        const node = this.nodesById.get(nodeId);
+        if (!node) continue;
+        const position = this.nodePosition(node);
+        sx += position.x + this.cellSize / 2;
+        sy += position.y + this.cellSize / 2;
+        count += 1;
+      }
+      if (!count) continue;
+      const hub = {
+        x: sx / count,
+        y: sy / count,
+        color: taxonomyClassColor(this.classes, item.id),
+        class: item,
+        members,
+        direct: this.directClassMembers.get(item.id) || new Set(),
+      };
+      if (members.size === 1) {
+        hub.x += this.cellSize * 0.3;
+        hub.y -= this.cellSize * 0.3;
+      }
+      this.hubByClass.set(item.id, hub);
+    }
+  }
+
+  setShowTaxonomy(show) {
+    this.showTaxonomy = Boolean(show) && this.mode === "full";
+    this.draw();
+  }
+
+  drawRope(ctx, x1, y1, x2, y2, bend) {
+    const mx = (x1 + x2) / 2;
+    const my = (y1 + y2) / 2;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const length = Math.hypot(dx, dy) || 1;
+    const cx = mx + (-dy / length) * bend;
+    const cy = my + (dx / length) * bend;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(cx, cy, x2, y2);
+    ctx.stroke();
+  }
+
+  drawTaxonomy(ctx) {
+    if (!this.showTaxonomy || !this.hubByClass?.size) return;
+    const colors = this.colors;
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    for (const hub of this.hubByClass.values()) {
+      const parent = hub.class.parent_id != null ? this.hubByClass.get(hub.class.parent_id) : null;
+      if (!parent) continue;
+      ctx.globalAlpha = 0.32;
+      ctx.strokeStyle = hub.color;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      this.drawRope(ctx, hub.x, hub.y, parent.x, parent.y, 8);
+    }
+    ctx.setLineDash([]);
+    for (const hub of this.hubByClass.values()) {
+      ctx.globalAlpha = 0.28;
+      ctx.strokeStyle = hub.color;
+      ctx.lineWidth = 1;
+      for (const nodeId of hub.direct) {
+        const node = this.nodesById.get(nodeId);
+        if (!node) continue;
+        const position = this.nodePosition(node);
+        this.drawRope(
+          ctx,
+          position.x + this.cellSize / 2,
+          position.y + this.cellSize / 2,
+          hub.x,
+          hub.y,
+          Math.min(16, this.cellSize * 0.14)
+        );
+      }
+    }
+    ctx.setLineDash([]);
+    for (const hub of this.hubByClass.values()) {
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = hub.color;
+      ctx.beginPath();
+      ctx.arc(hub.x, hub.y, Math.max(3.5, this.cellSize * 0.075), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = colors.paper;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   draw() {
@@ -1926,7 +2102,10 @@ class SemanticMap {
     ctx.clearRect(0, 0, this.logicalWidth, this.logicalHeight);
     ctx.fillStyle = colors.paper;
     ctx.fillRect(0, 0, this.logicalWidth, this.logicalHeight);
-    const fontPx = Math.max(8, Math.min(this.mode === "mini" ? 11 : 13, this.cellSize * 0.23));
+    const fontPx = Math.max(
+      8,
+      Math.min(this.mode === "mini" ? 11 : 13, this.cellSize * 0.23)
+    );
     const fontFamily = colors.serif || "Georgia, serif";
     for (let row = 0; row < this.data.height; row += 1) {
       for (let column = 0; column < this.data.width; column += 1) {
@@ -1937,7 +2116,8 @@ class SemanticMap {
         ctx.strokeRect(x + 0.5, y + 0.5, this.cellSize - 1, this.cellSize - 1);
       }
     }
-    for (const node of this.nodeMap.values()) {
+    const nodes = [...this.nodeMap.values()];
+    for (const node of nodes) {
       const { x, y } = this.nodePosition(node);
       const intensity = Math.log1p(Number(node.usage || 0)) / Math.log1p(this.maxUsage);
       if (node.provisional) {
@@ -1963,7 +2143,11 @@ class SemanticMap {
         ctx.strokeRect(x + 0.5, y + 0.5, this.cellSize - 1, this.cellSize - 1);
         ctx.restore();
       }
+    }
+    if (this.showTaxonomy) this.drawTaxonomy(ctx);
+    for (const node of nodes) {
       if (this.labelLimit && !this.topLabels.has(node.id)) continue;
+      const { x, y } = this.nodePosition(node);
       ctx.save();
       ctx.font = `${fontPx}px ${fontFamily}`;
       ctx.textAlign = "center";
@@ -2012,13 +2196,19 @@ class SemanticMap {
     this.hoverNode = node || null;
     this.draw();
     if (node) {
+      const classPaths = (node.class_ids || [])
+        .map((classId) => this.classById?.get(classId)?.path?.join(" › "))
+        .filter(Boolean);
       this.tooltip.replaceChildren(
         h("strong", { text: node.term }),
         h("span", {
           text: node.provisional
             ? "No definition yet."
-            : node.approved_definition || node.definition || "No definition yet.",
+            : node.effective_definition || node.approved_definition || node.definition || "No definition yet.",
         }),
+        ...(classPaths.length
+          ? [h("small", { text: `Class: ${classPaths.join(" · ")}` })]
+          : []),
         h("small", { text: `${numeric(node.usage)} uses · ${node.lexicons?.length || 1} lane${(node.lexicons?.length || 1) === 1 ? "" : "s"}` })
       );
       this.tooltip.classList.add("is-visible");
@@ -2188,7 +2378,7 @@ function cellList(data) {
             type: "button",
             title: node.provisional
               ? "No definition yet."
-              : node.approved_definition || node.definition,
+              : node.effective_definition || node.approved_definition || node.definition,
             onClick: () => openWordSheet(node.norm),
           },
           node.term
@@ -2250,6 +2440,10 @@ async function renderOntology() {
     if (token !== state.renderToken || loadToken !== state.ontology.loadToken) return;
     state.ontology.data = data;
     state.ontology.error = null;
+    if (data.enabled === false) {
+      view.replaceChildren(head, buildSemanticsUnavailable(data));
+      return;
+    }
     view.replaceChildren(buildOntologyPage(state.ontology.data));
   } catch (error) {
     if (
@@ -2262,6 +2456,28 @@ async function renderOntology() {
     state.ontology.error = error;
     view.replaceChildren(head, errorState(error, "Retry"));
   }
+}
+
+function buildSemanticsUnavailable(data) {
+  return h(
+    "section",
+    { class: "panel panel-pad" },
+    h("div", { class: "panel-head" }, h("h2", { text: "Semantic layer not installed" })),
+    h("p", {
+      text:
+        "The core lexicon and the MCP tools work without the semantic extra. " +
+        "Install it to use OWL-RL, SHACL, SPARQL, exports and validation receipts.",
+    }),
+    h(
+      "div",
+      { class: "code-block" },
+      h("pre", { text: data.install || "pip install 'atwintology[semantics]'" })
+    ),
+    h("p", {
+      class: "field-note",
+      text: data.reason || "The optional semantic dependencies are not available.",
+    }),
+  );
 }
 
 function buildValidationPanel() {
@@ -2864,6 +3080,7 @@ function renderMap() {
           mode: "full",
           zoom: state.map.zoom || 1,
           liveSet: state.liveMaps,
+          showTaxonomy: state.map.showClasses !== false,
           onOpen: openWordSheet,
         });
         updateMapZoomLabel();
@@ -2973,6 +3190,29 @@ function buildMapPage(data) {
       "Reflow"
     )
   );
+  const taxonomyClasses = data.taxonomy || [];
+  if (taxonomyClasses.length) {
+    controls.append(
+      h(
+        "button",
+        {
+          class: "btn btn-ghost",
+          type: "button",
+          id: "map-classes-toggle",
+          "aria-pressed": String(state.map.showClasses !== false),
+          onClick: (event) => {
+            state.map.showClasses = !(state.map.showClasses !== false);
+            event.currentTarget.setAttribute(
+              "aria-pressed",
+              String(state.map.showClasses)
+            );
+            state.map.view?.setShowTaxonomy(state.map.showClasses);
+          },
+        },
+        "Classes"
+      )
+    );
+  }
   const stage = h(
     "section",
     { class: "map-stage", "aria-labelledby": "map-title" },
@@ -2984,6 +3224,46 @@ function buildMapPage(data) {
     ),
     scroll
   );
+  const taxonomyLegend = taxonomyClasses.length
+    ? h(
+        "section",
+        { class: "panel panel-pad" },
+        h("h3", { class: "meta-label", text: "Class overlay" }),
+        h("p", {
+          class: "field-note",
+          style: { marginTop: "8px" },
+          text:
+            "Ropes join words that share a class. Dashed links are the class hierarchy. " +
+            "Words that sit close on the grid can still take different class paths.",
+        }),
+        h(
+          "div",
+          { class: "taxonomy-legend" },
+          ...taxonomyClasses
+            .slice()
+            .sort((a, b) =>
+              String(a.path?.join(" › ") || a.name).localeCompare(
+                String(b.path?.join(" › ") || b.name)
+              )
+            )
+            .map((item) =>
+              h(
+                "div",
+                {
+                  class: "taxonomy-row",
+                  title: item.path?.join(" › ") || item.name,
+                  style: { paddingLeft: `${Math.max(0, (item.path?.length || 1) - 1) * 12}px` },
+                },
+                h("span", {
+                  class: "taxonomy-swatch",
+                  style: { background: taxonomyClassColor(taxonomyClasses, item.id) },
+                }),
+                h("span", { text: item.name })
+              )
+            )
+        )
+      )
+    : null;
   const cells = cellList(data);
   const side = h(
     "aside",
@@ -3003,6 +3283,7 @@ function buildMapPage(data) {
         cells
       )
     ),
+    taxonomyLegend,
     h(
       "section",
       { class: "panel panel-pad" },
@@ -3097,9 +3378,10 @@ async function loadSheet(term) {
     h("div", { class: "skeleton skeleton-row" })
   );
   try {
-    const [termResult, approvalResult] = await Promise.allSettled([
+    const [termResult, approvalResult, taxonomyResult] = await Promise.allSettled([
       apiFetch(`/term?${viewParams({ term })}`),
       apiFetch(`/approvals?${viewParams({ limit: 100 })}`),
+      apiFetch(`/taxonomy?owner=${encodeURIComponent(state.owner)}`),
     ]);
     if (token !== state.sheet.loadToken) return;
     if (termResult.status !== "fulfilled") throw termResult.reason;
@@ -3108,10 +3390,14 @@ async function loadSheet(term) {
       approvalResult.status === "fulfilled"
         ? approvalResult.value.approvals || []
         : [];
+    const taxonomy =
+      taxonomyResult.status === "fulfilled"
+        ? taxonomyResult.value.classes || []
+        : [];
     state.sheet.data = data;
     state.sheet.approvals = approvals;
     $("#sheet-term").textContent = data.term;
-    body.replaceChildren(...buildSheet(data, approvals));
+    body.replaceChildren(...buildSheet(data, approvals, taxonomy));
   } catch (error) {
     if (token !== state.sheet.loadToken || error.code === "unauthorized") return;
     body.replaceChildren(errorState(error));
@@ -3120,6 +3406,7 @@ async function loadSheet(term) {
 
 function approvalActions(sense) {
   if (!sense || sense.provisional) return null;
+  if (state.health?.semantics_available === false) return null;
   const buttons = [];
   const currentRevision = sense.current_revision_id;
   if (!sense.approved) {
@@ -3166,13 +3453,20 @@ function approvalActions(sense) {
 function approvalStateChip(sense) {
   if (!sense) return null;
   if (sense.provisional) return h("span", { class: "chip", text: "provisional" });
-  if (sense.approved) {
+  const status = sense.effective_status || (sense.approved ? "approved" : "current");
+  if (status === "approved") {
     return h("span", {
       class: "chip is-approved",
-      text: sense.approval_stale ? "approved · newer revision" : "approved",
+      text: sense.approval_stale ? "approved · newer current" : "approved",
     });
   }
-  return h("span", { class: "chip is-warning", text: "not approved" });
+  if (status === "proposal") {
+    return h("span", { class: "chip is-warning", text: "proposal" });
+  }
+  return h("span", {
+    class: "chip",
+    text: sense.approved ? "current · approved baseline" : "current",
+  });
 }
 
 async function updateApproval(senseId, revisionId, withdraw) {
@@ -3195,12 +3489,170 @@ async function updateApproval(senseId, revisionId, withdraw) {
   }
 }
 
-function buildSheet(data, approvals = []) {
+function taxonomyPath(taxonomy, classId) {
+  const item = (taxonomy || []).find((entry) => entry.id === classId);
+  return item?.path?.join(" › ") || item?.name || "";
+}
+
+async function assignTaxonomyClass(senseId, classRef) {
+  try {
+    const data = state.sheet.data || {};
+    await apiFetch("/taxonomy/assign", {
+      method: "POST",
+      body: {
+        owner: state.owner,
+        sense_id: senseId,
+        class: classRef,
+        scope: data.scope,
+        model: data.model,
+      },
+    });
+    toast("Class assigned.", "success", 3000);
+    await loadSheet(state.sheet.term);
+  } catch (error) {
+    if (error.code === "unauthorized") return;
+    toast(error.hint || error.message, "error", 9000);
+  }
+}
+
+async function unassignTaxonomyClass(senseId, classId) {
+  try {
+    await apiFetch("/taxonomy/unassign", {
+      method: "POST",
+      body: { owner: state.owner, sense_id: senseId, class: classId },
+    });
+    toast("Class removed.", "success", 3000);
+    await loadSheet(state.sheet.term);
+  } catch (error) {
+    if (error.code === "unauthorized") return;
+    toast(error.hint || error.message, "error", 9000);
+  }
+}
+
+async function createTaxonomyClass(name, parent) {
+  try {
+    await apiFetch("/taxonomy/classes", {
+      method: "POST",
+      body: {
+        owner: state.owner,
+        name,
+        parent: parent || null,
+      },
+    });
+    toast("Class created.", "success", 3000);
+    await loadSheet(state.sheet.term);
+  } catch (error) {
+    if (error.code === "unauthorized") return;
+    toast(error.hint || error.message, "error", 9000);
+  }
+}
+
+function buildTaxonomySection(data, primary, taxonomy) {
+  const classes = taxonomy || [];
+  const assigned = (primary?.class_ids || [])
+    .map((classId) => classes.find((item) => item.id === classId))
+    .filter(Boolean);
+  const chips = assigned.length
+    ? assigned.map((item) =>
+        h(
+          "span",
+          { class: "taxonomy-chip", title: item.path?.join(" › ") || item.name },
+          h("span", { text: item.path?.join(" › ") || item.name }),
+          h(
+            "button",
+            {
+              type: "button",
+              "aria-label": `Remove ${item.name}`,
+              onClick: () => unassignTaxonomyClass(primary.id, item.id),
+            },
+            "×"
+          )
+        )
+      )
+    : [h("span", { class: "no-definition", text: "No class yet." })];
+
+  const select = h(
+    "select",
+    { class: "taxonomy-select", "aria-label": "Class to assign" },
+    ...classes.map((item) =>
+      h("option", { value: item.id }, item.path?.join(" › ") || item.name)
+    )
+  );
+  const assignButton = h(
+    "button",
+    {
+      class: "btn btn-ghost btn-small",
+      type: "button",
+      disabled: classes.length === 0,
+      onClick: () => assignTaxonomyClass(primary.id, select.value),
+    },
+    "Assign"
+  );
+  const parentSelect = h(
+    "select",
+    { class: "taxonomy-select", "aria-label": "Parent class" },
+    h("option", { value: "" }, "No parent"),
+    ...classes.map((item) =>
+      h("option", { value: item.id }, item.path?.join(" › ") || item.name)
+    )
+  );
+  const nameInput = h("input", {
+    type: "text",
+    placeholder: "New class name",
+    "aria-label": "New class name",
+  });
+  const createButton = h(
+    "button",
+    {
+      class: "btn btn-ghost btn-small",
+      type: "button",
+      onClick: () => {
+        const name = nameInput.value.trim();
+        if (!name) {
+          toast("Name the new class first.", "error", 3000);
+          return;
+        }
+        createTaxonomyClass(name, parentSelect.value);
+      },
+    },
+    "Create"
+  );
+  return h(
+    "section",
+    { class: "sheet-section" },
+    h("h3", { text: "Classes" }),
+    h(
+      "p",
+      {
+        class: "field-note",
+        text:
+          "Classes are shared across lanes. The grid draws a rope for shared classes and a dashed path for the hierarchy.",
+      }
+    ),
+    h("div", { class: "taxonomy-chips" }, ...chips),
+    h(
+      "div",
+      { class: "taxonomy-form-row" },
+      select,
+      assignButton
+    ),
+    h(
+      "div",
+      { class: "taxonomy-form-row" },
+      nameInput,
+      parentSelect,
+      createButton
+    )
+  );
+}
+
+function buildSheet(data, approvals = [], taxonomy = []) {
   const nodes = [];
   const primary = data.senses?.[0];
+  const governance = state.health?.governance || "current";
   const definition = primary?.provisional
     ? "No definition yet."
-    : primary?.definition || "No definition yet.";
+    : primary?.effective_definition || primary?.definition || "No definition yet.";
   const lanes = data.lanes || [];
   const definitionNode = h(
     "section",
@@ -3228,7 +3680,7 @@ function buildSheet(data, approvals = []) {
           text: "The word is tracked, but no meaning has been recorded. Add one below and the grid will move to reflect it.",
         })
       : null,
-    primary && !primary.provisional && !primary.approved
+    primary && !primary.provisional && primary.effective_status === "proposal"
       ? h("p", {
           class: "field-note",
           text: "This meaning is a proposal; no revision is approved yet. Approval is the steward's decision and is kept with the revision.",
@@ -3237,12 +3689,22 @@ function buildSheet(data, approvals = []) {
     primary && primary.approved && primary.approval_stale
       ? h("p", {
           class: "field-note",
-          text: "A newer revision is recorded. The governed meaning remains the approved revision.",
+          text:
+            governance === "steward"
+              ? "A newer revision is recorded. The approved baseline remains effective."
+              : "The current revision is effective; the approved baseline is shown separately.",
+        })
+      : null,
+    state.health?.semantics_available === false && primary && !primary.provisional
+      ? h("p", {
+          class: "field-note",
+          text: "Approval controls need the semantic extra. The current definition is usable without them.",
         })
       : null,
     approvalActions(primary)
   );
   nodes.push(definitionNode);
+  nodes.push(buildTaxonomySection(data, primary, taxonomy));
 
   if ((data.senses || []).length > 1) {
     const senseList = h("div", { class: "lane-cut" });

@@ -104,8 +104,8 @@ must match it; the workflow fails before creating a release when it does not.
 
 ```sh
 # after the release commit is on main and the tree is clean
-git tag -a v0.2.0 -m "ATWINtology 0.2.0"
-git push origin v0.2.0
+git tag -a v0.3.0 -m "ATWINtology 0.3.0"
+git push origin v0.3.0
 ```
 
 For an existing tag, use **Actions → release → Run workflow** and enter the tag.
@@ -129,13 +129,17 @@ coverage gate, the CodeQL/npm-audit/Atheris gates, and the
 layer, the on-demand materialized A-Box, explicit human approval with validation
 receipts, the schema v5 migration and the Semantics view.
 
+`v0.3.0` (2026-12-24) makes the semantic layer an optional extra, makes current
+mode the default governance while keeping human approval available, and adds MCP
+write mode, handoff/resume, taxonomy overlay and schema v6.
+
 ## What the workflow does
 
 `.github/workflows/release.yml`:
 
 1. checks out the tag with full history (`fetch-depth: 0`);
 2. installs the exact `uv.lock` environment (`uv sync --frozen --extra mcp
-   --extra dev`);
+   --extra semantics --extra dev`);
 3. runs the full test suite;
 4. builds the sdist and wheel with `uv build`;
 5. checks that the tag matches the package version;
@@ -154,11 +158,11 @@ The job needs `contents: write` to create the release and `id-token: write` +
 ## Verify a downloaded artifact
 
 ```sh
-gh release download v0.2.0 --repo oldpengwin/ATWINtology --pattern '*.whl'
-gh attestation verify atwintology-0.2.0-py3-none-any.whl \
+gh release download v0.3.0 --repo oldpengwin/ATWINtology --pattern '*.whl'
+gh attestation verify atwintology-0.3.0-py3-none-any.whl \
   --repo oldpengwin/ATWINtology
 
-gh release download v0.2.0 --repo oldpengwin/ATWINtology --pattern '*.spdx.json'
+gh release download v0.3.0 --repo oldpengwin/ATWINtology --pattern '*.spdx.json'
 gh attestation verify atwintology.spdx.json \
   --repo oldpengwin/ATWINtology
 ```
@@ -172,17 +176,19 @@ other artifacts.
 
 ## Gates before a tag
 
-`main`'s branch protection requires fourteen CI contexts:
+`main`'s branch protection requires sixteen CI contexts:
 
 | Context | Workflow | Gate |
 | --- | --- | --- |
 | `python (3.10)` | `ci.yml` | full pytest suite |
+| `python (3.11)` | `ci.yml` | full pytest suite |
 | `python (3.12)` | `ci.yml` | full pytest suite |
 | `python (3.13)` | `ci.yml` | full pytest suite |
+| `core` | `ci.yml` | core suite with the semantic and MCP extras absent |
 | `browser` | `ci.yml` | Playwright and axe-core smoke suite |
 | `npm-audit (tests/ui)` | `ci.yml` | `npm audit --audit-level=high` |
 | `npm-audit (integrations/dsh-atwintology)` | `ci.yml` | `npm audit --audit-level=high` |
-| `mcp` | `ci.yml` | full suite with the MCP extra (including the stdio handshake) and the coverage floor |
+| `mcp` | `ci.yml` | full suite with the MCP and semantics extras (including the stdio handshake) and the coverage floor |
 | `static` | `ci.yml` | ruff, mypy, and bandit |
 | `security` | `ci.yml` | `uv lock --check` and the export-based `pip-audit` CVE scan |
 | `fuzz` | `ci.yml` | the Hypothesis properties |
@@ -194,7 +200,7 @@ other artifacts.
 The `mcp` context runs the suite under `pytest-cov`:
 
 ```sh
-uv run --extra mcp --extra dev pytest -q --cov=atwintology \
+uv run --extra mcp --extra semantics --extra dev pytest -q --cov=atwintology \
   --cov-report=term-missing --cov-fail-under=70
 ```
 

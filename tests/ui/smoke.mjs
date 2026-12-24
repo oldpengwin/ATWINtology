@@ -107,6 +107,16 @@ async function main() {
     assert.ok(await page.locator(".timeline-chart").isVisible());
     assert.ok(await page.getByRole("heading", { name: "Pragmatics" }).isVisible());
     assert.ok(await page.getByRole("heading", { name: "Morphology" }).isVisible());
+    await page.getByRole("heading", { name: "Classes", exact: true }).waitFor();
+    const assignResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes("/api/v1/taxonomy/assign") &&
+        response.request().method() === "POST"
+    );
+    await page.locator(".taxonomy-select").first().selectOption({ label: "Animal" });
+    await page.getByRole("button", { name: "Assign", exact: true }).click();
+    await assignResponse;
+    await page.locator(".taxonomy-chip").filter({ hasText: "Animal" }).first().waitFor();
     assert.ok(await page.getByText(/Stem hint:/).isVisible());
     assert.ok((await page.locator(".pragma-row").count()) >= 2);
     await page.locator("#sheet-definition").fill("a strict, repeatable check of a change");
@@ -139,6 +149,13 @@ async function main() {
     assert.ok(canvasBytes > 5000, "map canvas is blank");
     await page.locator(".map-index summary").click();
     assert.ok(await page.locator(".cell-list button").first().isVisible());
+    assert.ok(await page.getByRole("heading", { name: "Class overlay" }).isVisible());
+    assert.ok((await page.locator(".taxonomy-legend .taxonomy-row").count()) >= 3);
+    assert.ok(await page.locator("#map-classes-toggle").isVisible());
+    await page.locator("#map-classes-toggle").click();
+    assert.equal(await page.locator("#map-classes-toggle").getAttribute("aria-pressed"), "false");
+    await page.locator("#map-classes-toggle").click();
+    assert.equal(await page.locator("#map-classes-toggle").getAttribute("aria-pressed"), "true");
     await screenshot(page, "03-map.png");
 
     const beforeGrid = await page.evaluate(async () =>

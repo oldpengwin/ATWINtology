@@ -830,6 +830,60 @@ def _digest(abox: Graph) -> str:
     return digest.hexdigest()
 
 
+def _add_taxonomy(
+    graph: Graph,
+    conn: sqlite3.Connection,
+    owner: str,
+    sense_ids: Iterable[int],
+    iri_base: str,
+) -> None:
+    """Add the lightweight owner taxonomy to the semantic graph."""
+    classes = conn.execute(
+        "SELECT id, name, norm, parent_id, description FROM taxonomy_classes "
+        "WHERE owner_id = ? ORDER BY id",
+        (owner,),
+    ).fetchall()
+    if not classes:
+        return
+    class_iris = {
+        int(row["id"]): _subject(iri_base, "class/{id}", {"id": row["id"]})
+        for row in classes
+    }
+    for row in classes:
+        class_iri = class_iris[int(row["id"])]
+        if class_iri is None:
+            continue
+        graph.add((class_iri, RDF.type, ATW.TaxonomyClass))
+        graph.add((class_iri, SKOS.prefLabel, Literal(str(row["name"]))))
+        graph.add((class_iri, SKOS.notation, Literal(str(row["norm"]))))
+        if row["description"]:
+            graph.add((class_iri, SKOS.definition, Literal(str(row["description"]))))
+        parent_id = row["parent_id"]
+        if parent_id is not None and int(parent_id) in class_iris:
+            parent_iri = class_iris[int(parent_id)]
+            if parent_iri is not None:
+                graph.add((class_iri, SKOS.broader, parent_iri))
+                graph.add((parent_iri, SKOS.narrower, class_iri))
+    selected = [int(value) for value in sense_ids]
+    for chunk in _chunks(selected):
+        marks = ",".join("?" for _ in chunk)
+        assignments = conn.execute(
+            "SELECT sc.sense_id, sc.class_id FROM sense_classes sc "
+            "JOIN taxonomy_classes c ON c.id = sc.class_id "
+            "WHERE c.owner_id = ? AND sc.sense_id IN (" + marks + ")",
+            (owner, *chunk),
+        ).fetchall()
+        for row in assignments:
+            sense_iri = _subject(
+                iri_base, "sense/{id}", {"id": row["sense_id"]}
+            )
+            class_iri = class_iris.get(int(row["class_id"]))
+            if sense_iri is None or class_iri is None:
+                continue
+            graph.add((sense_iri, ATW.inClass, class_iri))
+            graph.add((class_iri, ATW.classOf, sense_iri))
+
+
 def build_graph(
     conn: sqlite3.Connection,
     owner: str,
@@ -847,6 +901,7 @@ def build_graph(
     rows = _load_rows(conn, selection, include_evidence, include_occurrences)
     abox, mapping_report = _execute_mapping(rows, iri_base)
     _add_derived(abox, rows, iri_base)
+    _add_taxonomy(abox, conn, owner, selection.senses, iri_base)
     digest = _digest(abox)
     tbox = tbox_graph()
     total = abox + tbox
@@ -1739,6 +1794,8 @@ def _normalize_format(fmt: Any) -> tuple[str, str]:
 
 class SemanticService:
     """Read-only semantic operations over one configured store."""
+
+    available = True
 
     def __init__(self, config: Config, db: Database) -> None:
         self.config = config

@@ -204,6 +204,76 @@ def test_credentials_are_created_through_the_cli(tmp_path):
     assert credentials[0]["token_prefix"] == payload["token"][:12]
 
 
+def test_cli_taxonomy_handoff_and_context(tmp_path):
+    assert run_cli(tmp_path, "init", "--owner", "alice").returncode == 0
+    assert run_cli(
+        tmp_path, "define", "dolphin", "an aquatic mammal", "--owner", "alice"
+    ).returncode == 0
+    assert run_cli(
+        tmp_path, "define", "fish", "an aquatic animal", "--owner", "alice"
+    ).returncode == 0
+    assert run_cli(
+        tmp_path, "taxonomy", "add", "Animal", "--owner", "alice"
+    ).returncode == 0
+    assert run_cli(
+        tmp_path,
+        "taxonomy",
+        "add",
+        "Mammal",
+        "--owner",
+        "alice",
+        "--parent",
+        "Animal",
+    ).returncode == 0
+    assigned = run_cli(
+        tmp_path,
+        "taxonomy",
+        "assign",
+        "--owner",
+        "alice",
+        "--term",
+        "dolphin",
+        "--class",
+        "Mammal",
+        "--json",
+    )
+    assert assigned.returncode == 0, assigned.stderr
+    assert json.loads(assigned.stdout)["class"] == "Mammal"
+
+    state = tmp_path / "handoff.json"
+    state.write_text(
+        json.dumps({"task": "continue the taxonomy", "next": ["whale"]}),
+        encoding="utf-8-sig",
+    )
+    stored = run_cli(
+        tmp_path,
+        "handoff",
+        "--owner",
+        "alice",
+        "--file",
+        str(state),
+        "--json",
+    )
+    assert stored.returncode == 0, stored.stderr
+    assert json.loads(stored.stdout)["state_bytes"] > 0
+    resumed = run_cli(
+        tmp_path,
+        "resume",
+        "--owner",
+        "alice",
+        "--scope",
+        "collated",
+        "--context",
+        "--term-limit",
+        "10",
+    )
+    assert resumed.returncode == 0, resumed.stderr
+    assert "Latest handoff state" in resumed.stdout
+    assert "continue the taxonomy" in resumed.stdout
+    assert "dolphin: an aquatic mammal (current)" in resumed.stdout
+    assert "Animal > Mammal" in resumed.stdout
+
+
 def test_demo_and_translation(tmp_path):
     result = run_cli(tmp_path, "demo", "--owner", "demo", "--json")
     assert result.returncode == 0, result.stderr

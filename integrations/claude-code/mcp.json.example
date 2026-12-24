@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "atwintology": {
+      "command": "atwintology-mcp",
+      "args": [
+        "--owner",
+        "alice",
+        "--scope",
+        "agent",
+        "--model",
+        "claude-sonnet",
+        "--write",
+        "--client-id",
+        "claude-code"
+      ],
+      "env": {
+        "ATWINTOLOGY_MCP_TOKEN": "atl_a_REPLACE_WITH_AGENT_TOKEN"
+      }
+    }
+  }
+}

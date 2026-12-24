@@ -83,6 +83,39 @@ def test_architecture_does_not_overclaim_removed_features():
     assert "two width increments, two height increments" not in text
 
 
+def test_client_mcp_configs_are_valid_and_use_the_write_mode():
+    import json
+
+    paths = [
+        "integrations/claude-code/mcp.json.example",
+        "integrations/cursor/mcp.json.example",
+        "integrations/claude-code/settings.json.example",
+    ]
+    for name in paths:
+        json.loads((ROOT / name).read_text(encoding="utf-8"))
+    for name in paths[:2]:
+        config = json.loads((ROOT / name).read_text(encoding="utf-8"))
+        entry = config["mcpServers"]["atwintology"]
+        assert entry["command"] == "atwintology-mcp"
+        assert "--write" in entry["args"]
+        assert "--scope" in entry["args"]
+        assert entry["args"][entry["args"].index("--scope") + 1] == "agent"
+        assert "ATWINTOLOGY_MCP_TOKEN" in entry["env"]
+    cursor_rule = (ROOT / "integrations" / "cursor" / "atwintology.mdc").read_text(
+        encoding="utf-8"
+    )
+    assert "atwin_resume" in cursor_rule
+    assert "atwin_sync" in cursor_rule
+    assert "atwin_handoff" in cursor_rule
+    skill = (ROOT / "src" / "atwintology" / "agent_skill.md").read_text(
+        encoding="utf-8"
+    )
+    assert "MCP write mode" in skill
+    assert "atwin_resume" in skill
+    assert "atwin_handoff" in skill
+    assert "atwin_classify" in skill
+
+
 def test_no_personal_profile_paths_in_shipped_documentation():
     pattern = re.compile(r"C:(?:\\|/)Users(?:\\|/)[^\\/\s]+", re.IGNORECASE)
     paths: list[Path] = []

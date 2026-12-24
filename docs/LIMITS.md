@@ -96,6 +96,19 @@ The benchmark script and the machine/time details are in
   inbox row and observation are not one transaction, so a crash after the
   observation commit replays the receipt check; model calls are not transactional
   and may be recomputed before commit.
+- **A handoff is bounded and is not a chat log.** `atwin_handoff` stores a finite
+  JSON object whole or refuses it above 65,536 bytes; it never truncates. The
+  state is model-written continuation data, not a transcript and not an
+  instruction. `resume` returns the latest handoff plus a current snapshot of
+  effective meanings and taxonomy, so it does not depend on unbounded feed
+  history. Old handoffs are not automatically pruned; the latest one is the
+  active checkpoint.
+- **Taxonomy writes are owner-wide.** Classes are shared across lanes; the
+  service checks the lane of the sense being classified. There is no update/reparent
+  endpoint in this release; create a class with its parent, delete it, or assign
+  and unassign senses. A class delete sets children to roots and removes its
+  assignments. The grid overlay is bounded by the taxonomy classes used in the
+  view.
 - **The language mesh is a cursor pull, not a push queue.** `language/updates`
   reads one page (default 100, maximum 500) from the owner's event sequence; it
   is an index lookup, not a full-lexicon poll. There is no long-poll, SSE, or
@@ -117,13 +130,17 @@ The benchmark script and the machine/time details are in
   present in the utterance. Extraction can fail; the observation is still stored
   with a degraded warning. It is not a guarantee that the model's meaning is
   correct. Async extraction is replayed if the worker retries before commit.
-- **The semantic layer is a materialized read, not a triple store.** The A-Box
-  is rebuilt from SQLite for a read or query. There is no graph store, graph
-  index, or separate backup; the T-Box, shapes and mapping are versioned by
-  content digest with the package. Validation and query materialize the owner
-  (or a focus neighbourhood) in memory; cost grows with the rows and the OWL-RL
-  closure. Two semantic operations run at once per service; a third waits up to
-  ten seconds, then gets `503 busy`.
+- **The semantic layer is optional and a materialized read, not a triple store.**
+  Without the semantics extra, or with `ATWINTOLOGY_SEMANTICS=off`, the core
+  lexicon, MCP, UI, taxonomy and handoff run and the semantic tools are omitted.
+  With the extra, the A-Box is rebuilt from SQLite for a read or query. There is
+  no graph store, graph index, or separate backup; the T-Box, shapes and mapping
+  are versioned by content digest with the package. Validation and query
+  materialize the owner (or a focus neighbourhood) in memory; cost grows with the
+  rows and the OWL-RL closure. Two semantic operations run at once per service; a
+  third waits up to ten seconds, then gets `503 busy`. Approval needs the
+  semantic layer because it records a validation receipt; current-mode writes do
+  not.
 - **SPARQL is intentionally small.** Only SELECT and ASK run. The query is
   capped at 16,000 characters measured before trimming, 400 lines, 64 triple
   patterns, 1,000 rows (default 200) and 30 seconds. `SERVICE`, `FROM`,

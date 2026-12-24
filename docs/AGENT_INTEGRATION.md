@@ -1,10 +1,11 @@
 # Agent integration
 
 ATWINtology is agent-agnostic. There is no required framework, plugin, account,
-or vendor SDK. An agent needs a read path — the read-only MCP server is the
-canonical agent read path — and a write path: a shell that can run
-`atwintology`, or an HTTP client that can call the local API. The instruction
-the agent reads is a single Markdown file.
+or vendor SDK. An agent needs a read path and a write path. The stdio MCP server
+is the canonical path for standard clients: it is read-only by default and
+`--write --scope agent --model <model>` exposes agent-lane writes through the
+same service and 409 sync gate. The CLI and loopback HTTP API remain equivalent
+paths. The instruction the agent reads is a single Markdown file.
 
 ## 1. Install the skill
 
@@ -20,7 +21,7 @@ is [skill/SKILL.md](../skill/SKILL.md).
 The skill tells the agent:
 
 - which lane it may write;
-- how to read through the read-only MCP server, the canonical agent read path;
+- how to read and write through the MCP server (read-only by default; `--write` for the bound agent lane);
 - how to capture a turn with the exact words and event time;
 - how to look up a term, a timestamp token, and evidence;
 - when to refine a definition (`--mode update`) versus add a separate sense;
@@ -188,21 +189,24 @@ queue, and its define/act tools re-read and acknowledge the feed after a
 successful write. The adapter adds pre-turn context injection and turn capture;
 it does not add a second write path or bypass the lane check, the credential
 recheck, or the `409` gate. The server remains the enforcement point. Its
-injection prefers an `approved_definition`, labels a current unapproved revision
-as a proposal, and carries the `sense.approved`/`sense.withdrawn` delta events.
+injection uses `effective_definition`/`effective_status`: current mode uses the
+latest revision, while steward mode uses the approved baseline and labels an
+unapproved meaning as a proposal. It carries the approval and taxonomy feed
+events. Standard MCP clients can use the same effective fields through
+`atwin_lookup`, `atwin_search` and `atwin_resume`.
 
 ## 5. Read and translate
 
-The read-only MCP server is the canonical agent read path. When it is attached
-(section 7), use `atwin_lookup`, `atwin_search`, `atwin_suggest`, `atwin_stats`,
-`atwin_validate`, `atwin_describe`, `atwin_validate_ontology` and
-`atwin_sparql` for the reads, grammar check and semantic checks they expose
-instead of ad hoc SQL or free-form HTTP reads. Approved meanings are
-`approved_definition`; a current definition without approval is a proposal, and
-an `approval_stale` sense has a newer unapproved revision. Agents cannot approve
-or withdraw. The CLI and HTTP reads below remain the same read model for
-operators, for translation, export and approval history that the MCP tools do
-not expose, and for host adapters that do not attach MCP.
+The MCP server is the canonical agent read path. When it is attached (section
+7), use `atwin_lookup`, `atwin_search`, `atwin_suggest`, `atwin_stats`,
+`atwin_validate`, `atwin_resume`, `atwin_updates`, `atwin_taxonomy` and the
+optional semantic tools instead of ad hoc SQL or free-form HTTP reads. A sense
+carries `effective_definition` and `effective_status`: current mode (the default)
+uses the latest revision, while steward mode uses the approved baseline and
+labels an unapproved meaning as a proposal. Agents cannot approve or withdraw.
+The CLI and HTTP reads below remain the same read model for operators, for
+translation, export and approval history that the MCP tools do not expose, and
+for host adapters that do not attach MCP.
 
 ```sh
 atwintology look rigorous --owner alex
@@ -240,7 +244,7 @@ recorded as dismissed. The system never silently merges two terms.
     it, and send its `X-Atwin-Agent-Id`. Coordinate a new meaning with a typed
     language act, not a private channel.
 2. Add definitions only where the conversation supports them.
-3. Look up the person's terms through the read-only MCP tools (or the equivalent
+3. Look up the person's terms through the MCP read tools (or the equivalent
    CLI/HTTP read) before translating or answering. Search returns the sense that
    matched, not merely the most-used sense.
 4. Use `--mode update` when the person is sharpening an existing meaning;
@@ -253,50 +257,68 @@ recorded as dismissed. The system never silently merges two terms.
    fixed error label. Transient queue failures retry with backoff; a terminal
    queue error is visible at its receipt.
 
-## 7. Read-only MCP attachment — canonical agent read path
+## 7. MCP attachment — read and write
 
-An MCP client can read the same lexicon and language grammar over stdio without
-opening a write path. This is the canonical agent read path; the HTTP API, the
-CLI, and the DSH host adapter remain the write and enforcement path.
+An MCP client can read and, when explicitly enabled, write the same lexicon over
+stdio. No loopback HTTP server is needed. The server is read-only by default;
+`--write --scope agent --model <model> --client-id <client>` exposes the bound
+agent lane's write tools.
 
 ```sh
-uv sync --extra mcp
-uv run --extra mcp atwintology-mcp --owner alex
+uv sync --extra mcp --extra semantics
+uv run --extra mcp --extra semantics atwintology-mcp --owner alex \
+  --scope agent --model atlas-4b --write --client-id my-client
 ```
 
-The server is bound to one owner and default lane. It exposes `atwin_lookup`,
-`atwin_search`, `atwin_suggest`, `atwin_stats`, `atwin_validate`,
-`atwin_describe`, `atwin_validate_ontology` and `atwin_sparql`. The grammar tool
-is a read-only check for a language-mesh act: it runs the same act kind,
-term/sense, addressed-owner, actor-lane, and sync-cursor validation as the HTTP
-act, but it emits no event or act and does not create an agent lane. The
-semantic tools read the owner's materialized graph: describe, SHACL/OWL report and
-bounded SELECT/ASK, with no write path and no approval tool. There are no MCP
-tools for ingest, define, record, act, approve or withdraw. A valid result is
-advisory; the host still writes through the HTTP API or the DSH Cordis adapter,
-which rechecks the cursor inside its transaction.
+Read tools: `atwin_lookup`, `atwin_search`, `atwin_suggest`, `atwin_stats`,
+`atwin_validate`, `atwin_resume`, `atwin_updates`, `atwin_taxonomy`, and the
+optional `atwin_describe`, `atwin_validate_ontology`, `atwin_sparql`. Write tools
+with `--write`: `atwin_sync`, `atwin_define`, `atwin_ingest`, `atwin_act`,
+`atwin_handoff`, `atwin_classify`, `atwin_unclassify`.
+
+The grammar tool is a read-only check for a language-mesh act: it runs the same
+act kind, term/sense, addressed-owner, actor-lane and sync-cursor validation as
+the HTTP act, but emits no event or act and does not create an agent lane. The
+semantic tools read the owner's materialized graph. There is no approval tool;
+approval stays a human action.
+
+A write tool calls the same sync gate as HTTP. Start a fresh context with
+`atwin_resume`, call `atwin_sync` before writing, and on a 409
+`language_sync_required` call `atwin_sync` and retry once. `atwin_handoff` stores
+the complete continuation state for the next agent; it is stored whole or
+refused above 65,536 bytes, never truncated. The state and the shared meanings
+are what make the handoff independent of one process's memory.
 
 The MCP process authenticates `ATWINTOLOGY_MCP_TOKEN` on every call and refuses
 to fall back to `ATWINTOLOGY_TOKEN` (the HTTP master). Use an agent credential
-when the lane matters; the credential's owner and model are the principal, not
-the tool arguments. The token belongs in the environment, not `args`. Even a
+when the lane matters; the credential's owner, kind and model are the principal,
+not the tool arguments. The token belongs in the environment, not `args`. Even a
 master token is bound to the process's startup owner, but the process still has
 the local account's file access; it is not an OS sandbox. A malicious host can
 invoke any exposed tool, so the per-call principal and lane check is the
 control, and the owner binding does not confine a process that already has the
 account.
 
-The tools are model-controlled and cannot force recall or act. They are
-compatibility, not enforcement. Full detail, the tool table, and the trust
-boundary summary are in [MCP.md](MCP.md).
+The tools are model-controlled and cannot force recall or act. They are a native
+client path and the service enforces the write rules; they are not a transcript
+capture or an execution sandbox.
+
+Client configs, rules and a SessionStart hook example are in
+[integrations/claude-code](../integrations/claude-code/README.md),
+[integrations/cursor](../integrations/cursor/README.md) and
+[integrations/generic-mcp](../integrations/generic-mcp/README.md). A Claude Code
+hook can run `atwintology resume --owner alex --scope collated --context` for
+pre-turn injection. The full tool table, effective-meaning rules and trust
+boundary are in [MCP.md](MCP.md).
 
 ## Boundaries
 
-- The MCP server is read-only. It has no ingest, define, record, act, approve or
-  withdraw tools; `atwin_validate` checks language-mesh grammar, and the
-  semantic tools describe, validate and query one owner's graph. Every write,
-  including the DSH adapter's define/act tools, goes through the HTTP API or CLI
-  and its per-call lane and sync enforcement.
+- The MCP server is read-only unless started with `--write --scope agent
+  --model <model>`. In write mode the agent-lane tools call the same sync gate
+  and lane checks as HTTP. There is no approval or withdraw tool; `atwin_validate`
+  checks language-mesh grammar, and the semantic tools describe, validate and
+  query one owner's graph. Every write, including the DSH adapter's define/act
+  tools, passes the same per-call lane and sync enforcement.
 - The MCP owner binding is not an OS sandbox; a host with the local account can
   still read the store and the process environment.
 - The language mesh is a shared update record, not authentication of a model.

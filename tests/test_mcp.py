@@ -91,7 +91,7 @@ def test_semantic_tools_are_read_only_and_owner_scoped(runtime):
         tools.sparql("SELECT * WHERE { ?s atw:supersedes+ ?o }")
 
 
-def test_server_exposes_eight_read_only_tools_with_owner_and_lane_instructions(runtime):
+def test_server_exposes_read_only_tools_with_owner_and_lane_instructions(runtime):
     server = build_server(McpSession(runtime=runtime, owner="alice", scope="collated"))
     result = asyncio.run(server.list_tools())
     by_name = {tool.name: tool for tool in result}
@@ -101,6 +101,9 @@ def test_server_exposes_eight_read_only_tools_with_owner_and_lane_instructions(r
         "atwin_suggest",
         "atwin_stats",
         "atwin_validate",
+        "atwin_resume",
+        "atwin_updates",
+        "atwin_taxonomy",
         "atwin_describe",
         "atwin_validate_ontology",
         "atwin_sparql",
@@ -115,10 +118,14 @@ def test_server_exposes_eight_read_only_tools_with_owner_and_lane_instructions(r
     assert "collated" in instructions
     assert set(by_name).isdisjoint(
         {
+            "atwin_sync",
             "atwin_ingest",
             "atwin_define",
             "atwin_record",
             "atwin_act",
+            "atwin_handoff",
+            "atwin_classify",
+            "atwin_unclassify",
             "atwin_token",
             "atwin_credential",
         }

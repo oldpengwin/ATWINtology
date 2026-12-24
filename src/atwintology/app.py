@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from .config import Config, load_config
 from .lexicon import LexiconService
 from .retrieval import RetrievalService
-from .semantics import SemanticService
+from .semantics_gate import load_semantics
+from .taxonomy import TaxonomyService
 from .translate import TranslationService
 
 
@@ -17,7 +19,8 @@ class Runtime:
     service: LexiconService
     retrieval: RetrievalService
     translation: TranslationService
-    semantics: SemanticService
+    semantics: Any
+    taxonomy: Any
 
     def close(self) -> None:
         self.service.db.close()
@@ -27,6 +30,7 @@ def build_runtime(config: Config | None = None) -> Runtime:
     resolved = config or load_config()
     service = LexiconService(resolved)
     retrieval = RetrievalService(service)
+    taxonomy = TaxonomyService(service, retrieval)
     translation = TranslationService(service, retrieval)
-    semantics = SemanticService(resolved, service.db)
-    return Runtime(resolved, service, retrieval, translation, semantics)
+    semantics = load_semantics(resolved, service.db)
+    return Runtime(resolved, service, retrieval, translation, semantics, taxonomy)

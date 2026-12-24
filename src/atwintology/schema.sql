@@ -1,4 +1,4 @@
--- ATWINtology local store, schema version 5.
+-- ATWINtology local store, schema version 6.
 -- All timestamps are UTC epoch milliseconds unless a column is explicitly a
 -- compact YYYYMMDDHHMM minute string.
 
@@ -224,6 +224,36 @@ CREATE TABLE sense_relations (
     UNIQUE (a_sense_id, b_sense_id, kind)
 );
 
+-- A shared hierarchy of meanings. Classes are owner-scoped; a sense can be a
+-- member of more than one class, so the grid can show both the hierarchy path
+-- and the shared-class ropes between words.
+CREATE TABLE taxonomy_classes (
+    id INTEGER PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    norm TEXT NOT NULL,
+    parent_id INTEGER REFERENCES taxonomy_classes(id) ON DELETE SET NULL,
+    description TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (owner_id, norm)
+);
+
+CREATE INDEX idx_taxonomy_classes_owner
+    ON taxonomy_classes (owner_id, id);
+
+CREATE TABLE sense_classes (
+    sense_id INTEGER NOT NULL REFERENCES senses(id) ON DELETE CASCADE,
+    class_id INTEGER NOT NULL REFERENCES taxonomy_classes(id) ON DELETE CASCADE,
+    source TEXT,
+    confidence REAL NOT NULL DEFAULT 1.0 CHECK (confidence BETWEEN 0 AND 1),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (sense_id, class_id)
+) WITHOUT ROWID;
+
+CREATE INDEX idx_sense_classes_class
+    ON sense_classes (class_id);
+
 CREATE TABLE embedding_cache (
     provider TEXT NOT NULL,
     model TEXT NOT NULL,
@@ -353,6 +383,28 @@ CREATE INDEX idx_approvals_sense
 
 CREATE INDEX idx_approvals_owner
     ON sense_approvals (owner_id, created_at DESC);
+
+-- A continuation checkpoint for an agent handoff. The state is stored whole or
+-- refused; it is never silently truncated. The language cursor names the feed
+-- position the leaving agent observed, so the next agent can read the delta.
+CREATE TABLE handoffs (
+    id INTEGER PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    lexicon_id TEXT NOT NULL REFERENCES lexicons(id) ON DELETE CASCADE,
+    credential_id TEXT,
+    client_id TEXT,
+    actor_kind TEXT,
+    actor_model TEXT,
+    state TEXT NOT NULL,
+    state_digest TEXT NOT NULL,
+    state_bytes INTEGER NOT NULL,
+    cursor_seq INTEGER NOT NULL,
+    note TEXT,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_handoffs_owner
+    ON handoffs (owner_id, id DESC);
 
 -- The mapping view: one sense row with the term and lane it belongs to. The
 -- mapping to RDF must resolve a sense to its term's lane in one hop; the view

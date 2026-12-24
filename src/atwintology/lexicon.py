@@ -25,7 +25,9 @@ from .errors import (
     LeaseLost,
     ModelOutputError,
     NotFoundError,
+    PayloadTooLarge,
     ProviderUnavailable,
+    SemanticUnavailable,
     StorageBusy,
     StorageError,
     ValidationError,
@@ -50,6 +52,7 @@ OBSERVATION_SOURCES = frozenset(
     {"chat", "code", "doc", "manual", "import", "api", "other", "demo"}
 )
 EXTERNAL_DEFINITION_SOURCES = frozenset({"manual", "agent", "import"})
+MAX_HANDOFF_STATE_BYTES = 65_536
 
 
 def _check_definition_source(principal: "Principal | None", source: str) -> None:
@@ -1287,6 +1290,165 @@ class LexiconService:
                 "request_key": result.get("request_key"),
             },
             "existing_act": None,
+        }
+
+    def create_handoff(
+        self,
+        *,
+        owner: Any,
+        state: Any,
+        principal: Principal | None = None,
+        client_id: Any = None,
+        note: Any = None,
+    ) -> dict[str, Any]:
+        """Store a complete continuation checkpoint for the next agent."""
+        owner_id = _validate_owner(owner)
+        if principal is not None and not principal.is_master and principal.owner_id != owner_id:
+            raise ForbiddenError("This credential belongs to another owner")
+        if not isinstance(state, dict):
+            raise ValidationError("handoff state must be a JSON object")
+        note_value = (
+            _text_field(note, "note", "", max_chars=500) if note is not None else None
+        )
+        try:
+            encoded = json.dumps(
+                state,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValidationError(
+                "handoff state must be finite JSON"
+            ) from exc
+        raw = encoded.encode("utf-8")
+        if len(raw) > MAX_HANDOFF_STATE_BYTES:
+            raise PayloadTooLarge(
+                "handoff state is too large",
+                hint=(
+                    f"Keep the checkpoint at or below {MAX_HANDOFF_STATE_BYTES} bytes; "
+                    "the server stores it whole or refuses it."
+                ),
+            )
+        digest = hashlib.sha256(raw).hexdigest()
+        actor = self._language_actor(principal)
+        self.require_agent_sync(
+            owner=owner_id, principal=principal, client_id=client_id
+        )
+        now = self._clock()
+        with self.db.transaction():
+            conn = self.db.connection()
+            _ensure_credential_active(conn, principal)
+            self._ensure_owner(conn, owner_id, None)
+            if actor["kind"] == "agent":
+                lexicon_id = self._ensure_lexicon(
+                    conn, owner_id, "agent", actor["model"]
+                )
+            else:
+                lexicon_id = self._ensure_lexicon(conn, owner_id, "human", None)
+            cursor = conn.execute(
+                "INSERT INTO handoffs "
+                "(owner_id, lexicon_id, credential_id, client_id, actor_kind, "
+                "actor_model, state, state_digest, state_bytes, cursor_seq, note, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    owner_id,
+                    lexicon_id,
+                    actor["credential_id"],
+                    self._language_client(principal, client_id),
+                    actor["kind"],
+                    actor["model"],
+                    encoded,
+                    digest,
+                    len(raw),
+                    self._language_latest(conn, owner_id),
+                    note_value,
+                    now,
+                ),
+            )
+            handoff_id = _last_row_id(cursor)
+            event_seq = self._emit_language_event(
+                conn,
+                lexicon_id,
+                "handoff.created",
+                payload={
+                    "handoff_id": handoff_id,
+                    "state_digest": digest,
+                    "state_bytes": len(raw),
+                    "note": note_value,
+                },
+                now=now,
+                actor_kind=actor["kind"],
+                actor_model=actor["model"],
+                actor_credential_id=actor["credential_id"],
+            )
+            conn.execute(
+                "UPDATE handoffs SET cursor_seq = ? WHERE id = ?",
+                (event_seq, handoff_id),
+            )
+            self.db.bump_epoch()
+        return {
+            "owner_id": owner_id,
+            "handoff_id": handoff_id,
+            "state_digest": digest,
+            "state_bytes": len(raw),
+            "cursor_seq": event_seq,
+            "client_id": self._language_client(principal, client_id),
+            "created_at": now,
+        }
+
+    def latest_handoff(
+        self, *, owner: Any, principal: Principal | None = None
+    ) -> dict[str, Any] | None:
+        owner_id = _validate_owner(owner)
+        if principal is not None and not principal.is_master and principal.owner_id != owner_id:
+            raise ForbiddenError("This credential belongs to another owner")
+        row = self.db.connection().execute(
+            "SELECT id, owner_id, lexicon_id, credential_id, client_id, actor_kind, "
+            "actor_model, state, state_digest, state_bytes, cursor_seq, note, created_at "
+            "FROM handoffs WHERE owner_id = ? ORDER BY id DESC LIMIT 1",
+            (owner_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        raw = str(row["state"])
+        raw_bytes = raw.encode("utf-8")
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        if (
+            digest != str(row["state_digest"])
+            or len(raw_bytes) != int(row["state_bytes"])
+        ):
+            raise StorageError(
+                "A stored handoff failed its integrity check",
+                hint="Restore from a verified backup and run doctor.",
+            )
+        try:
+            state = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise StorageError(
+                "A stored handoff is not valid JSON",
+                hint="Restore from a verified backup and run doctor.",
+            ) from exc
+        if not isinstance(state, dict):
+            raise StorageError(
+                "A stored handoff is not a JSON object",
+                hint="Restore from a verified backup and run doctor.",
+            )
+        return {
+            "handoff_id": int(row["id"]),
+            "owner_id": str(row["owner_id"]),
+            "lexicon_id": str(row["lexicon_id"]),
+            "credential_id": row["credential_id"],
+            "client_id": row["client_id"],
+            "actor_kind": row["actor_kind"],
+            "actor_model": row["actor_model"],
+            "state": state,
+            "state_digest": str(row["state_digest"]),
+            "state_bytes": int(row["state_bytes"]),
+            "cursor_seq": int(row["cursor_seq"]),
+            "note": row["note"],
+            "created_at": int(row["created_at"]),
         }
 
     def _language_actor(self, principal: Principal | None) -> dict[str, Any]:
@@ -3585,7 +3747,20 @@ class LexiconService:
     def _validate_focus_sense(
         self, conn: sqlite3.Connection, owner_id: str, sense_id: int
     ) -> dict[str, Any]:
-        from .semantics import validate_conn
+        from .semantics_gate import SEMANTIC_INSTALL
+
+        if self.config.semantics == "off":
+            raise SemanticUnavailable(
+                "Approval requires the semantic layer",
+                hint=f"Enable ATWINTOLOGY_SEMANTICS and install {SEMANTIC_INSTALL}.",
+            )
+        try:
+            from .semantics import validate_conn
+        except ImportError as exc:
+            raise SemanticUnavailable(
+                "Approval requires the semantic extra",
+                hint=f"Install it with {SEMANTIC_INSTALL}.",
+            ) from exc
 
         return validate_conn(
             conn,

@@ -6,11 +6,13 @@ ATWINtology has two layers, and the difference matters:
   senses, revisions, relations, approvals and language feed. Writes are
   transactional, the hot lookup path reads SQLite directly, and nothing is
   duplicated into another database.
-- **The semantic layer** is the written account of what those records mean: an
-  RDF T-Box with RDFS kinds and OWL rules, SHACL checks over the data,
+- **The semantic layer** is the optional written account of what those records
+  mean: an RDF T-Box with RDFS kinds and OWL rules, SHACL checks over the data,
   and an R2RML mapping from the tables back to the classes. It is materialized
   on demand, validated closed-world, and can be queried with SPARQL and exported
-  as open-standard RDF.
+  as open-standard RDF. The lexicon, UI, MCP server, sync gate, taxonomy and
+  handoff work without the semantic extra; `ATWINTOLOGY_SEMANTICS=off` or a
+  missing extra leaves the layer disabled and reports that state explicitly.
 
 The semantic layer is a written contract, not a hidden model: explicit Turtle,
 RDFLib, OWL-RL, pyshacl and R2RML, with SQLite as the store of record. The rest
@@ -46,18 +48,18 @@ mapping is in [`mappings.ttl`](../src/atwintology/ontology/mappings.ttl).
 
 ## The T-Box
 
-`atwintology.ttl` declares fourteen classes:
+`atwintology.ttl` declares fifteen classes:
 
 `Owner`, `Lexicon`, `HumanLexicon`, `AgentLexicon`, `Term`, `Surface`, `Sense`,
 `Definition`, `Observation`, `Occurrence`, `Clarification`, `Relation`,
-`Approval`, `LanguageAct`.
+`Approval`, `LanguageAct`, `TaxonomyClass`.
 
 The important axioms:
 
 - `Owner`, `Lexicon`, `Term`, `Surface`, `Sense`, `Definition`, `Observation`,
-  `Occurrence`, `Clarification`, `Relation`, `Approval` and `LanguageAct` are
-  mutually disjoint in one `owl:AllDisjointClasses`. A row that is two of them
-  is reported as an OWL contradiction; it is not repaired.
+  `Occurrence`, `Clarification`, `Relation`, `Approval`, `LanguageAct` and
+  `TaxonomyClass` are mutually disjoint in one `owl:AllDisjointClasses`. A row
+  that is two of them is reported as an OWL contradiction; it is not repaired.
 - `HumanLexicon` and `AgentLexicon` are subclasses of `Lexicon`, disjoint from
   each other, and each is `owl:equivalentClass` a restriction on `atw:kind`
   (`owl:hasValue "human"` and `owl:hasValue "agent"`). OWL-RL therefore derives
@@ -186,10 +188,15 @@ The validation result is the conjunction of:
 they are information about functional properties, not evidence that two
 resources are the same. Two resources are never merged by them.
 
-## Approval: the human steward
+## Approval: optional baseline, or steward mode
 
-The lexicon already kept every revision; this release makes the *governed*
-revision explicit. The model is:
+The lexicon keeps every revision, the current pointer and the approved pointer.
+The default governance mode is `current`: the current revision is effective
+immediately, so a headless agent is not stuck in proposal limbo, and approval is
+an optional pinned baseline. `ATWINTOLOGY_GOVERNANCE=steward` makes the approved
+revision effective when one exists; an unapproved meaning is then a `proposal`.
+Read payloads expose `effective_definition`, `effective_status` and
+`effective_revision_id` for both modes. The model is:
 
 - `sense_revisions` is an immutable history. A revision has a source
   (`manual`, `agent`, `import`, `llm`, or `surface` for the provisional carrier)
@@ -201,10 +208,10 @@ revision explicit. The model is:
   record the decision, and `sense_approvals` is the append-only log of every
   approval and withdrawal.
 - A definition write — manual, imported, model-extracted or agent-authored —
-  records provenance and remains a proposal. The write path does not run the
-  reasoner. A human explicitly approves one revision; that approval is the
-  decision with a receipt. This is the steward boundary: the person reviews and
-  approves, and an agent's proposal never approves itself.
+  records provenance. In current mode it is effective immediately; in steward
+  mode it remains a proposal until a human explicitly approves one revision. The
+  write path does not run the reasoner. An approval records the validation
+  receipt, and an agent's proposal never approves itself.
 - An explicit `approve` names a sense and either the current revision or an
   older revision. Approving an older revision is the rollback path: it
   moves the governed pointer without pretending the later revision never
@@ -227,13 +234,28 @@ revision explicit. The model is:
   human lane). The owner-wide feed carries the steward's decision to agents. The
   event is not a private side channel.
 
-The word "approved" is what the adapter shows and what the API returns under
-`approved_definition`. The current definition is still returned separately, so
-an approved meaning and a newer unapproved revision can both be seen.
+`approved_definition` is the approved baseline, and `definition` is the current
+revision. The API and adapter also return `effective_definition` and
+`effective_status`: current mode uses the current revision, while steward mode
+uses the approved baseline and labels a newer current revision `proposal` when
+nothing is approved. Both values are visible, so the mode is never implicit.
+
+## Taxonomy in the graph
+
+The owner taxonomy is lightweight SQL (`taxonomy_classes`, `sense_classes`). When
+the optional semantic layer is installed, each class is an `atw:TaxonomyClass`
+with `skos:prefLabel`, `skos:notation`, `skos:broader`/`skos:narrower` (its
+parent), and `skos:definition` for a description. A sense joins a class with
+`atw:inClass`; the inverse `atw:classOf` is materialized too. The graph is
+read-time; the class rows remain in SQLite. A word can belong to several classes,
+and the grid draws the same hierarchy as ropes and dashed parent links. This
+layer is optional like the rest of the semantic feature; the taxonomy UI and
+`/taxonomy` endpoints work without it.
 
 ## Serve: SPARQL, export and MCP
 
-The semantic surface is read-only and owner-scoped:
+The semantic tools are read-only and owner-scoped. The MCP write path uses the
+same service and 409 sync gate; the semantic tools themselves never write:
 
 - `GET /api/v1/ontology?owner=...` describes the classes, properties, reused
   vocabularies, SHACL rules, mapping file and digests.
@@ -346,6 +368,11 @@ These are the differences a reader should know:
     the semantic plate, and it still updates from the same writes. A vector
     similarity is a retrieval signal, not an approved meaning. The approved
     pointer and the SHACL/OWL report are the governance record.
+11. **The taxonomy is materialized directly.** `atw:TaxonomyClass`,
+    `skos:broader` and `atw:inClass` are added from the taxonomy tables by the
+    graph builder rather than through the R2RML mapping table. The taxonomy is
+    also available without the semantic extra through the SQL API and the grid
+    overlay; the RDF form is a read-time projection of the same rows.
 
 The deviations are constraints of the local single-owner product, not silent
 substitutions. Where the product could use the real mechanism, it does: RDF,
@@ -383,7 +410,7 @@ python -m pytest -q tests/test_semantics.py tests/test_approval.py tests/test_se
 Run the whole suite with:
 
 ```sh
-uv run --extra mcp --extra dev pytest -q
+uv run --extra mcp --extra semantics --extra dev pytest -q
 ```
 
 Semantic timings are reported with their hardware, store size and scope in the
@@ -406,10 +433,11 @@ The define result carries the new sense id and no approval. The approve command
 names the sense and returns the approval receipt with the revision id and
 approval id. The validate result carries the SHACL/OWL report and a graph
 digest. The query result carries the materialized rows, the number of inferred
-triples and the same T-Box digest. On a store with two lanes, neither the
-agent's revision nor the human's own manual definition is approved until a
-person runs `atwintology approve --owner alex --sense-id N`. The approval
-history is `atwintology approvals --owner alex --json`.
+triples and the same T-Box digest. On a store with two lanes, current mode uses each lane's latest revision
+immediately; in steward mode neither the agent's revision nor the human's own
+manual definition is effective until a person runs
+`atwintology approve --owner alex --sense-id N`. The approval history is
+`atwintology approvals --owner alex --json`.
 
 The same facts are visible in the browser's Semantics and word-ledger views: the
 T-Box classes and mapping, the SHACL/OWL check (run on demand), the approved

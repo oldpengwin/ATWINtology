@@ -36,6 +36,10 @@ def test_initialize_is_idempotent_and_creates_expected_tables(tmp_path):
         "language_events",
         "language_acts",
         "agent_cursors",
+        "sense_approvals",
+        "handoffs",
+        "taxonomy_classes",
+        "sense_classes",
     }.issubset(tables)
     assert connection.execute("SELECT COUNT(*) FROM meta").fetchone()[0] >= 1
 

@@ -87,11 +87,13 @@ stop a process from running a command needs an execution boundary elsewhere.
 
 ### MCP trust boundary
 
-The read-only stdio MCP server is an agent attachment, not an enforcement
-boundary. The MCP process runs as the local account; a malicious agent host can
-invoke any exposed tool. Therefore the server must re-check principal/lane
-binding per call, expose no writes, never accept an owner override, never fall
-back to the HTTP master token, and its owner binding is not an OS sandbox.
+The stdio MCP server is an agent attachment, not an enforcement boundary. It is
+read-only by default; `--write --scope agent --model <model>` explicitly exposes
+the bound agent lane's write tools. The MCP process runs as the local account; a
+malicious agent host can invoke any exposed tool. Therefore the server must
+re-check principal/lane binding per call, require the same sync cursor for
+writes, never accept an owner override, never fall back to the HTTP master token,
+and its owner binding is not an OS sandbox.
 
 What the server enforces:
 
@@ -101,13 +103,17 @@ What the server enforces:
   are validated by the shared view resolver and cannot leave the bound owner or
   the credential's lane. No tool has an `owner` parameter, so a model cannot
   override the startup owner.
-- **No writes.** There are no ingest, define, record, act, approve, or withdraw
-  tools. `atwin_validate` runs the language-mesh act grammar in a no-write mode:
-  it emits no event or act, creates no agent lane, and reserves no id, request
-  key, or cursor. `atwin_describe`, `atwin_validate_ontology` and `atwin_sparql`
-  are read-only; the SPARQL worker uses a read-only SQLite connection and
-  refuses SPARQL Update, `SERVICE`, `FROM`, `REGEX`, `REPLACE` and unbounded
-  paths. A valid result is advisory; the HTTP write path rechecks inside its
+- **Writes are opt-in.** Without `--write`, the read-only server has no ingest,
+  define, record, act, handoff, classify, approve or withdraw tools. With
+  `--write`, the write tools call the same `require_agent_sync` gate and lane
+  checks as HTTP; the process must be started with `--scope agent` and a model
+  the credential may write. Approval and withdrawal are never MCP tools.
+  `atwin_validate` runs the language-mesh act grammar in a no-write mode: it
+  emits no event or act, creates no agent lane, and reserves no id, request key,
+  or cursor. `atwin_describe`, `atwin_validate_ontology` and `atwin_sparql` are
+  read-only and optional; the SPARQL worker uses a read-only SQLite connection
+  and refuses SPARQL Update, `SERVICE`, `FROM`, `REGEX`, `REPLACE` and unbounded
+  paths. A valid result is advisory; the write path rechecks inside its
   transaction.
 - **No master-token fallback.** If `ATWINTOLOGY_TOKEN` is set, the MCP process
   refuses to start without `ATWINTOLOGY_MCP_TOKEN`. It does not silently inherit
@@ -120,10 +126,11 @@ Consequences:
 
 - **Host compromise.** A malicious or compromised host controls which tools are
   called and can read the process environment, so it can exercise the full
-  authority of the token it was given, not only the eight exposed tools. If that
-  token is a master credential, the host can write through HTTP. Give the MCP
-  process a scoped agent credential and revoke it when the host is retired; the
-  MCP's read-only surface is not a containment for the token.
+  authority of the token it was given, not only the exposed tools. In write mode
+  it can use the bound lane's write tools; if that token is a master credential,
+  the host can also write through HTTP. Give the MCP process a scoped agent
+  credential and revoke it when the host is retired; the MCP surface is not a
+  containment for the token.
 - **Token placement.** `ATWINTOLOGY_MCP_TOKEN` belongs in the environment, not
   in process arguments, which are visible to other local processes. An
   environment variable is readable by the host and by other processes on the
@@ -133,10 +140,10 @@ Consequences:
 - **No transcript.** The MCP tools do not receive the conversation and cannot
   force a recall or a write; a tool call is not proof of model intent. The
   server keeps no conversation transcript and offers no approval tool; approval
-  is a human action on the HTTP API, CLI or UI. The host
-  adapter's pre-turn injection, the HTTP `409` language-sync gate, and the
-  per-call lane checks remain the enforcement points. A malicious host can
-  ignore all of them, which is why MCP is compatibility, not enforcement.
+  is a human action on the HTTP API, CLI or UI. The write tools enforce the same
+  `409` sync gate and per-call lane checks as HTTP; a malicious host can still
+  ignore the instructions, which is why MCP is a native client path and not an
+  enforcement of model intent. The service remains the authority.
 
 ## Identity and lanes
 
@@ -250,17 +257,26 @@ the same durability trade-off as the lexicon store, not a power-loss guarantee.
   copied into responses or logs.
 - The static UI is served only from the package's web directory. Path traversal
   is refused; the frontend is not a general static file server.
-- `GET /api/v1/health` is public and reports only name, version, and whether auth
-  is required. It does not return tokens, paths, or model credentials.
+- `GET /api/v1/health` is public and reports name, whether auth is required, the
+  governance mode, and whether the optional semantic layer is available; version
+  is included only when the caller is authenticated. It does not return tokens,
+  paths, or model credentials.
 - **Approval is human-only.** `POST /api/v1/approve` rejects an agent credential,
-  and a credential from another owner is refused. The approval pointer change and
-  the append-only `sense_approvals` row are committed in one transaction only
-  after the focus graph conforms; a failed SHACL/OWL/dangling check rolls back
-  and returns `422 validation_failed` with the report.
-- **The semantic endpoints are read-only and owner-scoped.** Describe, validate,
-  export, mapping and approval history require owner read authority. SPARQL runs
-  in a child process with a read-only SQLite URI, no network, bounded resources
-  and a hard timeout. It cannot write the store or reach another owner.
+  and a credential from another owner is refused. In current mode the approval
+  is an optional pinned baseline; in steward mode it is the effective meaning.
+  The approval pointer change and the append-only `sense_approvals` row are
+  committed in one transaction only after the focus graph conforms; a failed
+  SHACL/OWL/dangling check rolls back and returns `422 validation_failed` with
+  the report. Approval requires the semantic layer; a write in current mode does
+  not.
+- **The semantic endpoints are read-only, optional and owner-scoped.** Describe,
+  validate, export, mapping and approval history require owner read authority.
+  SPARQL runs in a child process with a read-only SQLite URI, no network, bounded
+  resources and a hard timeout. It cannot write the store or reach another owner.
+  With the extra absent or `ATWINTOLOGY_SEMANTICS=off`, `/ontology` reports the
+  disabled state, the ontology validate/export/mapping/SPARQL endpoints and
+  `/approve` return `503`, while `/approvals` history remains available; the core
+  paths do not import RDFLib.
 - **The shipped ontology is trusted package data.** The T-Box, SHACL shapes and
   generated R2RML are files in the installed package; a local account that can
   rewrite them can change what validation means. The describe report exposes the
@@ -270,10 +286,11 @@ the same durability trade-off as the lexicon store, not a power-loss guarantee.
 
 ## MCP attachment
 
-The stdio MCP server (`atwintology.mcp.server`) is a **read-only** adapter over
-the same `LexiconService`, `RetrievalService` and `SemanticService` as the HTTP
-API. It does not add domain rules and has no ingest, define, record, act,
-approve or withdraw tools.
+The stdio MCP server (`atwintology.mcp.server`) is an adapter over the same
+`LexiconService`, `RetrievalService`, `TaxonomyService` and optional
+`SemanticService` as the HTTP API. It adds no domain rules. It is **read-only by
+default**; `--write --scope agent --model <model>` exposes write tools for the
+bound agent lane with the same sync gate as HTTP.
 
 - **Owner binding:** one owner is fixed at startup. No tool accepts an `owner`
   parameter, so a model cannot point the process at another owner's lexicon.
@@ -290,11 +307,17 @@ approve or withdraw tools.
   private no-write mode of `language_act`. It shares the act kind, term/sense,
   reply target, addressed-owner, actor-lane, and sync-gate rules with the HTTP
   act. It emits no event or act, does not create the actor's lane, and does not
-  reserve an id, request key, or cursor. A valid result is advisory; the HTTP
+  reserve an id, request key, or cursor. A valid result is advisory; the write
   path rechecks inside its write transaction and remains the authority.
+- **Write gate:** `atwin_sync` reads and acknowledges the cursor; every write
+  tool calls `require_agent_sync` with the same client id. A stale write returns
+  `language_sync_required`. The lane and model are fixed at startup. Human
+  credentials cannot write an agent lane; agent credentials cannot approve.
 - **Enforcement:** MCP tools are model-controlled and cannot see the transcript.
-  The host adapter's pre-turn injection and the HTTP `409` gate remain the
-  enforcement points. The MCP is compatibility, not enforcement.
+  The host adapter's pre-turn injection and the `409` gate remain the
+  enforcement points; the MCP write mode enforces the same service checks, not a
+  sentence or model intent. The MCP is a native client path, not an execution
+  sandbox.
 - **Local process boundary:** the stdio process has the local account's direct
   SQLite access. The owner binding is not an OS/container sandbox. Do not give a
   master token to an untrusted caller or expose the stdio process's credentials.
@@ -305,10 +328,13 @@ approve or withdraw tools.
 - **Read lanes and statistics:** `atwin_stats` is owner-scoped and returns the
   selected view plus the owner's language-feed status, never global totals.
 
-The tests for this surface are in `tests/test_mcp.py` (tool surface, owner
+The tests for this surface are in `tests/test_mcp.py` (read tool surface, owner
 binding, per-call auth, revocation, read-lane parity, structured grammar issues,
-no-write validation, and HTTP act parity) and `tests/test_mcp_stdio.py` (real
-stdio initialize/list/call handshake). See [MCP.md](MCP.md).
+no-write validation, and HTTP act parity), `tests/test_mcp_write.py` (write
+mode, sync gate, define, ingest, act, classify, handoff and resume),
+`tests/test_optional_semantics.py` (core tools without the extra), and
+`tests/test_mcp_stdio.py` (real stdio initialize/list/call handshake). See
+[MCP.md](MCP.md).
 
 ## Data handling
 

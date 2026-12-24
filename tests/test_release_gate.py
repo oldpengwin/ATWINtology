@@ -57,6 +57,7 @@ def test_required_checks_file_matches_the_branch_policy():
     assert branch == "main"
     contexts = {item["context"] for item in checks}
     assert {"python (3.10)", "python (3.11)", "python (3.12)", "python (3.13)"} <= contexts
+    assert "core" in contexts
     assert "Analyze (python)" in contexts
     assert {item["app_id"] for item in checks} == {15368}
 

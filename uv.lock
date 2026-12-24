@@ -112,15 +112,12 @@ wheels = [
 
 [[package]]
 name = "atwintology"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "owlrl" },
-    { name = "pyshacl" },
-    { name = "rdflib" },
 ]
 
 [package.optional-dependencies]
@@ -139,6 +136,11 @@ mcp = [
     { name = "mcp", version = "2.4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "pydantic" },
 ]
+semantics = [
+    { name = "owlrl" },
+    { name = "pyshacl" },
+    { name = "rdflib" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -147,16 +149,16 @@ requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.5.0" },
     { name = "numpy", specifier = ">=1.24" },
-    { name = "owlrl", specifier = ">=6.0.2,<8" },
+    { name = "owlrl", marker = "extra == 'semantics'", specifier = ">=6.0.2,<8" },
     { name = "pip-audit", marker = "extra == 'dev'", specifier = ">=2.10.1" },
     { name = "pydantic", marker = "extra == 'mcp'", specifier = ">=2.14.4" },
-    { name = "pyshacl", specifier = ">=0.26,<1" },
+    { name = "pyshacl", marker = "extra == 'semantics'", specifier = ">=0.26,<1" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.4" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=7.0.0" },
-    { name = "rdflib", specifier = ">=7.0,<8" },
+    { name = "rdflib", marker = "extra == 'semantics'", specifier = ">=7.0,<8" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.8" },
 ]
-provides-extras = ["dev", "mcp"]
+provides-extras = ["dev", "mcp", "semantics"]
 
 [[package]]
 name = "bandit"

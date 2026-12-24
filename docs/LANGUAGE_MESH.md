@@ -8,15 +8,17 @@ code word or a message that only one peer sees. Call that a **tunnel**: a
 meaning that crosses between agents without entering the shared record. A tunnel
 leaves the person and the other agents out of the update, and it does not scale.
 
-The language mesh makes the shared lexicon the update channel. It has three
+The language mesh makes the shared lexicon the update channel. It has four
 parts:
 
 1. an append-only **language event** for every semantic change in an owner's
-   lanes, plus every typed act between agents;
+   lanes, plus every typed act, handoff and taxonomy change;
 2. a per-agent **cursor** into that event log, with a delta read, an ack, and a
    resync contract;
 3. a **strict sync gate** on agent writes, so an agent cannot keep writing from a
-   private, stale language while the owner's feed has moved on.
+   private, stale language while the owner's feed has moved on;
+4. a **handoff checkpoint** that carries a stopped agent's continuation state to
+   a fresh agent, without a private message.
 
 ## Shapes
 
@@ -33,6 +35,9 @@ sense change, clarification, relation, approval, or act it describes:
 | `clarification.resolved` / `clarification.dismissed` | the person answers |
 | `relation.created` | the answer creates an `equivalent` or `contrast` relation |
 | `act.propose` / `act.challenge` / `act.confirm` / `act.defer` / `act.clarify` | an agent sends a typed act |
+| `handoff.created` | an agent stores a continuation checkpoint |
+| `taxonomy.class.created` / `taxonomy.class.deleted` | an owner class is created or removed |
+| `taxonomy.assigned` / `taxonomy.unassigned` | a sense is assigned to or removed from a class |
 
 Each event carries its owner, lane, event sequence, optional term/sense/revision
 ids, actor kind/model, and a JSON payload with the term, definition, source,
@@ -42,9 +47,11 @@ create an event. This is what keeps the delta small enough for an agent to read
 every turn.
 
 `sense.revised` means the current meaning moved. `sense.approved` means the
-governed revision moved, or was first recorded. A new agent revision after an
+approved baseline moved, or was first recorded. A new agent revision after an
 approval emits `sense.revised` but not `sense.approved`; the approved pointer
-and the current pointer differ, and the sense is `approval_stale`. An agent
+and the current pointer differ, and the sense is `approval_stale`. In current
+mode the current revision is effective immediately and approval is an optional
+pinned baseline; in steward mode the approved revision is effective. An agent
 credential cannot emit `sense.approved`/`sense.withdrawn`. The approval event is
 written on the human lane (the steward's act) with the sense, revision and
 validation digest in the payload (and the target lane when it differs), so the
@@ -70,6 +77,13 @@ another act or a definition revision. The optional note (`text`) is for the
 short reason; the act type and the term/sense are the message.
 
 ## Protocol
+
+The MCP write path uses the same protocol in one tool: `atwin_sync` reads and
+acknowledges the cursor, and `atwin_define`/`atwin_ingest`/`atwin_act`/
+`atwin_handoff`/`atwin_classify`/`atwin_unclassify` call the same sync gate.
+`atwin_resume` returns the latest handoff, the post-handoff delta, the current
+meanings, the taxonomy and open clarifications. The HTTP steps below are
+equivalent and remain the path for clients without MCP.
 
 Use an agent credential and a stable agent id for this process.
 
@@ -134,6 +148,23 @@ and `act`; the feed event carries the same act id. `request_id` or
 its lag, its last-seen time, and whether its credential is revoked. The Bridge
 page shows the same mesh.
 
+## Handoff and resume
+
+A turn that stops is not complete if the next agent needs the previous agent's
+private context. `POST /api/v1/handoff` (MCP `atwin_handoff`) stores a finite JSON
+object whole or refuses it above 65,536 bytes, never truncating it. The object is
+the leaving agent's complete continuation state: task, done, next, open
+questions, and artifact or file paths. The write emits `handoff.created` with the
+handoff id, state digest, byte count and note, and records the feed cursor after
+that event.
+
+`GET /api/v1/resume` (MCP `atwin_resume`, CLI `atwintology resume`) is read-only.
+It returns the latest handoff, the feed delta after its cursor, current effective
+meanings, taxonomy classes, and open clarifications. A fresh process can start
+with this packet and no private handoff message. `resume` never acknowledges the
+cursor; a write still calls `atwin_sync` (or the HTTP update+ack pair) first. The
+`--context` CLI form prints a prompt-ready block for a client SessionStart hook.
+
 ## Scale
 
 The read is a keyset query on `(owner_id, seq)`, not a scan of the lexicon. The
@@ -153,7 +184,9 @@ cursor is below the floor gets `resync_required: true`: its missed events are
 gone, so it must read the current meanings (`terms`, `look`, `search`), treat that
 state as the language, and acknowledge `latest_cursor`. A strict write by that
 agent still fails until it does. The event log is not a message archive; the
-current lexicon remains the source of truth after pruning.
+current lexicon remains the source of truth after pruning. `resume` returns a
+fresh snapshot of the current meanings alongside the handoff and the delta, so a
+fresh process is not dependent on a feed it could not read.
 
 ## Tunnels
 

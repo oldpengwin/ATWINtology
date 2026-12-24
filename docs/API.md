@@ -33,7 +33,9 @@ rejected with `403`, not silently replaced. The master token can cross owner
 boundaries.
 
 `GET /api/v1/health` is the only endpoint that is always public. It reports
-whether auth is required, but never returns a token or a path.
+whether auth is required, the active `governance` mode, whether the optional
+semantic layer is available, and (when authenticated) the version. It never
+returns a token or a path.
 
 ## Views
 
@@ -54,13 +56,33 @@ The semantic endpoints are owner-wide: `/ontology`, `/ontology/validate`,
 `/ontology/export`, `/ontology/mappings`, `/ontology/sparql`, `/approvals` and
 `/approve` take `owner` and do not take `scope` or `model`. They still require a
 principal that may read that owner. Approval has the additional human-only rule
-below.
+below. The semantic layer is optional: with `ATWINTOLOGY_SEMANTICS=off`, or when
+the extra is not installed, `/ontology` returns an `enabled: false` payload with
+the install command and `/ontology/validate`, `/ontology/export`,
+`/ontology/mappings`, `/ontology/sparql` and `/approve` return `503
+semantic_unavailable`. `/approvals` history remains available without the layer;
+`/approve` needs it because it records a validation receipt. The rest of the
+API, MCP, taxonomy and handoff do not require it.
+
+## Governance modes
+
+`ATWINTOLOGY_GOVERNANCE=current` is the default. A newly written revision is
+effective immediately; approval is an optional pinned baseline. Every sense
+payload and every list item carries `effective_definition`, `effective_status`
+(`current`, `approved`, `proposal`, or `provisional`) and `effective_revision_id`
+alongside the raw `definition`, `approved_definition` and approval flags.
+
+`ATWINTOLOGY_GOVERNANCE=steward` makes the approved revision effective when one
+exists, and labels an unapproved meaning `proposal`. `approval_stale` is still
+reported when a newer revision exists. Approval remains a human action; an agent
+credential cannot approve or withdraw. The mode is a server setting, not a
+per-request override.
 
 ## Read endpoints
 
 | Method | Path | Returns |
 | --- | --- | --- |
-| GET | `/health` | name, version, and auth flag |
+| GET | `/health` | name, auth flag, governance mode, semantic availability, and (when authenticated) version |
 | GET | `/me` | the caller's principal and auth state |
 | GET | `/status` | counts, model status, queue counts, the calibration record, and the language-mesh summary; non-master callers get their owner only |
 | GET | `/owners` | owners visible to the caller |
@@ -76,7 +98,9 @@ below.
 | GET | `/credentials?owner=` | credential metadata, never a token; a scoped credential sees only itself |
 | GET | `/language/updates?owner=&since=&client=&limit=` | owner-scoped language-event delta; omit `since` to use the acknowledged cursor |
 | GET | `/language/agents?owner=` | each agent instance's cursor, lag, last-seen time, and revocation state |
-| GET | `/ontology?owner=` | T-Box classes, reused vocabularies, properties, SHACL rules, mapping file and digests |
+| GET | `/resume?owner=&scope=collated&since=&limit=&term_limit=&term_offset=` | latest handoff, feed delta, effective meanings, taxonomy and open clarifications |
+| GET | `/taxonomy?owner=` | owner taxonomy classes with parent links and paths |
+| GET | `/ontology?owner=` | T-Box classes, reused vocabularies, properties, SHACL rules, mapping file and digests (requires the semantic layer) |
 | GET | `/ontology/validate?owner=&occurrences=` | SHACL + OWL-RL report, inferred `owl:sameAs`, contradictions, dangling references and graph digest |
 | GET | `/ontology/export?owner=&format=&occurrences=` | Turtle (`turtle`), N-Triples (`nt`), RDF/XML (`xml`) or JSON-LD (`json-ld`) |
 | GET | `/ontology/mappings?owner=` | the generated R2RML mapping as Turtle |
@@ -155,6 +179,49 @@ observation is still stored, the response says `degraded: true`, and a warning
 is recorded in its metadata. The same is true if the model endpoint fails. An
 unavailable **embedding** backend is a hard failure and nothing is stored.
 
+### `POST /handoff`
+
+Store a complete continuation checkpoint for the next agent:
+
+```json
+{
+  "owner": "alex",
+  "state": {
+    "task": "finish the taxonomy",
+    "done": ["dolphin", "whale"],
+    "next": ["seal"],
+    "open_questions": ["is seal a mammal?"]
+  },
+  "note": "ready for the next agent",
+  "client_id": "my-client"
+}
+```
+
+`state` must be a finite JSON object. It is stored whole or refused with `413`
+above 65,536 bytes; it is never truncated. The response has `handoff_id`,
+`state_digest`, `state_bytes`, `cursor_seq` and `created_at`. A `handoff.created`
+event is written to the language feed. An agent write must have a current sync
+cursor; a human or master write does not. `GET /resume` reads the latest handoff
+and the post-handoff delta.
+
+### Taxonomy endpoints
+
+- `POST /taxonomy/classes` with `owner`, `name`, optional `parent` (id or name)
+  and `description` creates a class.
+- `POST /taxonomy/classes/delete` with `owner`, `class_id` deletes it; children
+  become roots and assignments are removed.
+- `POST /taxonomy/assign` with `owner`, `class` (id or name), optional `term`,
+  `sense_id`, `scope`, `model`, `source` and `confidence` assigns a sense to a
+  class.
+- `POST /taxonomy/unassign` with `owner`, `sense_id` and `class` removes one
+  assignment.
+
+A sense can belong to more than one class. Classes are owner-scoped and shared
+across lanes; a human credential cannot classify an agent-lane sense and an
+agent credential cannot classify another lane. Agent writes require the sync
+cursor and emit a `taxonomy.assigned`/`taxonomy.unassigned` or
+`taxonomy.class.created` event. The taxonomy works without the semantic extra.
+
 ### `POST /define`
 
 ```json
@@ -184,14 +251,15 @@ The UI uses `update` for "save meaning" and offers a separate-sense checkbox.
 no-op in history; a changed confidence, source, model, or note appends a
 revision even when the definition text is the same.
 
-A definition write does not approve itself. Human, agent, model, imported and
-surface definitions are stored with their provenance as proposals. Approval is
+A definition write does not approve itself. In current mode (the default) the
+new revision is effective immediately, and approval is an optional pinned
+baseline; in steward mode an unapproved meaning remains a `proposal`. Approval is
 a separate `POST /approve` that names a sense and an exact revision; the write
 path does not run the reasoner. Existing human definitions migrated from schema
-v4 are the one exception: they were grandfathered with the `migration` steward.
-An agent credential cannot approve, and a failed approval returns `422
-validation_failed` with the report under `error.validation` and no change to the
-pointer or log.
+v4 were grandfathered with the `migration` steward. An agent credential cannot
+approve, and a failed approval returns `422 validation_failed` with the report
+under `error.validation` and no change to the pointer or log. Approval requires
+the semantic layer because it records a validation receipt.
 
 ### `POST /approve`
 
@@ -230,7 +298,9 @@ The full validation report is returned on success. A `withdraw` returns
 `withdrawn: true` and the previous revision id. Approving the same revision twice
 is idempotent and adds no new approval row. Failure of the SHACL/OWL/dangling
 check is `422 validation_failed`, with the report in `error.validation`; no
-approval row or pointer change is committed.
+approval row or pointer change is committed. Approval is available in both
+governance modes; current mode does not require it, and steward mode uses the
+latest approved revision as the effective meaning.
 
 ### `POST /ontology/sparql`
 
@@ -397,6 +467,7 @@ Common codes and HTTP statuses:
 | `query_timeout` | 504 | the SPARQL worker exceeded its 30-second bound |
 | `configuration_error` | 500 | embedding space or configuration is inconsistent |
 | `semantic_error` | 500 | the semantic graph could not be built or queried; run doctor |
+| `semantic_unavailable` | 503 | the optional semantic extra is absent or disabled; install `atwintology[semantics]` and check `ATWINTOLOGY_SEMANTICS` |
 
 Remote model error text is not copied into the API error. The model output is
 validated against the requested JSON shape before it is used.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atwintology"
-version = "0.2.0"
+version = "0.3.0"
 description = "A local, evolving lexicon for people and their agents."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -25,9 +25,6 @@ classifiers = [
 ]
 dependencies = [
     "numpy>=1.24",
-    "owlrl>=6.0.2,<8",
-    "pyshacl>=0.26,<1",
-    "rdflib>=7.0,<8",
 ]
 
 [project.optional-dependencies]
@@ -43,6 +40,11 @@ dev = [
 mcp = [
     "mcp>=2.3.0",
     "pydantic>=2.14.4",
+]
+semantics = [
+    "owlrl>=6.0.2,<8",
+    "pyshacl>=0.26,<1",
+    "rdflib>=7.0,<8",
 ]
 
 [project.urls]

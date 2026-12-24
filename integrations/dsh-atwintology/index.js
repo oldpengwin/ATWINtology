@@ -117,15 +117,15 @@ async function request(settings, path, { method = "GET", token, client, body } =
   }
 }
 
-function approvedDefinitionOf(term) {
-  if (typeof term?.approved_definition === "string" && term.approved_definition.trim()) {
-    return term.approved_definition.trim();
+function effectiveDefinitionOf(term) {
+  if (typeof term?.effective_definition === "string" && term.effective_definition.trim()) {
+    return term.effective_definition.trim();
   }
   const senses = term?.senses;
   if (Array.isArray(senses)) {
-    const sense = senses.find((item) => item?.approved);
-    if (typeof sense?.approved_definition === "string" && sense.approved_definition.trim()) {
-      return sense.approved_definition.trim();
+    const sense = senses.find((item) => item?.effective_definition) ?? senses[0];
+    if (typeof sense?.effective_definition === "string" && sense.effective_definition.trim()) {
+      return sense.effective_definition.trim();
     }
   }
   return "";
@@ -154,6 +154,14 @@ function eventLine(event) {
   const actor = event?.actor ?? [event?.actor_kind, event?.actor_model].filter(Boolean).join(":");
   const kind = event?.kind ?? "change";
   const extra = definition ? ` — ${String(definition).slice(0, 240)}` : "";
+  if (kind === "handoff.created") {
+    return `- handoff created · ${Number(payload.state_bytes || 0)} bytes${actor ? ` · ${actor}` : ""}`;
+  }
+  if (kind.startsWith("taxonomy.")) {
+    const target = payload.term || payload.name || "";
+    const classLabel = payload.class ? ` → ${payload.class}` : "";
+    return `- ${kind}${target ? ` · ${target}` : ""}${classLabel}${actor ? ` · ${actor}` : ""}`;
+  }
   return `- ${kind}${term ? ` · ${term}` : ""}${actor ? ` · ${actor}` : ""}${extra}`;
 }
 
@@ -175,16 +183,17 @@ function buildContext(settings, updates, terms) {
     for (const term of list) {
       const title = term?.term ?? term?.name ?? term?.headword;
       if (!title) continue;
-      const approved = approvedDefinitionOf(term);
+      const effective = effectiveDefinitionOf(term);
       const current = currentDefinitionOf(term);
-      if (approved) {
-        lines.push(`- ${title}: ${approved} (approved)`);
-        if (current && current !== approved) {
-          lines.push(`  current proposal (not approved): ${current}`);
+      const status = term?.effective_status || (term?.approved ? "approved" : "current");
+      if (effective) {
+        lines.push(`- ${title}: ${effective} (${status})`);
+        if (status !== "current" && current && current !== effective) {
+          lines.push(`  current definition: ${current}`);
         }
       } else {
         lines.push(
-          `- ${title}: ${current || "(no current definition)"}${current ? " (proposal; not approved)" : ""}`,
+          `- ${title}: ${current || "(no current definition)"}${current ? ` (${status})` : ""}`,
         );
       }
     }

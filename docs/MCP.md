@@ -1,7 +1,8 @@
-# MCP attachment
+﻿# MCP attachment
 
-ATWINtology ships a **read-only stdio MCP server** for agents that need the
-owner's lexicon and language grammar without taking a write path.
+ATWINtology ships a **stdio MCP server** that standard clients can attach to
+without running a separate ATWINtology HTTP service. It is read-only by default;
+`--write --scope agent --model <model>` exposes the agent-lane write tools.
 
 It is a thin adapter over the same engine as the CLI and HTTP API:
 
@@ -12,74 +13,81 @@ MCP client
 atwintology.mcp.server
     |  authenticate on every call; bind one owner; no domain rules
     v
-LexiconService + RetrievalService
+LexiconService + RetrievalService + TaxonomyService
     |
     v
 SQLite WAL (one local file)
 ```
 
-The server is built on the official MCP Python SDK v2 (`MCPServer`; the
-`FastMCP` class in SDK v1 was renamed). It adds only the optional `mcp` extra:
-the core package still requires only `numpy`.
+The server is built on the MCP Python SDK v2 (`MCPServer`). It needs the optional
+`mcp` extra. The semantic tools are registered only when the optional semantics
+extra is installed and enabled; the core server, handoff and taxonomy work
+without RDFLib, OWL-RL or pyshacl.
 
 ## What it is not
 
-- **Not a write path.** There are no MCP tools for ingest, define, record, or
-  act. The HTTP API and the Cordis host adapter
-  ([AGENT_INTEGRATION.md](AGENT_INTEGRATION.md)) remain the only write paths.
-- **Not enforcement.** MCP tools are model-controlled. They cannot see the
-  transcript, force a recall, or prove a write. The host adapter's pre-turn
-  context injection and the HTTP `409` gate remain the enforcement points.
-- **Not a sentence grammar checker.** This repository has no independent
-  `GrammarChecker`; its grammar is the language-mesh act protocol. The
-  `atwin_validate` tool validates that grammar read-only (see below).
-- **Not a privilege drop.** The stdio process runs with the OS account's
-  access to the local database. The owner binding and token checks govern the
-  MCP surface, not the file permissions. Do not run this server with a master
-  token on behalf of an untrusted process.
+- **Not the enforcement point.** MCP tools are model-controlled. They cannot see
+  the transcript, force a recall, or prove a write. The service still enforces
+  lanes, ownership, credential revocation and the sync cursor inside the call.
+- **Not a sentence grammar checker.** Its grammar is the language-mesh act
+  protocol. `atwin_validate` validates that grammar read-only.
+- **Not a privilege drop.** The stdio process runs with the OS account's access
+  to the local database. The owner binding and token checks govern the MCP
+  surface, not file permissions. Do not run the server with a master token on
+  behalf of an untrusted process.
+- **Not a second store.** MCP, CLI, UI and HTTP all use the same SQLite file.
 
 ## Run it
 
-The core quickstart uses the project environment; the MCP server needs the
-optional extra:
+```sh
+uv sync --extra mcp --extra semantics --extra dev
+atwintology token create --owner alice --kind agent --model claude-sonnet \
+  --label "Claude Code"
+ATWINTOLOGY_MCP_TOKEN=<agent-token> atwintology-mcp --owner alice \
+  --scope agent --model claude-sonnet --write --client-id claude-code
+```
+
+The read-only default is:
 
 ```sh
-uv sync --extra mcp
-uv run --extra mcp atwintology-mcp --owner alice
+ATWINTOLOGY_MCP_TOKEN=<reader-token> atwintology-mcp --owner alice \
+  --scope collated
 ```
 
 The process reads the same `ATWINTOLOGY_HOME` / `ATWINTOLOGY_DB` as the API.
-`--home` selects a different home explicitly. `--scope` defaults to `human`;
-`--model` supplies the default model for `agent` or `collated` views.
+`--home` selects a different home explicitly. `--scope` defaults to `human`.
+`--write` requires `--scope agent` and a stable `--client-id`; the client id is
+part of the sync cursor key. The write tools are not exposed without `--write`.
 
-An MCP client configuration looks like:
+An MCP client configuration with an agent credential:
 
 ```json
 {
   "mcpServers": {
     "atwintology": {
-      "command": "uv",
+      "command": "atwintology-mcp",
       "args": [
-        "--directory",
-        "C:\\Users\\you\\Documents\\ATWINtology",
-        "run",
-        "--extra",
-        "mcp",
-        "atwintology-mcp",
-        "--owner",
-        "alice"
+        "--owner", "alice",
+        "--scope", "agent",
+        "--model", "claude-sonnet",
+        "--write",
+        "--client-id", "claude-code"
       ],
       "env": {
-        "ATWINTOLOGY_MCP_TOKEN": "<master token or scoped agent credential>"
+        "ATWINTOLOGY_MCP_TOKEN": "<agent token for the claude-sonnet lane>"
       }
     }
   }
 }
 ```
 
-`uv --directory` is a global option; `--owner` is required. The token belongs
-in the environment, not in `args` (process arguments are visible to other local
-processes).
+The token belongs in the environment, not in `args` (process arguments are
+visible to other local processes). The auto-generated client configs are in
+[integrations/claude-code](../integrations/claude-code/README.md),
+[integrations/cursor](../integrations/cursor/README.md) and
+[integrations/generic-mcp](../integrations/generic-mcp/README.md). A
+`SessionStart` hook example runs `atwintology resume --context` for pre-turn
+injection. `atwin_resume` remains the native in-session path.
 
 ## Authentication and owner binding
 
@@ -92,57 +100,107 @@ owner's lexicon.
 | `ATWINTOLOGY_TOKEN` unset, `ATWINTOLOGY_MCP_TOKEN` unset | Local open mode. This is the same mode as an unauthenticated loopback API: the bound owner is available to the local process. |
 | `ATWINTOLOGY_TOKEN` set, `ATWINTOLOGY_MCP_TOKEN` unset | Startup fails. The MCP process does not fall back to the HTTP master token. |
 | `ATWINTOLOGY_MCP_TOKEN` set | The token is authenticated on **every** tool call. It may be the master token or a scoped agent/human credential. If the credential belongs to another owner, the call is refused. |
-| Agent credential | Reads are limited by the same owner and lane rules as HTTP. The credential's `owner_id`, `kind`, and `model` are the principal; no tool can claim another actor lane. |
+| Agent credential | The credential's `owner_id`, `kind`, and `model` are the principal; no tool can claim another actor lane. Read tools can read the owner's lanes; write tools write only the credential's agent lane. |
+| Human credential | Read tools work. In write mode, `--scope agent` is required; a human credential cannot write an agent lane and startup refuses. |
+| Master token | Administrative. In write mode it can write an agent lane when `--model` names it; prefer a per-model agent credential for normal clients. |
 
-The MCP re-authenticates per call, matching the HTTP API. Revoking a credential
-makes subsequent MCP calls fail even if the stdio process is still alive. The
-`authenticate` call updates the credential's `last_used_at` (the same best-effort
-bookkeeping the HTTP path performs); that is authentication bookkeeping, not a
-lexicon write.
+Revoking a credential makes subsequent MCP calls fail even if the stdio process
+is still alive. The `authenticate` call updates the credential's `last_used_at`
+as best-effort bookkeeping; that is not a lexicon write.
 
 The lookup, search, suggest and stats tools accept optional `scope` / `model`
 values for the read view. They are validated through the same
 `LexiconService.resolve_view` / owner checks used by `GET /api/v1/terms` and
 `GET /api/v1/term`. The default values are fixed at startup. The semantic tools
-(`atwin_describe`, `atwin_validate_ontology`, `atwin_sparql`) are owner-wide and
-take no lane; they read the same owner's materialized graph as the HTTP semantic
-endpoints.
+are owner-wide and take no lane.
 
-## Tools
+## Read tools
 
-All eight tools are advertised with the MCP `readOnlyHint`, `destructiveHint:
-false`, `idempotentHint: true`, and `openWorldHint: false` annotations.
+All read tools are advertised with `readOnlyHint: true`, `destructiveHint:
+false`, `idempotentHint: true`, and `openWorldHint: false`.
 
 | Tool | Input | Result |
 | --- | --- | --- |
-| `atwin_lookup` | `term`, optional `scope`/`model` | Exact term detail from `RetrievalService.detail`. An absent term returns `found: false` rather than an MCP error. |
-| `atwin_search` | `query`, optional `scope`/`model`, `limit` 1–200, `offset` 0–100,000 | Hybrid ranked search (exact + FTS5 + vector RRF). Each item carries its `score`. Same ranking and page bounds as `GET /api/v1/terms?q=`. |
-| `atwin_suggest` | `query`, optional `scope`/`model`, `limit` 1–20 | A short ranked search, not a prefix-only trie. Exact lookup is folded into the ranking; the evidence shape matches `atwin_search`. |
-| `atwin_stats` | optional `scope`/`model` | The selected view's overview/counts plus the bound owner's language-feed status. Never global or cross-owner totals. |
-| `atwin_validate` | `act`, `term`, optional `sense_id`, `text`, `to`, `reply_to`, `request_key`, `client_id` | A read-only language-mesh grammar check (below). |
-| `atwin_describe` | none | The owner's T-Box classes, reused vocabularies, properties, SHACL rules, mapping file and digests. | |
-| `atwin_validate_ontology` | none | SHACL + OWL-RL report over the owner's materialized graph: `conforms`, results, inferred `owl:sameAs`, contradictions, dangling references and digest. | |
-| `atwin_sparql` | `query`, optional `limit` 1–1,000, optional `infer` | A bounded, read-only SELECT/ASK result with rows, truncation flag, inferred triples, warnings and digest. | |
+| `atwin_lookup` | `term`, optional `scope`/`model` | Exact term detail. An absent term returns `found: false` rather than an MCP error. |
+| `atwin_search` | `query`, optional `scope`/`model`, `limit` 1–200, `offset` 0–100,000 | Hybrid ranked search (exact + FTS5 + vector RRF). Each item carries its score. |
+| `atwin_suggest` | `query`, optional `scope`/`model`, `limit` 1–20 | A short ranked search; not a prefix-only trie. |
+| `atwin_stats` | optional `scope`/`model` | The selected view's counts plus the bound owner's language-feed status. Never global totals. |
+| `atwin_validate` | `act`, `term`, optional `sense_id`, `text`, `to`, `reply_to`, `request_key`, `client_id` | Read-only language-mesh grammar check. |
+| `atwin_resume` | optional `since`, `limit`, `term_limit`, `term_offset`, `scope`, `model` | Latest handoff, feed delta after it, effective meanings, taxonomy and open clarifications. |
+| `atwin_updates` | optional `since`, `limit` | Language feed delta without acknowledging it. |
+| `atwin_taxonomy` | none | Owner taxonomy classes with parent links and paths. |
+| `atwin_describe` | none | T-Box classes, reused vocabularies, properties, SHACL rules, mapping and digests (semantics extra). |
+| `atwin_validate_ontology` | none | SHACL + OWL-RL report with inferred sameAs, contradictions, dangling references and digest (semantics extra). |
+| `atwin_sparql` | `query`, optional `limit` 1–1,000, optional `infer` | Bounded read-only SELECT/ASK result (semantics extra). |
 
-### `atwin_describe`, `atwin_validate_ontology` and `atwin_sparql`
+`atwin_resume` is the fresh-context entry point. If a handoff exists, its cursor
+is the default start, so the caller sees the delta the leaving agent had not
+consumed. The response includes the handoff state whole, effective meanings
+(`effective_definition`, `effective_status`), taxonomy classes and open
+clarifications. `scope` defaults to `collated` for resume.
 
-These expose the semantic layer described in [ONTOLOGY.md](ONTOLOGY.md). They do
-not write, and they are bound to the session owner. `atwin_validate_ontology`
-runs SHACL and OWL-RL over the materialized graph and returns the same report as
-`GET /api/v1/ontology/validate`; OWL `owl:sameAs` inferences are warnings, not
-merges. `atwin_sparql` accepts only SELECT or ASK and refuses SPARQL Update,
-`SERVICE`, `FROM`, `REGEX`, `REPLACE` and unbounded property paths. It runs the
-same separate read-only worker as the HTTP endpoint, with the 30-second,
-1,000-row, 16,000-character, 400-line and 64-pattern bounds. `limit` defaults to
-200; `infer` defaults to true. A query that hits the row limit returns the rows
-with `truncated: true`.
+## Write tools
 
-An agent credential can call these tools for its own owner and is refused for
-another owner. Because they are owner-wide, they see the same owner's human and
-agent lanes that a collated read sees. The human-only approval action is not an
-MCP tool; approvals and withdrawals remain on the HTTP API, CLI and UI.
+Write tools are exposed only when the server is started with `--write`. They are
+advertised with `readOnlyHint: false`. `atwin_sync` is idempotent (it advances to
+the same cursor); the mutating tools are not idempotent at the tool level.
 
-### `atwin_validate`: read-only language grammar
+| Tool | Input | Result |
+| --- | --- | --- |
+| `atwin_sync` | optional `since`, `limit` | Reads the feed and acknowledges the returned cursor for this client. Returns `acked_cursor`. |
+| `atwin_define` | `term`, `definition`, optional `mode`, `sense_id`, `source`, `confidence`, `note` | Writes a definition to the bound lane. |
+| `atwin_ingest` | `text`, optional `author_name`, `role`, `source`, `conversation_id`, `observed_at`, `definitions`, `extract`, `metadata` | Stores one observation in the bound lane. |
+| `atwin_act` | `act`, `term`, optional `sense_id`, `text`, `to`, `reply_to`, `request_key` | Emits a typed language-mesh act. |
+| `atwin_handoff` | `state` (object), optional `note` | Stores the complete continuation checkpoint and emits a handoff event. |
+| `atwin_classify` | `class_ref`, optional `term`, `sense_id`, `confidence` | Assigns a sense to an owner taxonomy class. |
+| `atwin_unclassify` | `sense_id`, `class_ref` | Removes one sense classification. |
+
+Every write tool calls the same `require_agent_sync` gate as the HTTP path. A
+stale caller receives `language_sync_required`; call `atwin_sync`, then retry
+once. The client must not invent or advance a cursor. The lane and model are
+fixed at startup; tools do not take an owner.
+
+`atwin_define` and `atwin_ingest` default to the lane's source (`agent` for an
+agent lane, `manual` for a human lane). `atwin_ingest` is not idempotent: an
+ambiguous failure may have written, so read before retrying. High-rate ingest
+can use HTTP's async inbox with an idempotency key; those queue endpoints are not
+MCP tools.
+
+`atwin_handoff` accepts a finite JSON object and stores it whole or refuses it
+above 65,536 bytes. The state is never truncated. The event feed announces the
+handoff. `atwin_resume` returns it and the current shared meanings, so a fresh
+agent needs no private handoff message.
+
+`atwin_classify` and `atwin_unclassify` write the owner taxonomy, which is shared
+across lanes. A sense can belong to more than one class. The grid overlay draws
+shared-class ropes and the parent hierarchy; the taxonomy works without the
+semantic extra.
+
+## Governance and effective meanings
+
+`ATWINTOLOGY_GOVERNANCE=current` is the default. The latest revision is effective
+immediately and `effective_status` is `current`; approval is an optional pinned
+baseline. `ATWINTOLOGY_GOVERNANCE=steward` makes the approved revision effective
+when one exists, and an unapproved meaning is `proposal`. The read tools always
+return the effective fields, the raw current revision and the approved baseline,
+so a client never has to infer the mode. An agent credential cannot approve or
+withdraw; approval is not an MCP tool.
+
+## `atwin_describe`, `atwin_validate_ontology` and `atwin_sparql`
+
+These expose the optional semantic layer described in [ONTOLOGY.md](ONTOLOGY.md).
+They do not write and are bound to the session owner. `atwin_sparql` accepts only
+SELECT or ASK and refuses SPARQL Update, `SERVICE`, `FROM`, `REGEX`, `REPLACE`
+and unbounded property paths. It runs the same separate read-only worker as the
+HTTP endpoint, with the 30-second, 1,000-row, 16,000-character, 400-line and
+64-pattern bounds. `limit` defaults to 200; `infer` defaults to true. A query that
+hits the row limit returns the rows with `truncated: true`.
+
+If the semantic extra is missing or `ATWINTOLOGY_SEMANTICS=off`, these three
+tools are not advertised. `atwin_describe` and the HTTP `/api/v1/ontology`
+endpoint report the install command when the layer is unavailable.
+
+## `atwin_validate`: read-only language grammar
 
 The language mesh is ATWINtology's grammar: typed acts (`propose`, `challenge`,
 `confirm`, `defer`, `clarify`) grounded in a term/sense, addressed to an owner
@@ -158,107 +216,15 @@ It checks, in the same order as the HTTP act path:
    bounds and the same-owner addressing rule;
 4. sense id;
 5. the strict agent sync gate (`language_sync_required`, with cursor, latest
-   cursor, max lag, and client);
+   cursor, max lag and client);
 6. term/sense resolution, the actor lane, and `reply_to` existence;
 7. idempotent `request_key` deduplication.
 
-A valid result:
-
-```json
-{
-  "valid": true,
-  "read_only": true,
-  "deduplicated": false,
-  "issues": [],
-  "owner": "alice",
-  "actor": {"kind": "agent", "model": "atlas-4b", "credential_id": "cred_…"},
-  "current_cursor": 414,
-  "resolved": {
-    "act": "challenge",
-    "term": "safe",
-    "term_id": 12,
-    "sense_id": 7,
-    "to": {"owner": "alice", "model": "other-4b", "client_id": null},
-    "from_lexicon_id": "agent:alice:atlas-4b",
-    "reply_to": null,
-    "request_key": null
-  },
-  "existing_act": null
-}
-```
-
-An invalid result has `valid: false` and one issue:
-
-```json
-{
-  "valid": false,
-  "read_only": true,
-  "deduplicated": false,
-  "issues": [
-    {
-      "code": "language_sync_required",
-      "message": "This agent is behind the shared language feed; sync before writing",
-      "hint": "Call GET /api/v1/language/updates for your agent id, acknowledge the returned cursor, then retry the write.",
-      "cursor": 0,
-      "latest_cursor": 414,
-      "max_lag": 64,
-      "client_id": "a-1"
-    }
-  ],
-  "owner": "alice",
-  "actor": {"kind": "agent", "model": "atlas-4b", "credential_id": "cred_…"},
-  "current_cursor": 414,
-  "resolved": null,
-  "existing_act": null
-}
-```
-
-Important properties:
-
-- It emits **no** `language_events`, **no** `language_acts`, and does not call
-  `bump_epoch`.
-- It does **not** create the actor's agent lexicon when that lane does not exist.
-  The real HTTP act path may create it inside its transaction; the validator
-  reports the resolved lane without doing so.
-- It does **not** reserve an act id, request key, or cursor. The result is
-  advisory. A valid result can still become stale or invalid before the host's
-  HTTP act; the HTTP path rechecks inside its write transaction and remains the
-  authority.
-- A syntactically valid retry with an existing `request_key` returns
-  `deduplicated: true` and the existing act, matching the HTTP idempotent
-  return.
-- The sync gate is not bypassed by the validator. To act, the agent still
-  acknowledges its cursor through `GET /api/v1/language/updates` and
-  `POST /api/v1/language/ack`; then the host writes through the HTTP API or the
-  host adapter.
-
-## Contract conformance
-
-The MCP tool surface is checked as a contract, not only exercised by happy-path
-calls:
-
-- `tests/test_mcp.py` compares `MCPServer.list_tools()` for every tool with a
-  golden JSON schema and asserts that the advertised set contains no ingest,
-  define, record, act, credential, or token tool.
-- `tests/test_mcp_stdio.py` starts the real child and asserts that its
-  `initialize`/`list_tools` result matches the same golden after transport
-  serialization.
-- `tests/test_mcp_parity.py` sends the hostile lookup/search inputs and page
-  bounds through both the HTTP client and the MCP tool path and requires the
-  same refusal/acceptance outcome; `atwin_validate` note controls are refused by
-  HTTP and returned as a structured `invalid_request` issue by the read-only
-  validator.
-- Control characters are refused at the shared service boundaries:
-  `normalize_term`, `RetrievalService.search`, and `_clean_note`. The adapter's
-  Pydantic bounds are `limit` 1–200, `offset` 0–100,000, `query` ≤ 500
-  characters, and the service's term normalization limit is 80 characters.
-
-The supported SDK lines render optional Pydantic fields differently: MCP 2.3.x
-uses `anyOf`/`default: null` for them, while 2.4.x emits the direct form. The
-tool names, bounds, annotations, and semantics are identical. Each line therefore
-has its own exact golden (`tests/golden/mcp_tools-2.3.json` and
-`tests/golden/mcp_tools-2.4.json`), selected from the installed `mcp` version;
-the comparison is not relaxed.
+A valid result carries `valid: true`, `read_only: true`, the resolved actor and
+lane, and `current_cursor`. An invalid result carries `valid: false` and one
+issue, with the same safe fields. The validator emits no event or act, does not
+create an agent lexicon, reserve an id or advance a cursor. A valid result is
+advisory; the write path rechecks inside its transaction.
 
 ## Errors
 
@@ -272,19 +238,39 @@ The stdio protocol owns stdout; the server logs to stderr with the
 `ATWINTOLOGY_MCP_LOG` level (default `WARNING`). The token is never logged and is
 not passed on the command line.
 
+## Contract conformance
+
+- `tests/test_mcp.py` compares `MCPServer.list_tools()` for every read tool with
+  a golden JSON schema and asserts that the advertised read-only set contains no
+  ingest, define, act, handoff, classify, credential or token tool.
+- `tests/test_mcp_write.py` exercises the write mode: sync gate, define, ingest,
+  act, classify, handoff and resume.
+- `tests/test_mcp_stdio.py` starts the real child over stdio and compares the
+  post-transport tool schemas with the golden.
+- `tests/test_mcp_parity.py` sends hostile lookup/search inputs and page bounds
+  through both HTTP and the MCP path and requires the same refusal/acceptance
+  outcome.
+- `tests/test_optional_semantics.py` verifies that the core tool set works and
+  semantic tools are omitted when the extra is absent.
+
+The supported SDK lines render optional Pydantic fields differently (2.3.x uses
+`anyOf`/`default: null`; 2.4.x uses the direct form), so each line has an exact
+golden in `tests/golden/mcp_tools-2.3.json` and `tests/golden/mcp_tools-2.4.json`.
+Tool names, bounds, annotations and semantics are identical.
+
 ## Trust boundary summary
 
 - **Bound owner:** one owner per process; no tool can override it.
-- **Bound default lane:** `--scope`/`--model`; a tool may request another lane
-  within the owner, validated by the shared view resolver.
+- **Bound lane:** `--scope`/`--model`; read tools may request another lane within
+  the owner, validated by the shared view resolver.
 - **Principal:** from the environment token, re-authenticated per call, with the
   credential's lane and owner. Revocation is immediate on the next call.
-- **No writes:** no ingest/define/act/record tools; `atwin_validate` is a no-write
-  path and the semantic tools only describe, validate, export-query or boundedly
-  query one owner's graph. The HTTP API and host adapter remain the write and
-  enforcement boundary; approval is not exposed as an MCP action.
-- **Tool control:** the model decides whether to call these tools; it cannot be
-  forced to recall or act. They are advisory evidence, not proof of model intent.
+- **Read by default:** no write tools are exposed unless the process is started
+  with `--write`; write mode requires an agent scope and model.
+- **Write gate:** every write tool calls the same sync-cursor check as HTTP. A
+  stale caller gets `language_sync_required`.
+- **Approval is human:** an agent credential cannot approve or withdraw. Approval
+  remains on the HTTP API, CLI and UI.
 - **Local process trust:** the owner binding is not a container or OS sandbox.
   The process has direct SQLite access with the local account's permissions.
 - **Read lanes:** an agent credential can read its owner's human lane, as on
@@ -294,25 +280,12 @@ not passed on the command line.
 
 ## Tests
 
-The tests live outside the package:
-
 ```sh
-uv sync --extra mcp --extra dev
-uv run --extra mcp --extra dev pytest tests/test_mcp.py \
-  tests/test_mcp_stdio.py tests/test_mcp_parity.py -q
+uv sync --extra mcp --extra semantics --extra dev
+uv run --extra mcp --extra semantics --extra dev pytest \
+  tests/test_mcp.py tests/test_mcp_write.py tests/test_mcp_stdio.py \
+  tests/test_mcp_parity.py tests/test_optional_semantics.py -q
 ```
-
-`tests/test_mcp.py` covers the eight tool surfaces, owner binding, per-call
-authentication, revocation, read-lane parity with HTTP, structured grammar
-issues, the read-only validator (no act/event/lexicon writes), the semantic
-describe/validate/SPARQL tools and their unsafe-query refusal, idempotent
-deduplication, the golden tool contract, and the HTTP act parity for valid and
-invalid acts. `tests/test_mcp_stdio.py` starts the real
-`python -m atwintology.mcp` child and performs the MCP initialize/list/call
-handshake over stdio, comparing the post-transport tool schemas with the golden.
-`tests/test_mcp_parity.py` holds the hostile-input and page-bound parity cases.
-The HTTP parser regressions found by the Atheris API harness are pinned in
-`tests/test_api_parser.py`.
 
 The deeper contract is in [SECURITY.md](SECURITY.md),
 [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md), and

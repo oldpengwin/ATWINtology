@@ -72,7 +72,7 @@
       <div class="hero-fade" aria-hidden="true"></div>
       <div class="wrap hero-content">
         <h1 id="hero-title">Humans are bad at explaining themselves.<br><em class="hero-em">Your agents shouldn&rsquo;t have to guess.</em></h1>
-        <p class="hero-lead">ATWINtology builds a local dictionary of what your words actually mean as you work. The meaning is written down as open-standard semantics and approved by you, not guessed by a model. Words move on a grid when their meaning changes, and agents get stopped if they act on an old definition.</p>
+        <p class="hero-lead">ATWINtology builds a local dictionary of what your words actually mean as you work. The effective meaning is explicit, not guessed by a model; an optional written semantic layer adds RDF, OWL, SHACL and SPARQL when you want it. Words move on a grid when their meaning changes, and agents get stopped if they act on an old definition.</p>
         <div class="hero-actions">
           <a class="cta-pill" href="#install">Run it locally</a>
           <a class="cta-ghost" href="https://github.com/oldpengwin/ATWINtology" rel="noopener">GitHub</a>
@@ -110,7 +110,7 @@
                   <li><span class="who who-a">Agent 1</span> proposes <strong>reversible</strong>; you approve the combined revision.</li>
                   <li><span class="who who-b">Agent 2</span> tries to write on an old meaning → <strong>stopped (409)</strong>, syncs, and proposes <strong>no data loss</strong>.</li>
                 </ul>
-                <p class="compare-end is-good">One governed revision. Green migration.</p>
+                <p class="compare-end is-good">One current meaning. Green migration.</p>
               </div>
             </div>
           </div>
@@ -128,7 +128,7 @@
           </div>
           <div class="band-body">
             <h2 id="grid-title">Words that mean the same thing<br><em>drift next to each other.</em></h2>
-            <p class="band-sub">Not a static list. Not a tangle of lines. Just a grid of your words with their meaning underneath. When a word changes, it moves. When two words get too close, it asks you.</p>
+            <p class="band-sub">Not a static list. Not a tangle of lines. Just a grid of your words with their meaning underneath. When a word changes, it moves. When two words get too close, it asks you. A class overlay adds shared-class ropes and the parent hierarchy, so close words can still take different paths.</p>
 
             <!-- SIMPLE 2-MODE SWITCHER -->
             <div class="demo-bar" role="group" aria-label="Grid demo scenes">
@@ -172,13 +172,13 @@
           </div>
           <div class="band-body">
             <h2 id="semantics-title">Your words, written down.<br><em>Not guessed by the machine.</em></h2>
-            <p class="band-sub">The meaning layer is explicit: RDF facts, RDFS kinds, OWL rules, SHACL checks and an R2RML mapping back to the SQLite file. The graph is materialized on demand; the single SQLite file stays the source of record.</p>
+            <p class="band-sub">The optional meaning layer is explicit: RDF facts, RDFS kinds, OWL rules, SHACL checks and an R2RML mapping back to the SQLite file. The graph is materialized on demand; the single SQLite file stays the source of record. The core lexicon, MCP, taxonomy and handoff work without it.</p>
             <div class="facts-row">
               <div class="fact"><span class="fact-num">RDF &middot; OWL</span><span class="fact-label">facts, kinds and rules in open standards</span></div>
               <div class="fact"><span class="fact-num">SHACL + OWL-RL</span><span class="fact-label">checks and consequences, run together</span></div>
-              <div class="fact"><span class="fact-num">Human</span><span class="fact-label">approves the exact revision that is governed</span></div>
+              <div class="fact"><span class="fact-num">You choose</span><span class="fact-label">current meaning, or a human-approved baseline</span></div>
             </div>
-            <p class="band-sub">Agents can propose. A human steward approves or withdraws, an agent credential cannot, and every approval keeps the revision and validation receipt. Describe, validate, export and bounded SPARQL are read-only and scoped to one owner.</p>
+            <p class="band-sub">Agents can propose and, with an agent credential, write only their own lane. In current mode the latest revision is effective immediately; in steward mode a human approves or withdraws one exact revision, an agent credential cannot, and every approval keeps the revision and validation receipt. Describe, validate, export and bounded SPARQL are scoped to one owner.</p>
             <p class="band-sub"><a href="https://github.com/oldpengwin/ATWINtology/blob/main/docs/ONTOLOGY.md" rel="noopener">Read the full model and the deliberate deviations &rarr;</a></p>
           </div>
         </div>

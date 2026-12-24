@@ -404,6 +404,29 @@ def seed_demo(runtime: Runtime, *, owner: str = "demo", reset: bool = False) -> 
             metadata={"synthetic": True},
         )
         observations += 1
+    # A small owner taxonomy so the grid's class overlay is visible on first run.
+    # Dolphin and fish can sit close in meaning space while taking different
+    # class paths.
+    for term, definition in (
+        ("dolphin", "an aquatic mammal"),
+        ("fish", "an aquatic animal"),
+        ("whale", "a large aquatic mammal"),
+    ):
+        service.define(
+            owner=owner,
+            term=term,
+            definition=definition,
+            source="manual",
+            note="Synthetic demo taxonomy example.",
+        )
+    animal = runtime.taxonomy.create_class(
+        owner, "Animal", description="Synthetic demo class."
+    )
+    mammal = runtime.taxonomy.create_class(owner, "Mammal", parent=animal["id"])
+    runtime.taxonomy.create_class(owner, "Fish", parent=animal["id"])
+    runtime.taxonomy.assign_term(owner, "dolphin", mammal["id"])
+    runtime.taxonomy.assign_term(owner, "whale", mammal["id"])
+    runtime.taxonomy.assign_term(owner, "fish", "Fish")
     with runtime.service.db.transaction():
         conn = runtime.service.db.connection()
         row = conn.execute("SELECT label FROM owners WHERE id = ?", (owner,)).fetchone()
