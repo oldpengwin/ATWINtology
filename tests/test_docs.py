@@ -46,14 +46,33 @@ def test_the_repository_skill_matches_the_installed_skill():
     assert package_skill == repository_skill
 
 
-def test_ontology_document_records_the_source_lineage():
-    text = (ROOT / "docs" / "ONTOLOGY.md").read_text(encoding="utf-8")
-    assert "lbFjTa9NO3A" in text
-    assert "vW82N1Jrt7o" in text
-    assert "context-ontology-accelerator" in text
-    assert "ontologies-101.pdf" in text
-    assert "Deliberate deviations" in text
-    assert "nobody can guess that for us" in text
+def test_the_semantic_docs_keep_the_model_without_external_citations():
+    paths = [
+        ROOT / "README.md",
+        ROOT / "PRODUCT.md",
+        ROOT / "CHANGELOG.md",
+        ROOT / "docs" / "ONTOLOGY.md",
+        ROOT / "docs" / "ARCHITECTURE.md",
+        ROOT / "site" / "index.html",
+        ROOT / "src" / "atwintology" / "semantics.py",
+        ROOT / "src" / "atwintology" / "ontology" / "atwintology.ttl",
+    ]
+    banned = (
+        "Ristov",
+        "Ontologies 101",
+        "youtu.be",
+        "context-ontology-accelerator",
+        "ontologies-101.pdf",
+        "AWS Context Ontology Accelerator",
+        "source lineage",
+    )
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        for phrase in banned:
+            assert phrase not in text, f"{phrase!r} remains in {path.name}"
+    ontology = (ROOT / "docs" / "ONTOLOGY.md").read_text(encoding="utf-8")
+    assert "Deliberate deviations" in ontology
+    assert "five-part contract" in ontology
 
 
 def test_architecture_does_not_overclaim_removed_features():
@@ -62,6 +81,39 @@ def test_architecture_does_not_overclaim_removed_features():
     assert "any prior revision can be restored" not in text
     assert "No credentials are stored" not in text
     assert "two width increments, two height increments" not in text
+
+
+def test_client_mcp_configs_are_valid_and_use_the_write_mode():
+    import json
+
+    paths = [
+        "integrations/claude-code/mcp.json.example",
+        "integrations/cursor/mcp.json.example",
+        "integrations/claude-code/settings.json.example",
+    ]
+    for name in paths:
+        json.loads((ROOT / name).read_text(encoding="utf-8"))
+    for name in paths[:2]:
+        config = json.loads((ROOT / name).read_text(encoding="utf-8"))
+        entry = config["mcpServers"]["atwintology"]
+        assert entry["command"] == "atwintology-mcp"
+        assert "--write" in entry["args"]
+        assert "--scope" in entry["args"]
+        assert entry["args"][entry["args"].index("--scope") + 1] == "agent"
+        assert "ATWINTOLOGY_MCP_TOKEN" in entry["env"]
+    cursor_rule = (ROOT / "integrations" / "cursor" / "atwintology.mdc").read_text(
+        encoding="utf-8"
+    )
+    assert "atwin_resume" in cursor_rule
+    assert "atwin_sync" in cursor_rule
+    assert "atwin_handoff" in cursor_rule
+    skill = (ROOT / "src" / "atwintology" / "agent_skill.md").read_text(
+        encoding="utf-8"
+    )
+    assert "MCP write mode" in skill
+    assert "atwin_resume" in skill
+    assert "atwin_handoff" in skill
+    assert "atwin_classify" in skill
 
 
 def test_no_personal_profile_paths_in_shipped_documentation():

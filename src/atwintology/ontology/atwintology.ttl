@@ -9,11 +9,7 @@
 
 <https://atwintology.example/ns> a owl:Ontology ;
     rdfs:label "ATWINtology semantic layer"@en ;
-    rdfs:comment "The vocabulary, axioms and data model of a local, evolving lexicon. An ontology is a formal, explicit specification of a shared conceptualization; this file is the formal, explicit part. The companion shapes are in shapes.ttl and the physical mapping is in mappings.ttl."@en ;
-    rdfs:seeAlso <https://youtu.be/lbFjTa9NO3A> ;
-    rdfs:seeAlso <https://youtu.be/vW82N1Jrt7o> ;
-    rdfs:seeAlso <https://aws.github.io/context-ontology-accelerator> ;
-    rdfs:seeAlso <https://github.com/aws/context-ontology-accelerator> .
+    rdfs:comment "The vocabulary, axioms and data model of a local, evolving lexicon. An ontology is a formal, explicit specification of a shared conceptualization; this file is the formal, explicit part. The companion shapes are in shapes.ttl and the physical mapping is in mappings.ttl."@en .
 
 # ---------------------------------------------------------------------------
 # Kinds of things. Each class is one kind of thing the lexicon records.
@@ -82,6 +78,11 @@ atw:LanguageAct a owl:Class ;
     rdfs:label "Language act"@en ;
     rdfs:comment "A typed, addressed statement about a term or sense: propose, challenge, confirm, defer or clarify."@en .
 
+atw:TaxonomyClass a owl:Class ;
+    rdfs:subClassOf skos:Concept ;
+    rdfs:label "Taxonomy class"@en ;
+    rdfs:comment "A named class in the owner's shared meaning hierarchy. A sense can belong to more than one class."@en .
+
 # Kinds that never overlap. A record that is two of these is an inconsistency,
 # not a richer record.
 [] a owl:AllDisjointClasses ;
@@ -98,6 +99,7 @@ atw:LanguageAct a owl:Class ;
         atw:Relation
         atw:Approval
         atw:LanguageAct
+        atw:TaxonomyClass
     ) .
 
 atw:HumanLexicon owl:disjointWith atw:AgentLexicon .
@@ -175,6 +177,19 @@ atw:hasSense a owl:ObjectProperty ;
     owl:inverseOf atw:senseOf ;
     rdfs:label "has sense"@en ;
     rdfs:comment "One meaning of the term."@en .
+
+atw:inClass a owl:ObjectProperty ;
+    rdfs:domain atw:Sense ;
+    rdfs:range atw:TaxonomyClass ;
+    rdfs:label "in class"@en ;
+    rdfs:comment "A shared taxonomy class this sense belongs to. The class hierarchy is skos:broader."@en .
+
+atw:classOf a owl:ObjectProperty ;
+    rdfs:domain atw:TaxonomyClass ;
+    rdfs:range atw:Sense ;
+    owl:inverseOf atw:inClass ;
+    rdfs:label "class of"@en ;
+    rdfs:comment "The senses assigned to this class."@en .
 
 atw:senseOf a owl:ObjectProperty, owl:FunctionalProperty ;
     rdfs:domain atw:Sense ;

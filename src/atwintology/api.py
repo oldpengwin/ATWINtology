@@ -423,6 +423,8 @@ class ApiHandler(BaseHTTPRequestHandler):
                 "ok": True,
                 "name": "ATWINtology",
                 "auth_required": auth_required,
+                "semantics_available": bool(runtime.semantics.available),
+                "governance": runtime.config.governance,
             }
             if not auth_required:
                 payload["version"] = __version__
@@ -595,16 +597,54 @@ class ApiHandler(BaseHTTPRequestHandler):
             )
             self._send_json(200, data)
             return 200
+        if path == f"{API_PREFIX}/resume":
+            owner = _language_owner(query, principal)
+            since_raw = _optional(query, "since")
+            since = None
+            if since_raw is not None:
+                try:
+                    since = int(since_raw)
+                except ValueError as exc:
+                    raise ValidationError("since must be an integer") from exc
+            scope = _optional(query, "scope") or "collated"
+            data = runtime.retrieval.resume(
+                owner,
+                principal=principal,
+                client_id=self._agent_client(),
+                since=since,
+                limit=_int_query(query, "limit", 200),
+                scope=scope,
+                model=_model(query),
+                term_limit=_int_query(query, "term_limit", 500),
+                term_offset=_int_query(query, "term_offset", 0),
+                semantics_available=bool(runtime.semantics.available),
+            )
+            self._send_json(200, data)
+            return 200
         if path == f"{API_PREFIX}/language/agents":
             owner = _language_owner(query, principal)
             self._send_json(
                 200, runtime.service.language_agents(owner=owner, principal=principal)
             )
             return 200
+        if path == f"{API_PREFIX}/taxonomy":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            self._send_json(
+                200, runtime.taxonomy.list_classes(owner, principal=principal)
+            )
+            return 200
         if path == f"{API_PREFIX}/ontology":
             owner = _required(query, "owner")
             _require_owner_read(principal, owner)
-            self._send_json(200, runtime.semantics.describe(owner))
+            if not runtime.semantics.available:
+                data = runtime.semantics.status()
+                data["owner"] = owner
+                self._send_json(200, data)
+                return 200
+            data = runtime.semantics.describe(owner)
+            data["enabled"] = True
+            self._send_json(200, data)
             return 200
         if path == f"{API_PREFIX}/ontology/validate":
             owner = _required(query, "owner")
@@ -694,6 +734,18 @@ class ApiHandler(BaseHTTPRequestHandler):
         if path == f"{API_PREFIX}/define":
             body = self._read_json()
             return self._define(body, principal)
+        if path == f"{API_PREFIX}/handoff":
+            body = self._read_json()
+            owner = _body_owner(body, principal)
+            result = runtime.service.create_handoff(
+                owner=owner,
+                state=_required_body(body, "state"),
+                principal=principal,
+                client_id=self._agent_client() or body.get("client_id"),
+                note=body.get("note"),
+            )
+            self._send_json(201, result)
+            return 201
         if path == f"{API_PREFIX}/language/ack":
             body = self._read_json()
             owner = _body_owner(body, principal)
@@ -730,6 +782,76 @@ class ApiHandler(BaseHTTPRequestHandler):
             body = self._read_json()
             result = runtime.service.language_prune(
                 owner=_required_body(body, "owner"), keep=body.get("keep", 10_000)
+            )
+            self._send_json(200, result)
+            return 200
+        if path in {
+            f"{API_PREFIX}/taxonomy/classes",
+            f"{API_PREFIX}/taxonomy/assign",
+            f"{API_PREFIX}/taxonomy/unassign",
+            f"{API_PREFIX}/taxonomy/classes/delete",
+        }:
+            body = self._read_json()
+            owner = _body_owner(body, principal)
+            if path == f"{API_PREFIX}/taxonomy/classes":
+                result = runtime.taxonomy.create_class(
+                    owner,
+                    _required_body(body, "name"),
+                    parent=body.get("parent"),
+                    description=body.get("description"),
+                    principal=principal,
+                    client_id=self._agent_client(),
+                )
+                self._send_json(201, result)
+                return 201
+            if path == f"{API_PREFIX}/taxonomy/classes/delete":
+                result = runtime.taxonomy.delete_class(
+                    owner,
+                    _required_body(body, "class_id"),
+                    principal=principal,
+                    client_id=self._agent_client(),
+                )
+                self._send_json(200, result)
+                return 200
+            class_ref = body.get("class", body.get("class_id"))
+            if class_ref in (None, ""):
+                raise ValidationError("body field 'class' is required")
+            sense_id = body.get("sense_id")
+            if path == f"{API_PREFIX}/taxonomy/unassign":
+                if sense_id is None:
+                    raise ValidationError("body field 'sense_id' is required")
+                result = runtime.taxonomy.unassign_sense(
+                    owner,
+                    sense_id,
+                    class_ref,
+                    principal=principal,
+                    client_id=self._agent_client(),
+                )
+                self._send_json(200, result)
+                return 200
+            term = body.get("term")
+            if term in (None, "") and sense_id is None:
+                raise ValidationError("body field 'term' or 'sense_id' is required")
+            scope = body.get("scope") or (
+                "agent" if principal is not None and principal.kind == "agent" else "human"
+            )
+            model = body.get("model")
+            if principal is not None and principal.kind == "agent":
+                scope = "agent"
+                if model not in (None, "", principal.model):
+                    raise ForbiddenError("An agent credential cannot classify another model's lane")
+                model = principal.model
+            result = runtime.taxonomy.assign_term(
+                owner,
+                term,
+                class_ref,
+                scope=scope,
+                model=model,
+                sense_id=sense_id,
+                principal=principal,
+                source=body.get("source"),
+                confidence=body.get("confidence"),
+                client_id=self._agent_client(),
             )
             self._send_json(200, result)
             return 200

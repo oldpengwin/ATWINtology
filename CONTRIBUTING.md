@@ -9,8 +9,8 @@ The project uses uv. The MCP and development extras are separate from the
 runtime dependency (numpy + SQLite):
 
 ```sh
-uv sync --extra mcp --extra dev
-uv run --extra mcp --extra dev pytest -q
+uv sync --extra mcp --extra semantics --extra dev
+uv run --extra mcp --extra semantics --extra dev pytest -q
 ```
 
 The pip path still works for the core package; install the extras explicitly:
@@ -33,17 +33,17 @@ python tests/ui/run_smoke.py
 Run the hardening gates before opening a pull request:
 
 ```sh
-uv run --extra mcp --extra dev ruff check src tests
-uv run --extra mcp --extra dev mypy src/atwintology
-uv run --extra mcp --extra dev bandit -c pyproject.toml -r src/atwintology -q
+uv run --extra mcp --extra semantics --extra dev ruff check src tests
+uv run --extra mcp --extra semantics --extra dev mypy src/atwintology
+uv run --extra mcp --extra semantics --extra dev bandit -c pyproject.toml -r src/atwintology -q
 uv lock --check
-uv export --frozen --no-emit-project --extra mcp --extra dev \
+uv export --frozen --no-emit-project --extra mcp --extra semantics --extra dev \
   --format requirements-txt --output-file requirements-audit.txt
-uv run --extra mcp --extra dev pip-audit --strict -r requirements-audit.txt
-uv run --extra mcp --extra dev pytest tests/test_fuzz.py -q
-uv run --extra mcp --extra dev pytest -q \
+uv run --extra mcp --extra semantics --extra dev pip-audit --strict -r requirements-audit.txt
+uv run --extra mcp --extra semantics --extra dev pytest tests/test_fuzz.py -q
+uv run --extra mcp --extra semantics --extra dev pytest -q \
   --cov=atwintology --cov-report=term-missing --cov-fail-under=70
-uv run --extra mcp --extra dev pytest tests/test_mcp.py \
+uv run --extra mcp --extra semantics --extra dev pytest tests/test_mcp.py \
   tests/test_mcp_stdio.py tests/test_mcp_parity.py -q
 npm audit --audit-level=high --prefix tests/ui
 npm audit --audit-level=high --prefix integrations/dsh-atwintology

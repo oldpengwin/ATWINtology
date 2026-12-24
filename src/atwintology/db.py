@@ -18,7 +18,7 @@ from typing import Iterator
 from .errors import StorageBusy, StorageError
 
 LOG = logging.getLogger(__name__)
-CURRENT_SCHEMA = 5
+CURRENT_SCHEMA = 6
 BEGIN_RETRIES = 3
 BEGIN_BACKOFF_SECONDS = 0.05
 BACKUP_MANIFEST_SUFFIX = ".manifest.json"
@@ -271,15 +271,21 @@ class Database:
                     self._migrate_v2_to_v3(conn)
                     self._migrate_v3_to_v4(conn)
                     self._migrate_v4_to_v5(conn)
+                    self._migrate_v5_to_v6(conn)
                 elif version == 2:
                     self._migrate_v2_to_v3(conn)
                     self._migrate_v3_to_v4(conn)
                     self._migrate_v4_to_v5(conn)
+                    self._migrate_v5_to_v6(conn)
                 elif version == 3:
                     self._migrate_v3_to_v4(conn)
                     self._migrate_v4_to_v5(conn)
+                    self._migrate_v5_to_v6(conn)
                 elif version == 4:
                     self._migrate_v4_to_v5(conn)
+                    self._migrate_v5_to_v6(conn)
+                elif version == 5:
+                    self._migrate_v5_to_v6(conn)
                 elif version != CURRENT_SCHEMA:
                     raise StorageError(
                         f"Database schema {version} is not supported by this build",
@@ -467,6 +473,47 @@ class Database:
                 (row["revision_id"], now, row["sense_id"]),
             )
         conn.execute("PRAGMA user_version = 5")
+
+    def _migrate_v5_to_v6(self, conn: sqlite3.Connection) -> None:
+        """Add the taxonomy graph and the handoff checkpoint table."""
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS taxonomy_classes ("
+            "id INTEGER PRIMARY KEY, "
+            "owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE, "
+            "name TEXT NOT NULL, norm TEXT NOT NULL, "
+            "parent_id INTEGER REFERENCES taxonomy_classes(id) ON DELETE SET NULL, "
+            "description TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, "
+            "UNIQUE (owner_id, norm))"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_taxonomy_classes_owner "
+            "ON taxonomy_classes (owner_id, id)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS sense_classes ("
+            "sense_id INTEGER NOT NULL REFERENCES senses(id) ON DELETE CASCADE, "
+            "class_id INTEGER NOT NULL REFERENCES taxonomy_classes(id) ON DELETE CASCADE, "
+            "source TEXT, confidence REAL NOT NULL DEFAULT 1.0 "
+            "CHECK (confidence BETWEEN 0 AND 1), created_at INTEGER NOT NULL, "
+            "PRIMARY KEY (sense_id, class_id)) WITHOUT ROWID"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sense_classes_class "
+            "ON sense_classes (class_id)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS handoffs ("
+            "id INTEGER PRIMARY KEY, "
+            "owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE, "
+            "lexicon_id TEXT NOT NULL REFERENCES lexicons(id) ON DELETE CASCADE, "
+            "credential_id TEXT, client_id TEXT, actor_kind TEXT, actor_model TEXT, "
+            "state TEXT NOT NULL, state_digest TEXT NOT NULL, state_bytes INTEGER NOT NULL, "
+            "cursor_seq INTEGER NOT NULL, note TEXT, created_at INTEGER NOT NULL)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_handoffs_owner ON handoffs (owner_id, id DESC)"
+        )
+        conn.execute("PRAGMA user_version = 6")
 
     # -- small metadata helpers -------------------------------------------------
 

@@ -1,12 +1,13 @@
 # Data model
 
 Storage is one SQLite database at `<home>/lexicon.db`, WAL mode, schema version
-5, with foreign keys enabled for every connection. All timestamps are UTC epoch
+6, with foreign keys enabled for every connection. All timestamps are UTC epoch
 milliseconds unless a column name ends in `_token` or `minute`.
 
 The schema is in `src/atwintology/schema.sql`. Initialization migrates schema 1
-through 4 forward to 5; an unknown `PRAGMA user_version` is refused rather than
-guessed at. There is no down-migration.
+through 5 forward to 6; an unknown `PRAGMA user_version` is refused rather than
+guessed at. There is no down-migration. Schema 6 adds the handoff checkpoint and
+the owner taxonomy tables.
 
 ## Ownership and lanes
 
@@ -59,8 +60,12 @@ difference is surfaced as `approval_stale`. `approved_at` and `approved_by` are
 the last decision, and `sense_approvals` is the complete log. A withdrawal
 leaves `approved_revision_id` NULL and appends a `withdraw` row with a NULL
 revision. The table is append-only; no row is edited or deleted by the service.
-The current and approved revision pointers are the governed state; the log is
-the evidence.
+The current and approved revision pointers are both recorded; which one is
+effective is a read-time governance choice. Current mode (default) uses the
+current revision immediately and treats approval as an optional pinned baseline;
+steward mode uses the approved revision and surfaces an unapproved current
+meaning as a proposal. Read payloads expose `effective_definition`,
+`effective_status` and `effective_revision_id` so the choice is explicit.
 
 `sense_approvals` has one row per decision:
 
@@ -152,6 +157,36 @@ again while both senses keep their existing revisions; a later revision reopens
 the question. An `equivalent` relation is used as a positive translation
 relation, and a `contrast` relation blocks that mapping.
 
+## Taxonomy
+
+| Table | Purpose |
+| --- | --- |
+| `taxonomy_classes` | owner-scoped class: id, owner, name, normalized name, optional parent class, description, timestamps; unique `(owner_id, norm)` |
+| `sense_classes` | assignment: sense id, class id, source, confidence, time; composite primary key |
+
+A class belongs to one owner and may have a parent in the same owner. Deleting a
+parent sets its children's `parent_id` to NULL; deleting a class removes its
+assignments. A sense can be in several classes. The taxonomy is owner-scoped and
+shared across lanes; the request boundary checks whether the principal may write
+the sense's lane. Grid reads return the classes used by the view plus ancestor
+classes and a node-to-class map; the semantic graph materializes these as
+`atw:TaxonomyClass`, `skos:broader` and `atw:inClass` when the optional layer is
+installed.
+
+## Handoffs
+
+| Table | Purpose |
+| --- | --- |
+| `handoffs` | id, owner, lexicon, credential, client id, actor kind/model, state JSON, canonical state digest, byte count, cursor sequence, note, time |
+
+The state is a finite JSON object, stored whole or refused above 65,536 bytes.
+`state_digest` is the SHA-256 of the canonical JSON. `cursor_seq` is the feed
+position after the `handoff.created` event, so `GET /resume` defaults to the
+delta after that event. Handoffs are owner-level and readable by any principal
+that may read the owner; they are not a private per-agent mailbox. A new agent
+uses the latest handoff plus the current meanings, taxonomy and open
+clarifications.
+
 ## Credentials
 
 | Table | Purpose |
@@ -186,14 +221,16 @@ are separate committed transactions; the model call is not transactional.
 | `agent_cursors` | last acknowledged event sequence per credential and client id, with last-seen/acked times |
 
 A language event is inserted in the same transaction as the sense change,
-clarification, relation, approval, or act it describes. A
-`sense.created`/`sense.revised` payload carries the term, definition, source,
+clarification, relation, approval, act, handoff or taxonomy change it describes.
+A `sense.created`/`sense.revised` payload carries the term, definition, source,
 model, confidence, and provisional flag; a clarification/relation payload carries
 the two sense ids and the resolution; a `sense.approved`/`sense.withdrawn`
 payload carries the sense and revision, the approver, the note and the validation
 digest (with the target lane when it differs); an act event carries the act id,
-kind, addressee,
-term/sense, and short text. An observation that adds no sense emits no language
+kind, addressee, term/sense, and short text; a `handoff.created` payload carries
+the handoff id, state digest, byte count and note; a taxonomy event carries the
+class id/name and, for an assignment, the term, sense, class, source and
+confidence. An observation that adds no sense emits no language
 event. Reindexing emits none: it changes vectors, not meanings.
 
 The event sequence is global and monotonic; the owner index is

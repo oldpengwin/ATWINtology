@@ -13,6 +13,7 @@ import numpy as np
 from .errors import ConfigError, NotFoundError, StorageError, ValidationError
 from .grid import build_grid
 from .lexicon import LexiconService, LexiconView, _cosine, _unpack
+from .taxonomy import sense_class_ids, taxonomy_overlay
 from .timeutil import now_ms
 from .tokenize import content_tokens, has_control, normalize_term, tokenize
 from .trends import stamp_token, term_activities, term_activity, trending
@@ -560,7 +561,11 @@ class RetrievalService:
             lanes = lanes_by_norm.get(norm)
             if not lanes:
                 continue
-            result.append(_merge_lanes(norm, lanes))
+            result.append(
+                _merge_lanes(
+                    norm, lanes, governance=self.service.config.governance
+                )
+            )
         return result
 
     def _terms_for_norms(
@@ -684,6 +689,27 @@ class RetrievalService:
             }
             for sense in approved_senses
         ]
+        effective_definition, effective_revision_id, effective_status = (
+            self._effective(
+                definition=str(dominant["definition"]),
+                approved_definition=str(dominant["approved_definition"] or ""),
+                approved_revision_id=(
+                    int(dominant["approved_revision_id"])
+                    if dominant["approved_revision_id"] is not None
+                    else None
+                ),
+                current_revision_id=(
+                    int(dominant["current_revision_id"])
+                    if dominant["current_revision_id"] is not None
+                    else None
+                ),
+                provisional=bool(
+                    dominant is None or str(dominant["source"]) == "surface"
+                ),
+            )
+            if dominant is not None
+            else ("", None, "provisional")
+        )
         return {
             "term_id": term_id,
             "lexicon_id": str(term_row["lexicon_id"]),
@@ -695,6 +721,9 @@ class RetrievalService:
             "matched": selected is not None,
             "sense_id": int(dominant["id"]) if dominant is not None else None,
             "definition": str(dominant["definition"]) if dominant is not None else "",
+            "effective_definition": effective_definition,
+            "effective_revision_id": effective_revision_id,
+            "effective_status": effective_status,
             "source": str(dominant["source"]) if dominant is not None else "",
             "confidence": float(dominant["confidence"]) if dominant is not None else 0.0,
             "measured_confidence": (
@@ -794,6 +823,14 @@ class RetrievalService:
                 sense["id"],
             )
         )
+        term_to_node = {int(row["id"]): str(row["norm"]) for row in term_rows}
+        overlay = taxonomy_overlay(conn, view.owner_id, term_to_node)
+        classes_by_sense = sense_class_ids(conn, sense_ids)
+        for lane in lanes:
+            for sense in lane["senses"]:
+                sense["class_ids"] = classes_by_sense.get(int(sense["id"]), [])
+        for sense in flat_senses:
+            sense["class_ids"] = classes_by_sense.get(int(sense["id"]), [])
         total_activity = _merge_activities([lane["activity"] for lane in lanes])
         usage_counts = [int(sense["usage_count"] or 0) for sense in flat_senses]
         ambiguity = _normalized_entropy(usage_counts) if len(usage_counts) > 1 else 0.0
@@ -806,6 +843,7 @@ class RetrievalService:
             "ambiguity": round(ambiguity, 4),
             "scope": view.scope,
             "model": view.model,
+            "governance": self.service.config.governance,
             "norm": norm,
             "term": primary["term"],
             "stem": primary.get("stem"),
@@ -822,6 +860,7 @@ class RetrievalService:
             "relations": relations,
             "clarifications": clarifications,
             "related": related,
+            "taxonomy": overlay["classes"],
             "lexicons": [self._lexicon_ref(row) for row in view.lexicons],
             "timeline": timeline,
             "spark": total_activity["spark"],
@@ -878,6 +917,25 @@ class RetrievalService:
         posterior = (base * prior + fit * uses) / (prior + uses)
         return round(max(0.0, min(1.0, posterior)), 4)
 
+    def _effective(
+        self,
+        *,
+        definition: str,
+        approved_definition: str,
+        approved_revision_id: int | None,
+        current_revision_id: int | None,
+        provisional: bool,
+    ) -> tuple[str, int | None, str]:
+        """Choose the meaning a reader should use under the governance mode."""
+        if provisional:
+            return "", current_revision_id, "provisional"
+        if self.service.config.governance == "steward" and approved_revision_id is not None:
+            return approved_definition, approved_revision_id, "approved"
+        status = (
+            "current" if self.service.config.governance == "current" else "proposal"
+        )
+        return definition, current_revision_id, status
+
     def _sense_payload(
         self, sense: sqlite3.Row, revisions: Sequence[sqlite3.Row]
     ) -> dict[str, Any]:
@@ -892,9 +950,25 @@ class RetrievalService:
             if sense["current_revision_id"] is not None
             else None
         )
+        definition = "" if provisional else str(sense["definition"])
+        approved_definition = (
+            str(sense["approved_definition"] or "")
+            if approved_revision_id is not None
+            else ""
+        )
+        effective_definition, effective_revision_id, effective_status = self._effective(
+            definition=definition,
+            approved_definition=approved_definition,
+            approved_revision_id=approved_revision_id,
+            current_revision_id=current_revision_id,
+            provisional=provisional,
+        )
         return {
             "id": int(sense["id"]),
-            "definition": "" if provisional else str(sense["definition"]),
+            "definition": definition,
+            "effective_definition": effective_definition,
+            "effective_revision_id": effective_revision_id,
+            "effective_status": effective_status,
             "provisional": provisional,
             "source": str(sense["source"]),
             "model": str(sense["model"]) if sense["model"] is not None else None,
@@ -910,11 +984,7 @@ class RetrievalService:
             "approved_revision_id": approved_revision_id,
             "approved_at": int(sense["approved_at"]) if sense["approved_at"] else None,
             "approved_by": sense["approved_by"],
-            "approved_definition": (
-                str(sense["approved_definition"] or "")
-                if approved_revision_id is not None
-                else ""
-            ),
+            "approved_definition": approved_definition,
             "approval_stale": (
                 approved_revision_id is not None
                 and approved_revision_id != current_revision_id
@@ -1255,6 +1325,80 @@ class RetrievalService:
 
     # -- semantic grid ----------------------------------------------------------
 
+    def resume(
+        self,
+        owner: Any,
+        *,
+        principal: Any = None,
+        client_id: Any = None,
+        since: int | None = None,
+        limit: int = 200,
+        scope: str = "collated",
+        model: str | None = None,
+        term_limit: int = 500,
+        term_offset: int = 0,
+        semantics_available: bool | None = None,
+    ) -> dict[str, Any]:
+        """Return the handoff checkpoint, the delta, and the current meanings.
+
+        The language cursor is the durable boundary. If a handoff exists, its
+        cursor is the default start, so the next agent sees exactly the events
+        the leaving agent had not consumed. The terms are a snapshot of the
+        effective meanings, included so a fresh process needs no prior memory.
+        """
+        self.service.resolve_view(owner, scope, model, principal=principal)
+        handoff = self.service.latest_handoff(owner=owner, principal=principal)
+        handoff_cursor = int(handoff["cursor_seq"]) if handoff is not None else None
+        start = since if since is not None else handoff_cursor
+        feed = self.service.language_updates(
+            owner=owner,
+            principal=principal,
+            since=start,
+            client_id=client_id,
+            limit=limit,
+        )
+        grid = self.grid(owner, scope=scope, model=model)
+        nodes = sorted(
+            grid.get("nodes") or [],
+            key=lambda node: (-int(node.get("usage") or 0), str(node.get("term") or "")),
+        )
+        total_terms = len(nodes)
+        term_limit = max(1, min(int(term_limit), 2_000))
+        term_offset = max(0, int(term_offset))
+        selected = nodes[term_offset : term_offset + term_limit]
+        terms = [
+            {
+                "term": node.get("term"),
+                "norm": node.get("norm"),
+                "sense_id": node.get("sense_id"),
+                "effective_definition": node.get("effective_definition", ""),
+                "effective_status": node.get("effective_status", "current"),
+                "source": node.get("source"),
+                "usage": node.get("usage", 0),
+                "class_ids": node.get("class_ids", []),
+            }
+            for node in selected
+        ]
+        open_clarifications = self.service.list_clarifications(
+            owner, status="open", limit=50, principal=principal
+        )
+        return {
+            "owner_id": feed.get("owner_id"),
+            "governance": self.service.config.governance,
+            "semantics_available": semantics_available,
+            "handoff": handoff,
+            "handoff_present": handoff is not None,
+            "language": feed,
+            "terms": terms,
+            "terms_total": total_terms,
+            "terms_offset": term_offset,
+            "terms_limit": term_limit,
+            "terms_truncated": term_offset + len(selected) < total_terms,
+            "taxonomy": grid.get("taxonomy", []),
+            "open_clarifications": open_clarifications,
+            "client_id": feed.get("client_id"),
+        }
+
     def grid(
         self,
         owner: Any,
@@ -1272,6 +1416,7 @@ class RetrievalService:
                 "empty": 1,
                 "projection": "pca2",
                 "nodes": [],
+                "taxonomy": [],
                 "lexicons": [],
             }
         conn = self.db.connection()
@@ -1285,6 +1430,7 @@ class RetrievalService:
                 "empty": 1,
                 "projection": "pca2",
                 "nodes": [],
+                "taxonomy": [],
                 "lexicons": [self._lexicon_ref(ref) for ref in view.lexicons],
             }
         term_ids = [int(row["id"]) for row in rows]
@@ -1359,12 +1505,25 @@ class RetrievalService:
                     entry["approved_definitions"],
                     key=lambda item: (item[2] != "surface", item[0]),
                 )[1]
+            governance = self.service.config.governance
+            if governance == "steward" and approved_definition:
+                effective_definition = approved_definition
+                effective_status = "approved"
+            else:
+                effective_definition = definition
+                effective_status = (
+                    "current" if governance == "current" else "proposal"
+                )
+            if entry["provisional"]:
+                effective_status = "provisional"
             points.append(
                 {
                     "id": entry["id"],
                     "norm": entry["norm"],
                     "term": entry["term"],
                     "definition": definition,
+                    "effective_definition": effective_definition,
+                    "effective_status": effective_status,
                     "approved": bool(approved_definition),
                     "approved_definition": approved_definition,
                     "provisional": entry["provisional"],
@@ -1376,9 +1535,18 @@ class RetrievalService:
                 }
             )
         result = build_grid(points)
+        term_to_node = {
+            int(term_id): entry["id"]
+            for entry in aggregated.values()
+            for term_id in entry["term_ids"]
+        }
+        overlay = taxonomy_overlay(conn, view.owner_id, term_to_node)
         for node in result["nodes"]:
             node.pop("vector", None)
+            node["class_ids"] = overlay["by_node"].get(str(node["id"]), [])
         result["lexicons"] = [self._lexicon_ref(ref) for ref in view.lexicons]
+        result["governance"] = self.service.config.governance
+        result["taxonomy"] = overlay["classes"]
         return result
 
     def _view_terms(
@@ -1486,7 +1654,9 @@ def _merge_activities(activities: Sequence[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _merge_lanes(norm: str, lanes: Sequence[dict[str, Any]]) -> dict[str, Any]:
+def _merge_lanes(
+    norm: str, lanes: Sequence[dict[str, Any]], *, governance: str = "current"
+) -> dict[str, Any]:
     matched = [lane for lane in lanes if lane.get("matched")]
     display = (
         matched[0]
@@ -1518,6 +1688,18 @@ def _merge_lanes(norm: str, lanes: Sequence[dict[str, Any]]) -> dict[str, Any]:
             int(entry.get("sense_id", 0)),
         ),
     )
+    if governance == "steward" and approved_definitions:
+        effective_definition = str(approved_definitions[0]["definition"])
+        effective_revision_id = approved_definitions[0].get("revision_id")
+        effective_status = "approved"
+    else:
+        effective_definition = str(
+            meaning.get("effective_definition", meaning["definition"])
+        )
+        effective_revision_id = meaning.get("effective_revision_id")
+        effective_status = str(
+            meaning.get("effective_status", "current")
+        )
     return {
         "norm": norm,
         "term_id": display["term_id"],
@@ -1525,6 +1707,9 @@ def _merge_lanes(norm: str, lanes: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "term": display["term"],
         "sense_id": meaning.get("sense_id"),
         "definition": meaning["definition"],
+        "effective_definition": effective_definition,
+        "effective_revision_id": effective_revision_id,
+        "effective_status": effective_status,
         "source": meaning["source"],
         "confidence": meaning["confidence"],
         "measured_confidence": meaning.get("measured_confidence", meaning["confidence"]),

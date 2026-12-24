@@ -12,7 +12,8 @@ from atwintology.app import Runtime
 from atwintology.config import load_config
 from atwintology.lexicon import LexiconService
 from atwintology.retrieval import RetrievalService
-from atwintology.semantics import SemanticService
+from atwintology.semantics_gate import load_semantics
+from atwintology.taxonomy import TaxonomyService
 from atwintology.translate import TranslationService
 
 
@@ -82,13 +83,23 @@ class FakeChat:
         return json.dumps(payload)
 
 
-def make_env(home: Path, *, embed_provider: str, token: str = "", max_body: int = 2_000_000):
+def make_env(
+    home: Path,
+    *,
+    embed_provider: str,
+    token: str = "",
+    max_body: int = 2_000_000,
+    semantics: str = "auto",
+    governance: str = "current",
+):
     env = {
         "ATWINTOLOGY_HOME": str(home),
         "ATWINTOLOGY_EMBED_PROVIDER": embed_provider,
         "ATWINTOLOGY_HASH_DIM": "64",
         "ATWINTOLOGY_LLM_PROVIDER": "none",
         "ATWINTOLOGY_MAX_BODY": str(max_body),
+        "ATWINTOLOGY_SEMANTICS": semantics,
+        "ATWINTOLOGY_GOVERNANCE": governance,
     }
     if token:
         env["ATWINTOLOGY_TOKEN"] = token
@@ -102,19 +113,29 @@ def make_runtime(
     chat=None,
     token: str = "",
     max_body: int = 2_000_000,
+    semantics: str = "auto",
+    governance: str = "current",
 ) -> Runtime:
     provider = "auto" if embedder is not None else "hash"
     config = load_config(
         home=home,
-        env=make_env(home, embed_provider=provider, token=token, max_body=max_body),
+        env=make_env(
+            home,
+            embed_provider=provider,
+            token=token,
+            max_body=max_body,
+            semantics=semantics,
+            governance=governance,
+        ),
     )
     if token:
         config = replace(config, token=token)
     service = LexiconService(config, embedder=embedder, chat=chat)
     retrieval = RetrievalService(service)
     translation = TranslationService(service, retrieval)
-    semantics = SemanticService(config, service.db)
-    return Runtime(config, service, retrieval, translation, semantics)
+    taxonomy = TaxonomyService(service, retrieval)
+    semantics = load_semantics(config, service.db)
+    return Runtime(config, service, retrieval, translation, semantics, taxonomy)
 
 
 def mcp_tool_golden_path() -> Path:

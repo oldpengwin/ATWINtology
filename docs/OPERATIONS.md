@@ -1,5 +1,10 @@
 # Operations
 
+`ATWINTOLOGY_SEMANTICS=auto|on|off` controls the optional semantic layer;
+`ATWINTOLOGY_GOVERNANCE=current|steward` controls the default meaning. The core
+service works with `ATWINTOLOGY_SEMANTICS=off` and without the `semantics` extra;
+approval requires the layer.
+
 ## Backup drill
 
 Take a backup with the SQLite online backup API:
@@ -57,13 +62,13 @@ re-check credentials after a restore.
 
 ## Static gates, dependency audit, and release
 
-- `uv run --extra mcp --extra dev ruff check src tests`
-- `uv run --extra mcp --extra dev mypy src/atwintology`
-- `uv run --extra mcp --extra dev bandit -c pyproject.toml -r src/atwintology -q`
+- `uv run --extra mcp --extra semantics --extra dev ruff check src tests`
+- `uv run --extra mcp --extra semantics --extra dev mypy src/atwintology`
+- `uv run --extra mcp --extra semantics --extra dev bandit -c pyproject.toml -r src/atwintology -q`
 - `uv lock --check`
-- `uv export --frozen --no-emit-project --extra mcp --extra dev --format requirements-txt --output-file requirements-audit.txt`
-- `uv run --extra mcp --extra dev pip-audit --strict -r requirements-audit.txt`
-- `uv run --extra mcp --extra dev pytest tests/test_fuzz.py -q`
+- `uv export --frozen --no-emit-project --extra mcp --extra semantics --extra dev --format requirements-txt --output-file requirements-audit.txt`
+- `uv run --extra mcp --extra semantics --extra dev pip-audit --strict -r requirements-audit.txt`
+- `uv run --extra mcp --extra semantics --extra dev pytest tests/test_fuzz.py -q`
 
 The CI runs these gates and requires the checks on `main`. A release is a tag;
 the workflow tests the tagged commit, builds the sdist/wheel, creates

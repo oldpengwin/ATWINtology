@@ -160,6 +160,12 @@ class SemanticError(AtwintologyError):
     hint = "Run doctor; the semantic graph could not be built or queried."
 
 
+class SemanticUnavailable(AtwintologyError):
+    code = "semantic_unavailable"
+    status = 503
+    hint = "Install the semantic extra or enable ATWINTOLOGY_SEMANTICS."
+
+
 class ConfigError(AtwintologyError):
     code = "configuration_error"
     status = 500

@@ -5,6 +5,7 @@
     {"context": "python (3.11)", "app_id": 15368},
     {"context": "python (3.12)", "app_id": 15368},
     {"context": "python (3.13)", "app_id": 15368},
+    {"context": "core", "app_id": 15368},
     {"context": "browser", "app_id": 15368},
     {"context": "npm-audit (tests/ui)", "app_id": 15368},
     {"context": "npm-audit (integrations/dsh-atwintology)", "app_id": 15368},

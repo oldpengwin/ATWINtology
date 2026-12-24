@@ -68,9 +68,9 @@ jobs:
         with:
           enable-cache: true
       - name: Install from the hash-pinned lock
-        run: uv sync --frozen --extra mcp --extra dev
+        run: uv sync --frozen --extra mcp --extra semantics --extra dev
       - name: Test the tagged commit
-        run: uv run --extra mcp --extra dev pytest -q
+        run: uv run --extra mcp --extra semantics --extra dev pytest -q
       - name: Build sdist and wheel
         run: uv build
       - name: Check the tag matches the package version

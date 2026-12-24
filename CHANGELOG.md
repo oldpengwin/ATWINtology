@@ -5,16 +5,77 @@ the versioning policy in [docs/RELEASE.md](docs/RELEASE.md).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+Agent-native alignment, optional semantics, and a headless-safe governance
+default.
+
+### Added
+
+- **Optional semantic layer.** RDFLib, pyshacl and owlrl move to the `semantics`
+  extra and load through `semantics_gate.py`. `ATWINTOLOGY_SEMANTICS=auto|on|off`
+  controls it; the core lexicon, UI, CLI, MCP, taxonomy and handoff work without
+  the extra, and the Semantics view/endpoints report the install command instead
+  of failing. Approval still requires the layer because it records a validation
+  receipt.
+- **Current-mode governance.** `ATWINTOLOGY_GOVERNANCE=current` is the default: a
+  newly written revision is effective immediately and approval is an optional
+  pinned baseline. `steward` mode makes the approved revision effective and labels
+  an unapproved meaning as a proposal. Read payloads expose
+  `effective_definition`, `effective_status` and `effective_revision_id`.
+- **MCP write mode.** `atwintology-mcp --write --scope agent --model <model>
+  --client-id <client>` exposes `atwin_sync`, `atwin_define`, `atwin_ingest`,
+  `atwin_act`, `atwin_handoff`, `atwin_classify` and `atwin_unclassify`. Every
+  write tool enforces the same 409 cursor gate and lane rules as HTTP. The
+  default MCP server remains read-only and needs no loopback HTTP server.
+- **Headless async alignment.** `atwin_handoff`/`POST /handoff` stores a complete
+  JSON continuation checkpoint whole or refuses it above 65,536 bytes; the feed
+  announces it. `atwin_resume`/`GET /resume` returns the latest handoff, the
+  post-handoff delta, current effective meanings, taxonomy and open
+  clarifications. `atwintology resume --context` prints a prompt-ready block for
+  a client SessionStart hook.
+- **Taxonomy overlay.** Owner-scoped classes with parent links and many-to-many
+  sense classification, exposed through the CLI, API, MCP and the word sheet. The
+  grid draws shared-class ropes and the class hierarchy under the word labels, so
+  close words can still take different paths. The taxonomy works without the
+  semantic extra and is also materialized in the optional graph as
+  `atw:TaxonomyClass`, `skos:broader` and `atw:inClass`.
+- **Client configurations.** Claude Code, Cursor and generic MCP examples with
+  agent credentials, rules and a SessionStart hook in `integrations/claude-code`,
+  `integrations/cursor` and `integrations/generic-mcp`.
+- **Schema v6.** Adds `handoffs`, `taxonomy_classes` and `sense_classes`, with a
+  v5→v6 migration.
+
+### Changed
+
+- **Breaking: effective meaning without approval by default.** Agents now read
+  the current revision in the default mode instead of treating every unapproved
+  meaning as a proposal. Set `ATWINTOLOGY_GOVERNANCE=steward` to retain the
+  approval-gated behavior. An agent credential still cannot approve; an approval
+  remains an exact revision plus a validation receipt.
+- **Breaking: the semantic dependencies are no longer required.** A base install
+  no longer pulls RDFLib, pyshacl or owlrl, and the semantic tools are not
+  advertised unless the extra is installed and enabled. Install
+  `atwintology[semantics]` for the graph, validation, export and SPARQL.
+- **MCP parity.** Read tools add `atwin_resume`, `atwin_updates` and
+  `atwin_taxonomy`; read-only servers still expose no write tools. Semantic tools
+  are conditional on the extra. The 2.3 and 2.4 goldens include the new tools.
+- **Agent adapter.** The DSH adapter injects `effective_definition`/
+  `effective_status` and carries handoff and taxonomy feed events.
+- **Docs and site.** The approval copy, MCP docs, agent skill and site now
+  describe current/steward modes, optional semantics, client setup, handoff and
+  the taxonomy overlay.
+
+
 ## [0.2.0] - 2026-12-24
 
 Semantic foundation and human stewardship.
 
-This release re-founds the lexicon on the design in Martin Ristov's *Ontologies
-101* and the AWS Context Ontology Accelerator: write the meaning down in open
-standards, reason over it, validate it closed-world, and map every class back to
-where its data lives. SQLite remains the transactional store of record; the graph
-is materialized on demand through an R2RML mapping table, so the hot lookup path
-does not wait on a reasoner.
+This release re-founds the lexicon on an explicit written meaning layer: write the
+meaning down in open standards, reason over it, validate it closed-world, and map
+every class back to where its data lives. SQLite remains the transactional store
+of record; the graph is materialized on demand through an R2RML mapping table, so
+the hot lookup path does not wait on a reasoner.
 
 ### Added
 
@@ -63,8 +124,8 @@ does not wait on a reasoner.
   word-ledger UI show the state and let the human approve or withdraw.
 - **Semantics web view:** on-demand SHACL/OWL check, class/rule/mapping tables,
   and a bounded SPARQL form, plus Turtle and R2RML downloads.
-- **Ontology documentation:** `docs/ONTOLOGY.md` records the exact video, PDF and
-  repository lineage, the normative rules adopted, and the deliberate deviations.
+- **Ontology documentation:** `docs/ONTOLOGY.md` records the model, the rules and
+  the deliberate deviations.
 
 ### Changed
 
@@ -79,7 +140,7 @@ does not wait on a reasoner.
 - **UI centering:** the rail adds Semantics, the lexicon table and map tooltip
   prefer approved definitions, and the word ledger exposes approval history and
   actions. The site and product copy now describe the written semantic layer.
-- **Reference design adoption:** the meaning model is explicit written semantics
+- **Written meaning adoption:** the meaning model is explicit written semantics
   (RDF/RDFS/OWL plus SHACL), not an implicit continuous vector space. Vectors
   remain a retrieval index over written definitions and provenance.
 

@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "atwintology resume --owner alice --scope collated --context --term-limit 200"
+          }
+        ]
+      }
+    ]
+  }
+}

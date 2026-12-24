@@ -126,6 +126,8 @@ class Config:
     grid_label_limit: int = 80
     agent_sync_required: bool = True
     agent_max_lag: int = 64
+    semantics: str = "auto"
+    governance: str = "current"
 
     def ensure_home(self) -> None:
         self.home.mkdir(parents=True, exist_ok=True)
@@ -157,6 +159,8 @@ class Config:
             "clarify_min": self.clarify_min,
             "agent_sync_required": self.agent_sync_required,
             "agent_max_lag": self.agent_max_lag,
+            "semantics": self.semantics,
+            "governance": self.governance,
         }
 
 
@@ -219,6 +223,12 @@ def load_config(home: str | Path | None = None, env: Mapping[str, str] | None = 
         == "strict",
         agent_max_lag=_bounded_int(
             source, "ATWINTOLOGY_AGENT_MAX_LAG", 64, 0, 100_000
+        ),
+        semantics=_choice(
+            source, "ATWINTOLOGY_SEMANTICS", "auto", ("auto", "on", "off")
+        ),
+        governance=_choice(
+            source, "ATWINTOLOGY_GOVERNANCE", "current", ("current", "steward")
         ),
     )
 
