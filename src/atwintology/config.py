@@ -12,6 +12,7 @@ from .errors import ConfigError
 
 DEFAULT_PORT = 8755
 DEFAULT_HOME = ".atwintology"
+DEFAULT_IRI_BASE = "https://atwintology.example/id/"
 
 
 def _text(env: Mapping[str, str], name: str, default: str = "") -> str:
@@ -75,10 +76,31 @@ def _origins(env: Mapping[str, str]) -> tuple[str, ...]:
     return tuple(item.strip().rstrip("/") for item in raw.split(",") if item.strip())
 
 
+def _iri_base(env: Mapping[str, str], name: str, default: str) -> str:
+    raw = _text(env, name, default) or default
+    try:
+        parts = urlsplit(raw)
+        valid = (
+            parts.scheme in {"http", "https"}
+            and bool(parts.netloc)
+            and not parts.query
+            and not parts.fragment
+        )
+        parts.port
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ConfigError(
+            f"{name} must be an absolute http(s) IRI prefix without query or fragment"
+        )
+    return raw if raw.endswith("/") else raw + "/"
+
+
 @dataclass(frozen=True)
 class Config:
     home: Path
     db_path: Path
+    iri_base: str = DEFAULT_IRI_BASE
     host: str = "127.0.0.1"
     port: int = DEFAULT_PORT
     token: str = ""
@@ -114,6 +136,7 @@ class Config:
         return {
             "home": str(self.home),
             "database": str(self.db_path),
+            "iri_base": self.iri_base,
             "host": self.host,
             "port": self.port,
             "auth_required": bool(self.token),
@@ -153,6 +176,7 @@ def load_config(home: str | Path | None = None, env: Mapping[str, str] | None = 
     return Config(
         home=root,
         db_path=db_path,
+        iri_base=_iri_base(source, "ATWINTOLOGY_IRI_BASE", DEFAULT_IRI_BASE),
         host=host,
         port=_bounded_int(source, "ATWINTOLOGY_PORT", DEFAULT_PORT, 1, 65535),
         token=token,

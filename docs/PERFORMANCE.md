@@ -63,6 +63,30 @@ one agent client, kept 1,000 events, saw `has_more` on the page, and got
 `resync_required: true` with `min_cursor: 1001` for the old cursor after the
 prune. This is local host-load data, not a capacity guarantee.
 
+### Semantic layer probe
+
+Measured on 2026-12-24 on the same host, Python 3.14.0, hash embeddings, against
+the synthetic demo store: 154 terms, 155 senses, 48 revisions, 44 observations,
+34 approvals. The graph was materialized without occurrences (4,582 triples,
+including the T-Box).
+
+| Path | Measured |
+| --- | --- |
+| materialize graph (no occurrences) | 0.23 s |
+| SHACL (12 shapes) | 3.71 s |
+| OWL-RL closure | 4.93 s |
+| full validate (SHACL + OWL-RL + digest) | 8.52 s |
+
+This is a demo-store probe, not a 2,000-term semantic benchmark. The SHACL
+reverse-revision checks target `Definition` nodes so the cost tracks the smaller
+revision set (9.16 s of SHACL before that change). Approval validates a focus
+neighbourhood, not the owner, so an approval is cheaper than a full owner run.
+The browser does not validate on page load; `ontology validate` and the
+Semantics view's Run check are on-demand, and the SPARQL worker is bounded
+separately (30 s, 1,000 rows). The OWL-RL closure is the dominant cost and grows
+with the graph; it is reported rather than hidden behind a fixed timeout that
+would claim a validation that never finished.
+
 ## What changed
 
 - **Clarification scoring is vectorized and cached.** The service no longer
@@ -142,7 +166,7 @@ abstention, matched-sense search, a search score floor, relation-aware
 translation, provenance-only revisions, per-owner clarification caps, measured
 confidence, worker retry/lease behavior, crash replay, receipt lookup,
 read-path cache hygiene, language-mesh cursors, typed acts, strict sync refusal,
-owner scoping, idempotency, prune/resync, and schema 4 migration. Model-call
+owner scoping, idempotency, prune/resync, and schema 1–5 migrations. Model-call
 batching in the worker is covered by a normal
 invariant test. One expected-fail probe remains for per-item SQL commits. The
 calibration record now stores the embedding space and a measured definition-pair

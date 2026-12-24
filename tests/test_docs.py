@@ -16,6 +16,7 @@ def test_required_project_documents_exist():
         "docs/ARCHITECTURE.md",
         "docs/API.md",
         "docs/DATA_MODEL.md",
+        "docs/ONTOLOGY.md",
         "docs/SECURITY.md",
         "docs/LIMITS.md",
         "docs/AGENT_INTEGRATION.md",
@@ -43,6 +44,16 @@ def test_the_repository_skill_matches_the_installed_skill():
     )
     repository_skill = (ROOT / "skill" / "SKILL.md").read_text(encoding="utf-8")
     assert package_skill == repository_skill
+
+
+def test_ontology_document_records_the_source_lineage():
+    text = (ROOT / "docs" / "ONTOLOGY.md").read_text(encoding="utf-8")
+    assert "lbFjTa9NO3A" in text
+    assert "vW82N1Jrt7o" in text
+    assert "context-ontology-accelerator" in text
+    assert "ontologies-101.pdf" in text
+    assert "Deliberate deviations" in text
+    assert "nobody can guess that for us" in text
 
 
 def test_architecture_does_not_overclaim_removed_features():

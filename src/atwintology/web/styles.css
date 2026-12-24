@@ -3375,3 +3375,122 @@ select:focus {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Semantics and approval
+   -------------------------------------------------------------------------- */
+
+.chip.is-approved {
+  border-color: #b6c69b;
+  color: var(--ink);
+}
+
+.chip.is-warning {
+  border-color: var(--stamp);
+  color: var(--ink);
+}
+
+.provisional-badge.is-approved {
+  border-style: solid;
+  border-color: #b6c69b;
+  color: var(--ink-2);
+}
+
+.btn-small {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 10px;
+}
+
+.ontology-facts {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
+.ontology-facts > div {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+
+.ontology-facts code,
+.ontology-iri {
+  font-family: var(--mono);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.ontology-iri {
+  color: var(--ink-3);
+}
+
+.ontology-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 14px;
+}
+
+.ontology-rules {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.ontology-rule {
+  padding-top: 12px;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.ontology-rule:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.ontology-rule p {
+  margin: 0 0 4px;
+}
+
+.ontology-class-table {
+  min-width: 560px;
+}
+
+.query-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.query-form textarea {
+  min-height: 190px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.query-form input[type="number"] {
+  width: 92px;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+.ontology-query-result {
+  margin-top: 16px;
+}
+
+.ontology-query-result .table-wrap {
+  margin-top: 10px;
+}
+
+@media (max-width: 760px) {
+  .ontology-facts > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}

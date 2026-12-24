@@ -16,7 +16,7 @@ class AtwintologyError(Exception):
         if hint:
             self.hint = hint
 
-    def public(self) -> dict[str, str]:
+    def public(self) -> dict[str, Any]:
         return {
             "code": self.code,
             "message": self.message,
@@ -131,6 +131,33 @@ class StorageError(AtwintologyError):
     code = "storage_error"
     status = 500
     hint = "Check the data directory and run the doctor command."
+
+
+class ValidationFailedError(AtwintologyError):
+    code = "validation_failed"
+    status = 422
+    hint = "Fix the records listed in the validation report and retry."
+
+    def __init__(self, report: dict[str, Any]) -> None:
+        self.report = report
+        super().__init__("The data does not conform to the shapes; the change was not made")
+
+    def public(self) -> dict[str, Any]:
+        payload = super().public()
+        payload["validation"] = self.report
+        return payload
+
+
+class QueryTimeout(AtwintologyError):
+    code = "query_timeout"
+    status = 504
+    hint = "Write a smaller query. The SPARQL limits are in docs/LIMITS.md."
+
+
+class SemanticError(AtwintologyError):
+    code = "semantic_error"
+    status = 500
+    hint = "Run doctor; the semantic graph could not be built or queried."
 
 
 class ConfigError(AtwintologyError):

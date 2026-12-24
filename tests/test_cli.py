@@ -39,6 +39,107 @@ def test_help_and_init(tmp_path):
     assert payload["lexicons"][0]["id"] == "human:alice"
 
 
+def test_ontology_and_approval_commands(tmp_path):
+    assert run_cli(tmp_path, "init", "--owner", "alice").returncode == 0
+    human = run_cli(
+        tmp_path,
+        "define",
+        "safe",
+        "covered by tests and reversible",
+        "--owner",
+        "alice",
+        "--json",
+    )
+    assert human.returncode == 0, human.stderr
+    human_payload = json.loads(human.stdout)
+    assert "approval" not in human_payload
+    agent = run_cli(
+        tmp_path,
+        "define",
+        "safe",
+        "reversible only",
+        "--owner",
+        "alice",
+        "--scope",
+        "agent",
+        "--model",
+        "atlas",
+        "--json",
+    )
+    assert agent.returncode == 0, agent.stderr
+    agent_payload = json.loads(agent.stdout)
+    assert "approval" not in agent_payload
+
+    result = run_cli(tmp_path, "ontology", "describe", "--owner", "alice", "--json")
+    assert result.returncode == 0, result.stderr
+    described = json.loads(result.stdout)
+    assert any(item["label"] == "Sense" for item in described["classes"])
+
+    result = run_cli(tmp_path, "ontology", "validate", "--owner", "alice", "--json")
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["conforms"] is True
+    assert report["owl"]["consistent"] is True
+
+    result = run_cli(tmp_path, "ontology", "query", "--owner", "alice", "--query", "ASK { ?s a atw:Sense }")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["boolean"] is True
+
+    target = tmp_path / "export.ttl"
+    result = run_cli(
+        tmp_path,
+        "ontology",
+        "export",
+        "--owner",
+        "alice",
+        "--format",
+        "turtle",
+        "--output",
+        str(target),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "@prefix atw:" in target.read_text(encoding="utf-8")
+
+    result = run_cli(tmp_path, "ontology", "mappings")
+    assert result.returncode == 0, result.stderr
+    assert "rr:TriplesMap" in result.stdout
+
+    result = run_cli(
+        tmp_path,
+        "approve",
+        "--owner",
+        "alice",
+        "--sense-id",
+        str(agent_payload["sense_id"]),
+        "--note",
+        "the agent's narrower meaning is governed",
+        "--json",
+    )
+    assert result.returncode == 0, result.stderr
+    approved = json.loads(result.stdout)
+    assert approved["approved"] is True
+
+    result = run_cli(tmp_path, "approvals", "--owner", "alice", "--json")
+    assert result.returncode == 0, result.stderr
+    history = json.loads(result.stdout)
+    assert any(
+        row["decision"] == "approve" and row["sense_id"] == agent_payload["sense_id"]
+        for row in history
+    )
+
+    result = run_cli(
+        tmp_path,
+        "withdraw",
+        "--owner",
+        "alice",
+        "--sense-id",
+        str(agent_payload["sense_id"]),
+        "--json",
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["withdrawn"] is True
+
+
 def test_ingest_look_search_and_define(tmp_path):
     assert run_cli(tmp_path, "init", "--owner", "alice").returncode == 0
     result = run_cli(

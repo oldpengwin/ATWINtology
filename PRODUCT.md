@@ -8,7 +8,8 @@ web
 
 ## Stack
 
-A local Python 3.10+ service with SQLite (WAL, FTS5), numeric vectors, and a
+A local Python 3.10+ service with SQLite (WAL, FTS5), numeric vectors, an
+explicit open-standards semantic layer (RDF, RDFS, OWL-RL, SHACL, R2RML), and a
 zero-build HTML/CSS/JS interface. The command line and HTTP API use the same
 engine. No hosted account, browser extension, or required model vendor.
 
@@ -24,19 +25,30 @@ utterance rendered in their own vocabulary.
 
 ATWINtology keeps a private, changing dictionary of how an individual uses
 words and how that usage changes over time. It records each use with a
-timestamp and context, attaches definitions and local embeddings, builds a
-semantic map, and translates meaning between two vocabularies. The product
-succeeds when a fresh installation can capture a real conversation, produce a
-browsable entry and map position, and translate a custom term for another
-person without an external service.
+timestamp and context, attaches definitions and local embeddings, writes the
+meaning down as open-standard RDF with SHACL checks and an R2RML mapping back to
+SQLite, builds a semantic map, and translates meaning between two vocabularies.
+A human steward approves the exact revision that is governed; agent and model
+proposals remain visible but are not authoritative. The product succeeds when a
+fresh installation can capture a real conversation, produce a browsable entry
+and map position, approve an exact revision, validate and export the semantic
+graph, and translate a custom term for another person without an external
+service.
 
 ## Positioning
 
 Most dictionaries store a word once. ATWINtology stores the observed life of a
 word: its use history, definition revisions, provenance, confidence, and
-movement through meaning. Meaning is represented as continuous vector space,
-not as a fixed tree or a hand-authored graph. The same mechanism serves human
-reading, agent tools, and low-friction cross-person translation.
+movement through meaning. The meaning is written down: RDF facts, RDFS kinds,
+OWL rules, SHACL checks, and mappings back to the tables where the data lives.
+Vectors are a retrieval index over those written definitions, not a substitute
+for them. The same mechanism serves human reading, agent tools, low-friction
+cross-person translation, and a steward's approval of the exact revision that
+is governed.
+
+The design is taken from Martin Ristov's *Ontologies 101* and the AWS Context
+Ontology Accelerator: an explicit T-Box, a mapped A-Box, closed-world checks,
+and a human in control of every governed element.
 
 ## Operating Context
 
@@ -49,7 +61,11 @@ reading, agent tools, and low-friction cross-person translation.
   sense. A private vocabulary passed outside that feed is the tunnel this design
   removes; the shared record is the update.
 - The person reviews words, definition history, trend lines, the semantic grid,
-  and unresolved distinctions in the browser.
+  unresolved distinctions, the semantic layer (classes, rules, mappings,
+  SHACL/OWL report and bounded SPARQL), and approval state in the browser.
+- A person or an owner-authorised human credential approves the exact revision
+  that is governed. An agent credential cannot approve, and a later agent
+  revision never moves the approved pointer.
 - Collaborators can translate a message from one person's lexicon into another
   person's vocabulary while keeping the underlying concept visible.
 - The data stays on the person's machine by default. Configured model endpoints
@@ -68,6 +84,14 @@ reading, agent tools, and low-friction cross-person translation.
   `confirm`, `defer`, `clarify`), a strict sync gate on agent writes, and visible
   lag. The feed is semantic, not every observation, so it scales by deltas rather
   than full-lexicon polling.
+- Write the meaning as explicit RDF/RDFS/OWL/SHACL semantics over an R2RML
+  mapping, materialized from SQLite on demand. Expose describe, validation,
+  RDF export and a bounded, read-only, owner-scoped SPARQL surface.
+- Keep an append-only approval log and a single approved-revision pointer per
+  sense. A human, agent, model, imported or surface-only meaning stays a
+  proposal until a human explicitly approves one exact revision. Approval
+  validates the focus neighbourhood and binds the revision and the validation
+  digest; the normal write path does not run the reasoner.
 - Show the observed spellings and conservative stem hint beside the word, and
   the speaker-role/source/author distribution behind its use.
 - Keep definition revisions instead of flattening them into one string.
@@ -100,7 +124,7 @@ must come from measurements made on the running product.
 ## Product Principles
 
 1. **The history is the meaning.** A definition without its revisions,
-   evidence, and dates is incomplete.
+   evidence, dates and approval state is incomplete.
 2. **Local first, explicit network.** The default path is a loopback service
    and local files. A model endpoint is configuration, not a hidden dependency.
 3. **Agent-agnostic by construction.** The interface is a CLI and an HTTP API;
@@ -109,6 +133,12 @@ must come from measurements made on the running product.
    answerable question instead of a silent merge.
 5. **Transparent translation.** Show the concept and confidence behind every
    substitution so a person can disagree with the machine.
+6. **Write the meaning down.** Facts, kinds, rules, checks and mappings are
+   explicit open-standard data, not an inference hidden in application code.
+   Vectors help retrieval; they do not decide what is true.
+7. **A human owns the governed meaning.** Approval names one exact revision and
+   its validation receipt. Agents propose; a person approves or withdraws, and
+   the record never pretends the machine decided.
 
 ## Accessibility & Inclusion
 

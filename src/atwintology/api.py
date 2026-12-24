@@ -601,6 +601,65 @@ class ApiHandler(BaseHTTPRequestHandler):
                 200, runtime.service.language_agents(owner=owner, principal=principal)
             )
             return 200
+        if path == f"{API_PREFIX}/ontology":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            self._send_json(200, runtime.semantics.describe(owner))
+            return 200
+        if path == f"{API_PREFIX}/ontology/validate":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            self._send_json(
+                200,
+                runtime.semantics.validate(
+                    owner,
+                    include_occurrences=_flag_query(query, "occurrences", False),
+                ),
+            )
+            return 200
+        if path == f"{API_PREFIX}/ontology/export":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            exported = runtime.semantics.export(
+                owner,
+                _optional(query, "format") or "turtle",
+                include_occurrences=_flag_query(query, "occurrences", True),
+            )
+            self._send_text(200, exported["text"], exported["media_type"])
+            return 200
+        if path == f"{API_PREFIX}/ontology/mappings":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            self._send_text(
+                200,
+                runtime.semantics.mappings(),
+                "text/turtle; charset=utf-8",
+            )
+            return 200
+        if path == f"{API_PREFIX}/approvals":
+            owner = _required(query, "owner")
+            _require_owner_read(principal, owner)
+            sense_id = None
+            raw_sense = _optional(query, "sense_id")
+            if raw_sense is not None:
+                try:
+                    sense_id = int(raw_sense)
+                except ValueError as exc:
+                    raise ValidationError(
+                        "query parameter 'sense_id' must be an integer"
+                    ) from exc
+            self._send_json(
+                200,
+                {
+                    "approvals": runtime.service.list_approvals(
+                        owner,
+                        sense_id=sense_id,
+                        limit=_int_query(query, "limit", 100),
+                        principal=principal,
+                    )
+                },
+            )
+            return 200
         raise NotFoundError("Route not found")
 
     def _post(self, path: str, principal: Principal | None) -> int:
@@ -671,6 +730,38 @@ class ApiHandler(BaseHTTPRequestHandler):
             body = self._read_json()
             result = runtime.service.language_prune(
                 owner=_required_body(body, "owner"), keep=body.get("keep", 10_000)
+            )
+            self._send_json(200, result)
+            return 200
+        if path == f"{API_PREFIX}/ontology/sparql":
+            body = self._read_json()
+            owner = _body_owner(body, principal)
+            _require_owner_read(principal, owner)
+            infer = body.get("infer", True)
+            if not isinstance(infer, bool):
+                raise ValidationError("infer must be a boolean")
+            result = runtime.semantics.query(
+                owner,
+                _required_body(body, "query"),
+                limit=body.get("limit", 200),
+                infer=infer,
+            )
+            self._send_json(200, result)
+            return 200
+        if path == f"{API_PREFIX}/approve":
+            body = self._read_json()
+            owner = _body_owner(body, principal)
+            _require_owner_read(principal, owner)
+            withdraw = body.get("withdraw", False)
+            if not isinstance(withdraw, bool):
+                raise ValidationError("withdraw must be a boolean")
+            result = runtime.service.approve(
+                owner=owner,
+                sense_id=_required_body(body, "sense_id"),
+                revision_id=body.get("revision_id"),
+                withdraw=withdraw,
+                note=body.get("note"),
+                principal=principal,
             )
             self._send_json(200, result)
             return 200
@@ -932,6 +1023,18 @@ def _int_query(query: dict[str, list[str]], name: str, default: int) -> int:
         return int(raw)
     except ValueError as exc:
         raise ValidationError(f"query parameter '{name}' must be an integer") from exc
+
+
+def _flag_query(query: dict[str, list[str]], name: str, default: bool) -> bool:
+    raw = _optional(query, name)
+    if raw is None:
+        return default
+    value = raw.lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ValidationError(f"query parameter '{name}' must be true or false")
 
 
 def _scope(query: dict[str, list[str]]) -> str:

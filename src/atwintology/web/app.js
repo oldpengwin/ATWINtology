@@ -26,7 +26,25 @@ const state = {
   lexicon: { query: "", sort: "usage", offset: 0, limit: 50, data: null, loadToken: 0 },
   map: { zoom: 1, data: null, view: null },
   liveMaps: new Set(),
-  sheet: { open: false, term: "", data: null, returnFocus: null, loadToken: 0 },
+  ontology: {
+    data: null,
+    validation: null,
+    validationError: null,
+    validatedAt: null,
+    result: null,
+    queryError: null,
+    query: "SELECT ?term ?sense ?definition WHERE {\n  ?sense a atw:Sense ;\n         skos:prefLabel ?term ;\n         skos:definition ?definition .\n}\nORDER BY ?term LIMIT 40",
+    error: null,
+    loadToken: 0,
+  },
+  sheet: {
+    open: false,
+    term: "",
+    data: null,
+    approvals: [],
+    returnFocus: null,
+    loadToken: 0,
+  },
   translate: {
     targetOwner: "",
     targetScope: "human",
@@ -206,7 +224,7 @@ function saveTargetPrefs() {
 
 function routeFromHash() {
   const raw = location.hash.replace(/^#\/?/, "").split("?")[0];
-  if (["overview", "lexicon", "map", "translate", "bridge"].includes(raw)) return raw;
+  if (["overview", "lexicon", "map", "ontology", "translate", "bridge"].includes(raw)) return raw;
   return "overview";
 }
 
@@ -280,6 +298,7 @@ async function apiFetch(path, { method = "GET", body = null, timeout = 60000 } =
     );
     failure.code = payload?.error?.code || "http_error";
     failure.hint = payload?.error?.hint || "";
+    failure.validation = payload?.error?.validation || null;
     failure.status = response.status;
     if (response.status === 401) {
       clearToken();
@@ -287,7 +306,72 @@ async function apiFetch(path, { method = "GET", body = null, timeout = 60000 } =
     }
     throw failure;
   }
+  if (method !== "GET" && isOntologyChanging(path)) {
+    state.ontology.validation = null;
+    state.ontology.validationError = null;
+    state.ontology.validatedAt = null;
+    state.ontology.result = null;
+  }
   return payload;
+}
+
+function isOntologyChanging(path) {
+  return (
+    path === "/define" ||
+    path === "/ingest" ||
+    path === "/approve" ||
+    path === "/language/act" ||
+    path.startsWith("/clarifications/")
+  );
+}
+
+async function apiText(path, { timeout = 120000 } = {}) {
+  const headers = {
+    Accept: "text/turtle, application/n-triples, application/rdf+xml, application/ld+json",
+  };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  let response;
+  try {
+    response = await fetch(`${API}${path}`, {
+      headers,
+      signal: controller.signal,
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+  } catch (error) {
+    clearTimeout(timer);
+    const failure = new Error(
+      error.name === "AbortError"
+        ? "The semantic export took too long."
+        : "The local service is not reachable."
+    );
+    failure.code = error.name === "AbortError" ? "timeout" : "offline";
+    throw failure;
+  }
+  clearTimeout(timer);
+  const text = await response.text();
+  if (!response.ok) {
+    let payload = null;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = null;
+    }
+    const failure = new Error(
+      payload?.error?.message || `The service returned HTTP ${response.status}.`
+    );
+    failure.code = payload?.error?.code || "http_error";
+    failure.hint = payload?.error?.hint || "";
+    if (response.status === 401) {
+      clearToken();
+      showAuthGate("That credential is not valid for this ledger.");
+    }
+    throw failure;
+  }
+  return text;
 }
 
 async function fetchHealth() {
@@ -554,6 +638,11 @@ async function setOwner(owner) {
   state.lexicon.data = null;
   state.map.zoom = 1;
   state.translate.result = null;
+  state.ontology.validation = null;
+  state.ontology.validationError = null;
+  state.ontology.validatedAt = null;
+  state.ontology.result = null;
+  state.ontology.queryError = null;
   savePrefs();
   try {
     await loadLexicons();
@@ -681,6 +770,9 @@ function renderRoute({ preserveSheet = false } = {}) {
       break;
     case "map":
       renderMap();
+      break;
+    case "ontology":
+      renderOntology();
       break;
     case "translate":
       renderTranslate();
@@ -1554,6 +1646,13 @@ function renderLexiconResults(data, container, line) {
   const tbody = h("tbody");
   for (const item of items) {
     const provisional = Boolean(item.provisional);
+    const approved =
+      Boolean(item.approved) &&
+      typeof item.approved_definition === "string" &&
+      item.approved_definition.trim();
+    const shownDefinition = approved
+      ? item.approved_definition
+      : item.definition;
     const word = h(
       "button",
       {
@@ -1566,7 +1665,16 @@ function renderLexiconResults(data, container, line) {
     );
     const definitionLead = provisional
       ? h("span", { class: "no-definition", text: "No definition yet." })
-      : document.createTextNode(item.definition);
+      : document.createTextNode(shownDefinition);
+    const approvalBadge = provisional
+      ? h("span", { class: "provisional-badge", text: "provisional" })
+      : h(
+          "span",
+          { class: `provisional-badge${approved ? " is-approved" : ""}` },
+          approved
+            ? `approved${item.approved_stale ? " · newer revision" : ""}`
+            : "proposal"
+        );
     tbody.append(
       h(
         "tr",
@@ -1576,7 +1684,7 @@ function renderLexiconResults(data, container, line) {
           "td",
           { class: "definition-cell" },
           definitionLead,
-          provisional ? h("span", { class: "provisional-badge", text: "provisional" }) : null
+          approvalBadge
         ),
         h(
           "td",
@@ -1906,7 +2014,11 @@ class SemanticMap {
     if (node) {
       this.tooltip.replaceChildren(
         h("strong", { text: node.term }),
-        h("span", { text: node.provisional ? "No definition yet." : node.definition || "No definition yet." }),
+        h("span", {
+          text: node.provisional
+            ? "No definition yet."
+            : node.approved_definition || node.definition || "No definition yet.",
+        }),
         h("small", { text: `${numeric(node.usage)} uses · ${node.lexicons?.length || 1} lane${(node.lexicons?.length || 1) === 1 ? "" : "s"}` })
       );
       this.tooltip.classList.add("is-visible");
@@ -2074,13 +2186,663 @@ function cellList(data) {
           "button",
           {
             type: "button",
-            title: node.provisional ? "No definition yet." : node.definition,
+            title: node.provisional
+              ? "No definition yet."
+              : node.approved_definition || node.definition,
             onClick: () => openWordSheet(node.norm),
           },
           node.term
         )
       )
   );
+}
+
+function downloadText(filename, text, type) {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const link = h("a", { href: url, download: filename });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function ontologyShort(value) {
+  return String(value || "").slice(0, 16);
+}
+
+function ontologyLocal(iri) {
+  return String(iri || "").split("#").pop().split("/").pop();
+}
+
+function ontologyClassMapping(item) {
+  const tables = [...new Set((item.mapped_by || []).map((entry) => entry.table))];
+  if (tables.length) return tables.join(", ");
+  const iri = String(item.iri || "");
+  if (iri.endsWith("#HumanLexicon") || iri.endsWith("#AgentLexicon")) {
+    return "OWL hasValue inference";
+  }
+  return "—";
+}
+
+async function renderOntology() {
+  const view = $("#view");
+  const token = state.renderToken;
+  const loadToken = ++state.ontology.loadToken;
+  const head = pageHead({
+    title: "Semantics",
+    lede:
+      "The written meaning layer behind the words: RDF facts, OWL rules, SHACL checks, and the mapping back to SQLite.",
+    aside: h(
+      "div",
+      {},
+      h("strong", { text: "Read-only graph" }),
+      "T-Box + on-demand A-Box",
+      h("br"),
+      h("span", { text: "open standards, not a private engine" })
+    ),
+  });
+  view.replaceChildren(head, pageSkeleton());
+  try {
+    const data = await apiFetch(`/ontology?owner=${encodeURIComponent(state.owner)}`, {
+      timeout: 60000,
+    });
+    if (token !== state.renderToken || loadToken !== state.ontology.loadToken) return;
+    state.ontology.data = data;
+    state.ontology.error = null;
+    view.replaceChildren(buildOntologyPage(state.ontology.data));
+  } catch (error) {
+    if (
+      token !== state.renderToken ||
+      loadToken !== state.ontology.loadToken ||
+      error.code === "unauthorized"
+    ) {
+      return;
+    }
+    state.ontology.error = error;
+    view.replaceChildren(head, errorState(error, "Retry"));
+  }
+}
+
+function buildValidationPanel() {
+  const ontology = state.ontology;
+  const validation = ontology.validation;
+  const nodes = [
+    h(
+      "div",
+      { class: "panel-head" },
+      h("h2", { text: "Closed-world check" }),
+      h("span", { class: "meta-label", text: "SHACL + OWL-RL" })
+    ),
+  ];
+  if (ontology.validationError) {
+    nodes.push(
+      h("p", {
+        class: "field-note",
+        text: `The check could not complete: ${ontology.validationError.hint || ontology.validationError.message}`,
+      })
+    );
+    return h("section", { class: "panel panel-pad" }, ...nodes);
+  }
+  if (!validation) {
+    nodes.push(
+      h("p", {
+        class: "field-note",
+        text: "No check has run in this session. Validation materializes the owner's graph and runs SHACL plus OWL-RL; run it when you want the current report.",
+      }),
+      h(
+        "div",
+        { class: "ontology-actions" },
+        h(
+          "button",
+          {
+            class: "btn btn-ink",
+            type: "button",
+            onClick: () => runOntologyValidation(),
+          },
+          "Run check"
+        )
+      )
+    );
+    return h("section", { class: "panel panel-pad" }, ...nodes);
+  }
+  const owl = validation.owl || {};
+  nodes.push(
+    h(
+      "div",
+      { class: "sense-meta" },
+      h("span", {
+        class: `chip${validation.conforms ? " is-approved" : " is-warning"}`,
+        text: validation.conforms ? "conforms" : "does not conform",
+      }),
+      h("span", {
+        class: "chip",
+        text: `${numeric(validation.shacl_result_count)} SHACL result${validation.shacl_result_count === 1 ? "" : "s"}`,
+      }),
+      h("span", {
+        class: `chip${owl.consistent ? "" : " is-warning"}`,
+        text: owl.consistent ? "OWL consistent" : "OWL inconsistent",
+      }),
+      h("span", {
+        class: "chip",
+        text: `${numeric(validation.dangling_count)} dangling reference${validation.dangling_count === 1 ? "" : "s"}`,
+      })
+    )
+  );
+  nodes.push(
+    h("p", {
+      class: "field-note",
+      text: `Graph ${ontologyShort(validation.digest)} · ${numeric(validation.triples)} triples · checked ${formatDateTime(ontology.validatedAt || Date.now())}. SHACL ${validation.shacl_conforms ? "passed" : "failed"}; the OWL-RL reasoner added ${numeric(owl.inferred_triples || 0)} triples.`,
+    })
+  );
+  if (validation.conforms) {
+    nodes.push(
+      h("p", {
+        class: "field-note",
+        text: "No SHACL violations, no OWL contradictions, and no dangling mapping references.",
+      })
+    );
+  }
+  if (validation.results?.length) {
+    nodes.push(
+      h(
+        "div",
+        { class: "ontology-rules" },
+        ...validation.results.slice(0, 12).map((result) =>
+          h(
+            "div",
+            { class: "ontology-rule" },
+            h(
+              "p",
+              {},
+              h("strong", { text: ontologyLocal(result.focus) }),
+              " ",
+              h("code", { text: ontologyLocal(result.path) || "—" })
+            ),
+            h("p", { class: "field-note", text: result.message || result.constraint || "SHACL violation" })
+          )
+        )
+      )
+    );
+  }
+  if (owl.contradictions?.length) {
+    nodes.push(
+      h("p", { class: "field-note", text: "OWL contradictions:" }),
+      ...owl.contradictions.slice(0, 6).map((item) =>
+        h("p", {
+          class: "field-note",
+          text: `${ontologyLocal(item.iri)} is typed ${(item.types || []).map(ontologyLocal).join(" and ")} (${item.rule}).`,
+        })
+      )
+    );
+  }
+  if (owl.inferred_same_as_count) {
+    nodes.push(
+      h("p", {
+        class: "field-note",
+        text: `OWL inferred ${numeric(owl.inferred_same_as_count)} owl:sameAs link${owl.inferred_same_as_count === 1 ? "" : "s"} from functional properties. They are reported, never used to merge two people's lanes or two terms.`,
+      })
+    );
+  }
+  if (validation.dangling?.length) {
+    nodes.push(
+      h(
+        "div",
+        { class: "ontology-rules" },
+        ...validation.dangling.slice(0, 6).map((item) =>
+          h("p", {
+            class: "field-note",
+            text: `${item.map} → ${ontologyLocal(item.parent)} missing for ${ontologyLocal(item.subject)} (${ontologyLocal(item.predicate)}).`,
+          })
+        )
+      )
+    );
+  }
+  return h("section", { class: "panel panel-pad" }, ...nodes);
+}
+
+function buildQueryResult() {
+  const ontology = state.ontology;
+  if (ontology.queryError) {
+    return h("p", {
+      class: "field-note",
+      text: ontology.queryError.hint || ontology.queryError.message,
+    });
+  }
+  const result = ontology.result;
+  if (!result) {
+    return h("p", {
+      class: "field-note",
+      text: "No query has been run in this session. Prefixes atw, skos, rdf, rdfs, owl, xsd, schema and prov are bound.",
+    });
+  }
+  const columns = result.columns || [];
+  const rows = result.rows || [];
+  const nodes = [
+    h("p", {
+      class: "field-note",
+      text: `${numeric(result.row_count)} row${result.row_count === 1 ? "" : "s"}${result.truncated ? " · limit hit" : ""} · inference ${result.inferred ? "on" : "off"} · ${numeric(result.inferred_triples || 0)} inferred triples · graph ${ontologyShort(result.digest)}`,
+    }),
+  ];
+  const contradictions = result.contradictions || [];
+  const warnings = result.warnings || [];
+  if (contradictions.length || warnings.length) {
+    nodes.push(
+      h(
+        "div",
+        { class: "sense-meta" },
+        warnings.length
+          ? h("span", {
+              class: "chip is-warning",
+              text: `${warnings.length} inferred owl:sameAs`,
+            })
+          : null,
+        contradictions.length
+          ? h("span", {
+              class: "chip is-warning",
+              text: `${contradictions.length} contradiction${contradictions.length === 1 ? "" : "s"}`,
+            })
+          : null
+      )
+    );
+  }
+  for (const item of contradictions.slice(0, 5)) {
+    nodes.push(
+      h("p", {
+        class: "field-note",
+        text: `Contradiction: ${ontologyLocal(item.iri)} is typed ${(item.types || []).map(ontologyLocal).join(" and ")} (${item.rule}).`,
+      })
+    );
+  }
+  for (const warning of warnings.slice(0, 5)) {
+    nodes.push(
+      h("p", {
+        class: "field-note",
+        text: `Inferred owl:sameAs: ${ontologyLocal(warning.from)} ≡ ${ontologyLocal(warning.to)} (reported, not merged).`,
+      })
+    );
+  }
+  if (!columns.length || !rows.length) {
+    nodes.push(h("p", { class: "field-note", text: "The query returned no rows." }));
+    return h("div", {}, ...nodes);
+  }
+  const table = h(
+    "table",
+    { class: "term-table" },
+    h("caption", { class: "sr-only", text: "SPARQL query results" }),
+    h(
+      "thead",
+      {},
+      h(
+        "tr",
+        {},
+        ...columns.map((column) => h("th", { scope: "col", text: column }))
+      )
+    ),
+    h(
+      "tbody",
+      {},
+      ...rows.map((row) =>
+        h(
+          "tr",
+          {},
+          ...columns.map((column) => {
+            const value = row[column];
+            return h("td", {
+              title: value ?? "",
+              text: value === null || value === undefined ? "—" : truncate(String(value), 240),
+            });
+          })
+        )
+      )
+    )
+  );
+  nodes.push(h("div", { class: "table-wrap" }, table));
+  return h("div", {}, ...nodes);
+}
+
+function buildOntologyPage(data) {
+  const classes = data.classes || [];
+  const properties = data.properties || [];
+  const rules = data.rules || [];
+  const root = h("div", { class: "ontology-page" });
+  root.append(
+    pageHead({
+      title: "Semantics",
+      lede:
+        "The written meaning layer behind the words: RDF facts, OWL rules, SHACL checks, and the mapping back to SQLite.",
+      aside: h(
+        "div",
+        {},
+        h("strong", { text: "Built on written rules" }),
+        "RDF facts · RDFS kinds · OWL rules",
+        h("br"),
+        h("span", { text: "SHACL checks · R2RML mapping" })
+      ),
+    })
+  );
+  root.append(
+    h(
+      "div",
+      { class: "ledger-strip" },
+      metricCell(String(classes.length), "Classes"),
+      metricCell(String(properties.length), "Properties"),
+      metricCell(String(rules.length), "SHACL rules"),
+      metricCell(String((data.reused_classes || []).length), "Reused vocabularies")
+    )
+  );
+  const written = h(
+    "section",
+    { class: "panel panel-pad" },
+    h(
+      "div",
+      { class: "panel-head" },
+      h("h2", { text: "The written layer" }),
+      h("span", { class: "meta-label", text: "T-Box · shapes · mapping" })
+    ),
+    h(
+      "div",
+      { class: "ontology-facts" },
+      h("div", {}, h("span", { class: "meta-label", text: "Namespace" }), h("code", { text: data.vocabulary })),
+      h("div", {}, h("span", { class: "meta-label", text: "Instance IRIs" }), h("code", { text: data.iri_base })),
+      h("div", {}, h("span", { class: "meta-label", text: "T-Box digest" }), h("code", { text: `sha256 ${ontologyShort(data.tbox_digest)}` })),
+      h("div", {}, h("span", { class: "meta-label", text: "Shapes digest" }), h("code", { text: `sha256 ${ontologyShort(data.shapes_digest)}` })),
+      h("div", {}, h("span", { class: "meta-label", text: "Mapping digest" }), h("code", { text: `sha256 ${ontologyShort(data.mapping_digest)}` }))
+    ),
+    h("p", { class: "field-note", text: data.materialization }),
+    h("p", {
+      class: "field-note",
+      text: "The design follows Martin Ristov's Ontologies 101 and the AWS Context Ontology Accelerator: write the meaning down in open standards, reason over it, check it closed-world, and map every class back to the table where its data lives. The graph is read from SQLite on demand; the store of record is unchanged.",
+    }),
+    h(
+      "div",
+      { class: "ontology-actions" },
+      h(
+        "button",
+        {
+          class: "btn btn-ink",
+          type: "button",
+          onClick: () => runOntologyValidation(),
+        },
+        state.ontology.validation || state.ontology.validationError
+          ? "Re-run check"
+          : "Run check"
+      ),
+      h(
+        "button",
+        {
+          class: "btn btn-ghost",
+          type: "button",
+          onClick: (event) => downloadOntology("turtle", event.currentTarget),
+        },
+        "Download Turtle"
+      ),
+      h(
+        "button",
+        {
+          class: "btn btn-ghost",
+          type: "button",
+          onClick: (event) => downloadMapping(event.currentTarget),
+        },
+        "Download R2RML"
+      )
+    )
+  );
+  root.append(h("div", { class: "overview-grid" }, written, buildValidationPanel()));
+  const classTable = h(
+    "table",
+    { class: "term-table ontology-class-table" },
+    h("caption", { class: "sr-only", text: "Classes and their mappings" }),
+    h(
+      "thead",
+      {},
+      h(
+        "tr",
+        {},
+        h("th", { scope: "col", text: "Class" }),
+        h("th", { scope: "col", text: "Instances" }),
+        h("th", { scope: "col", text: "Mapped by" })
+      )
+    ),
+    h(
+      "tbody",
+      {},
+      ...classes.map((item) =>
+        h(
+          "tr",
+          {},
+          h(
+            "td",
+            {},
+            h("strong", { text: item.label }),
+            h("br"),
+            h("code", { class: "ontology-iri", text: item.iri })
+          ),
+          h("td", { class: "num", text: numeric(item.count ?? 0) }),
+          h("td", { text: ontologyClassMapping(item) })
+        )
+      )
+    )
+  );
+  const classPanel = h(
+    "section",
+    { class: "panel panel-pad" },
+    h(
+      "div",
+      { class: "panel-head" },
+      h("h2", { text: "Classes and mappings" }),
+      h("span", { class: "meta-label", text: `${classes.length} classes` })
+    ),
+    h("p", {
+      class: "field-note",
+      text: "HumanLexicon and AgentLexicon are inferred by OWL from atw:kind; the other classes come from tables or the v_sense_index view. The mapping table is the only address book.",
+    }),
+    h("div", { class: "table-wrap" }, classTable)
+  );
+  const ruleItems = rules.map((rule) =>
+    h(
+      "div",
+      { class: "ontology-rule" },
+      h(
+        "p",
+        {},
+        h("strong", { text: ontologyLocal(rule.shape) }),
+        " · target ",
+        h("code", { text: ontologyLocal(rule.target) })
+      ),
+      ...(rule.messages || []).map((message) =>
+        h("p", { class: "field-note", text: message })
+      )
+    )
+  );
+  const rulesPanel = h(
+    "section",
+    { class: "panel panel-pad" },
+    h(
+      "div",
+      { class: "panel-head" },
+      h("h2", { text: "SHACL rules" }),
+      h("span", { class: "meta-label", text: `${rules.length} shapes` })
+    ),
+    h(
+      "div",
+      { class: "ontology-rules" },
+      ...(ruleItems.length
+        ? ruleItems
+        : [h("p", { class: "field-note", text: "No SHACL shapes are loaded." })])
+    )
+  );
+  root.append(h("div", { class: "overview-lower" }, classPanel, rulesPanel));
+
+  const textarea = h("textarea", {
+    id: "ontology-query",
+    rows: "9",
+    spellcheck: "false",
+    "aria-label": "SPARQL query",
+    onInput: (event) => {
+      state.ontology.query = event.target.value;
+    },
+  });
+  textarea.value = state.ontology.query;
+  const limitInput = h("input", {
+    id: "ontology-limit",
+    type: "number",
+    min: "1",
+    max: "1000",
+    value: "200",
+  });
+  const inferInput = h("input", { id: "ontology-infer", type: "checkbox", checked: true });
+  const form = h(
+    "form",
+    {
+      class: "query-form",
+      onSubmit: (event) => {
+        event.preventDefault();
+        state.ontology.query = textarea.value;
+        state.ontology.queryError = null;
+        const button = event.currentTarget.querySelector('button[type="submit"]');
+        runOntologyQuery(textarea.value, limitInput.value, inferInput.checked, button);
+      },
+    },
+    textarea,
+    h(
+      "div",
+      { class: "ontology-actions" },
+      h(
+        "label",
+        { for: "ontology-limit", class: "field-note" },
+        "Row limit ",
+        limitInput
+      ),
+      h(
+        "label",
+        { for: "ontology-infer", class: "check-row" },
+        inferInput,
+        h("span", { text: "Infer OWL-RL before querying" })
+      ),
+      h("button", { class: "btn btn-ink", type: "submit" }, "Run query")
+    )
+  );
+  root.append(
+    h(
+      "section",
+      { class: "panel panel-pad" },
+      h(
+        "div",
+        { class: "panel-head" },
+        h("h2", { text: "SPARQL" }),
+        h("span", { class: "meta-label", text: "owner-scoped · read-only" })
+      ),
+      h("p", {
+        class: "field-note",
+        text: "SELECT or ASK only. SERVICE, FROM, SPARQL Update, REGEX/REPLACE and unbounded paths are refused. The worker is capped at 30 seconds and 1,000 rows; prefixes are pre-bound.",
+      }),
+      form,
+      h("div", { class: "ontology-query-result" }, buildQueryResult())
+    )
+  );
+  return root;
+}
+
+async function runOntologyValidation() {
+  try {
+    const report = await apiFetch(
+      `/ontology/validate?owner=${encodeURIComponent(state.owner)}`,
+      { timeout: 180000 }
+    );
+    state.ontology.validation = report;
+    state.ontology.validationError = null;
+    state.ontology.validatedAt = Date.now();
+    toast(
+      report.conforms ? "The semantic graph conforms." : "The semantic graph needs attention.",
+      report.conforms ? "success" : "error",
+      5000
+    );
+    renderOntology();
+  } catch (error) {
+    if (error.code === "unauthorized") return;
+    state.ontology.validation = null;
+    state.ontology.validationError = error;
+    state.ontology.validatedAt = null;
+    renderOntology();
+    toast(error.hint || error.message, "error", 9000);
+  }
+}
+
+async function runOntologyQuery(query, limit, infer, button) {
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Querying…";
+  }
+  try {
+    const result = await apiFetch("/ontology/sparql", {
+      method: "POST",
+      body: {
+        owner: state.owner,
+        query,
+        limit: Number(limit) || 200,
+        infer: Boolean(infer),
+      },
+      timeout: 120000,
+    });
+    state.ontology.result = result;
+    state.ontology.queryError = null;
+    renderOntology();
+  } catch (error) {
+    if (error.code === "unauthorized") return;
+    state.ontology.result = null;
+    state.ontology.queryError = error;
+    renderOntology();
+    toast(error.hint || error.message, "error", 9000);
+  }
+}
+
+async function downloadOntology(format, button) {
+  const label = button?.textContent || "Download";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Preparing…";
+  }
+  try {
+    const text = await apiText(
+      `/ontology/export?owner=${encodeURIComponent(state.owner)}&format=${encodeURIComponent(format)}`
+    );
+    downloadText(
+      `atwintology-${state.owner}.${format === "turtle" ? "ttl" : format}`,
+      text,
+      format === "turtle" ? "text/turtle" : "text/plain"
+    );
+    toast("Export ready.", "success", 3000);
+  } catch (error) {
+    toast(error.hint || error.message, "error", 9000);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  }
+}
+
+async function downloadMapping(button) {
+  const label = button?.textContent || "Download";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Preparing…";
+  }
+  try {
+    const text = await apiText(
+      `/ontology/mappings?owner=${encodeURIComponent(state.owner)}`
+    );
+    downloadText("atwintology-mapping.ttl", text, "text/turtle");
+    toast("R2RML mapping ready.", "success", 3000);
+  } catch (error) {
+    toast(error.hint || error.message, "error", 9000);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  }
 }
 
 function renderMap() {
@@ -2319,6 +3081,7 @@ function closeSheet() {
   document.querySelector(".topbar").inert = false;
   state.sheet.open = false;
   state.sheet.data = null;
+  state.sheet.approvals = [];
   state.sheet.term = "";
   const returnFocus = state.sheet.returnFocus;
   state.sheet.returnFocus = null;
@@ -2334,18 +3097,105 @@ async function loadSheet(term) {
     h("div", { class: "skeleton skeleton-row" })
   );
   try {
-    const data = await apiFetch(`/term?${viewParams({ term })}`);
+    const [termResult, approvalResult] = await Promise.allSettled([
+      apiFetch(`/term?${viewParams({ term })}`),
+      apiFetch(`/approvals?${viewParams({ limit: 100 })}`),
+    ]);
     if (token !== state.sheet.loadToken) return;
+    if (termResult.status !== "fulfilled") throw termResult.reason;
+    const data = termResult.value;
+    const approvals =
+      approvalResult.status === "fulfilled"
+        ? approvalResult.value.approvals || []
+        : [];
     state.sheet.data = data;
+    state.sheet.approvals = approvals;
     $("#sheet-term").textContent = data.term;
-    body.replaceChildren(...buildSheet(data));
+    body.replaceChildren(...buildSheet(data, approvals));
   } catch (error) {
     if (token !== state.sheet.loadToken || error.code === "unauthorized") return;
     body.replaceChildren(errorState(error));
   }
 }
 
-function buildSheet(data) {
+function approvalActions(sense) {
+  if (!sense || sense.provisional) return null;
+  const buttons = [];
+  const currentRevision = sense.current_revision_id;
+  if (!sense.approved) {
+    buttons.push(
+      h(
+        "button",
+        {
+          class: "btn btn-ink btn-small",
+          type: "button",
+          onClick: () => updateApproval(sense.id, currentRevision, false),
+        },
+        "Approve this revision"
+      )
+    );
+  } else if (sense.approval_stale) {
+    buttons.push(
+      h(
+        "button",
+        {
+          class: "btn btn-ink btn-small",
+          type: "button",
+          onClick: () => updateApproval(sense.id, currentRevision, false),
+        },
+        "Approve current revision"
+      )
+    );
+  }
+  if (sense.approved) {
+    buttons.push(
+      h(
+        "button",
+        {
+          class: "btn btn-ghost btn-small",
+          type: "button",
+          onClick: () => updateApproval(sense.id, null, true),
+        },
+        "Withdraw"
+      )
+    );
+  }
+  return buttons.length ? h("div", { class: "ontology-actions" }, ...buttons) : null;
+}
+
+function approvalStateChip(sense) {
+  if (!sense) return null;
+  if (sense.provisional) return h("span", { class: "chip", text: "provisional" });
+  if (sense.approved) {
+    return h("span", {
+      class: "chip is-approved",
+      text: sense.approval_stale ? "approved · newer revision" : "approved",
+    });
+  }
+  return h("span", { class: "chip is-warning", text: "not approved" });
+}
+
+async function updateApproval(senseId, revisionId, withdraw) {
+  try {
+    const body = { owner: state.owner, sense_id: senseId, withdraw: Boolean(withdraw) };
+    if (!withdraw && revisionId) body.revision_id = revisionId;
+    await apiFetch("/approve", { method: "POST", body, timeout: 120000 });
+    toast(withdraw ? "Approval withdrawn." : "Definition approved.", "success", 4000);
+    if (state.sheet.open && state.sheet.term) await loadSheet(state.sheet.term);
+  } catch (error) {
+    if (error.code === "unauthorized") return;
+    const first = error.validation?.results?.[0];
+    toast(
+      first
+        ? `Not approved: ${first.message}${first.focus ? ` (${first.focus})` : ""}`
+        : error.hint || error.message,
+      "error",
+      9000
+    );
+  }
+}
+
+function buildSheet(data, approvals = []) {
   const nodes = [];
   const primary = data.senses?.[0];
   const definition = primary?.provisional
@@ -2363,6 +3213,7 @@ function buildSheet(data) {
       primary
         ? h("span", { class: `chip${primary.provisional ? " is-provisional" : ""}` }, primary.provisional ? "provisional" : sourceLabel(primary.source))
         : null,
+      primary ? approvalStateChip(primary) : null,
       primary && !primary.provisional
         ? h("span", { class: "chip", text: `confidence ${Number(primary.confidence).toFixed(2)}` })
         : null,
@@ -2376,7 +3227,20 @@ function buildSheet(data) {
           class: "field-note",
           text: "The word is tracked, but no meaning has been recorded. Add one below and the grid will move to reflect it.",
         })
-      : null
+      : null,
+    primary && !primary.provisional && !primary.approved
+      ? h("p", {
+          class: "field-note",
+          text: "This meaning is a proposal; no revision is approved yet. Approval is the steward's decision and is kept with the revision.",
+        })
+      : null,
+    primary && primary.approved && primary.approval_stale
+      ? h("p", {
+          class: "field-note",
+          text: "A newer revision is recorded. The governed meaning remains the approved revision.",
+        })
+      : null,
+    approvalActions(primary)
   );
   nodes.push(definitionNode);
 
@@ -2397,7 +3261,23 @@ function buildSheet(data) {
             }),
             h("span", { text: `${numeric(sense.usage_count)} uses` })
           ),
-          h("p", { text: sense.provisional ? "No definition yet." : sense.definition })
+          h("div", { class: "sense-meta" }, approvalStateChip(sense)),
+          h("p", { text: sense.provisional ? "No definition yet." : sense.definition }),
+          sense.approved &&
+          sense.approved_definition &&
+          sense.approved_definition !== sense.definition
+            ? h("p", {
+                class: "field-note",
+                text: `Approved meaning: ${sense.approved_definition}`,
+              })
+            : null,
+          sense.approval_stale
+            ? h("p", {
+                class: "field-note",
+                text: "The current revision is newer than the approved one.",
+              })
+            : null,
+          approvalActions(sense)
         )
       );
     }
@@ -2480,7 +3360,7 @@ function buildSheet(data) {
             "span",
             {
               class: "revision-meta",
-              text: `${formatDateTime(revision.observed_at)} · ${sourceLabel(revision.source)}${revision.model ? ` · ${revision.model}` : ""}${revision.current ? " · current" : ""}`,
+              text: `${formatDateTime(revision.observed_at)} · ${sourceLabel(revision.source)}${revision.model ? ` · ${revision.model}` : ""}${revision.current ? " · current" : ""}${revision.approved ? " · approved" : ""}`,
             }
           )
         )
@@ -2493,6 +3373,49 @@ function buildSheet(data) {
       { class: "sheet-section" },
       h("h3", { text: "Meaning history" }),
       history
+    )
+  );
+
+  const senseIds = new Set((data.senses || []).map((sense) => sense.id));
+  const termApprovals = (approvals || []).filter((row) =>
+    senseIds.has(row.sense_id)
+  );
+  const approvalHistory = h("div", { class: "revision-list" });
+  if (!termApprovals.length) {
+    approvalHistory.append(
+      h("p", {
+        class: "field-note",
+        text: "No approval decisions recorded for this term.",
+      })
+    );
+  } else {
+    for (const row of termApprovals) {
+      approvalHistory.append(
+        h(
+          "div",
+          { class: "revision" },
+          h("p", {
+            text: `${row.decision === "approve" ? "Approved" : "Withdrew approval"}${
+              row.revision_id ? ` revision ${row.revision_id}` : ""
+            } · sense ${row.sense_id}`,
+          }),
+          h("span", {
+            class: "revision-meta",
+            text: `${row.approver} · ${formatDateTime(row.created_at)}${
+              row.validation_digest ? ` · ${String(row.validation_digest).slice(0, 12)}` : ""
+            }`,
+          }),
+          row.note ? h("p", { class: "field-note", text: row.note }) : null
+        )
+      );
+    }
+  }
+  nodes.push(
+    h(
+      "section",
+      { class: "sheet-section" },
+      h("h3", { text: "Approval history" }),
+      approvalHistory
     )
   );
 

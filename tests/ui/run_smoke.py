@@ -27,6 +27,7 @@ from atwintology.config import load_config  # noqa: E402
 from atwintology.demo import seed_demo  # noqa: E402
 from atwintology.lexicon import LexiconService  # noqa: E402
 from atwintology.retrieval import RetrievalService  # noqa: E402
+from atwintology.semantics import SemanticService  # noqa: E402
 from atwintology.translate import TranslationService  # noqa: E402
 
 
@@ -46,7 +47,13 @@ def main() -> int:
     )
     service = LexiconService(config)
     retrieval = RetrievalService(service)
-    runtime = Runtime(config, service, retrieval, TranslationService(service, retrieval))
+    runtime = Runtime(
+        config,
+        service,
+        retrieval,
+        TranslationService(service, retrieval),
+        SemanticService(config, service.db),
+    )
     try:
         seed_demo(runtime, owner="demo")
         server = ApiServer(runtime, ("127.0.0.1", 0))

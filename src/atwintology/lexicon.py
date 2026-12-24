@@ -29,6 +29,7 @@ from .errors import (
     StorageBusy,
     StorageError,
     ValidationError,
+    ValidationFailedError,
 )
 from .providers import ModelGateway
 from .timeutil import minute_token, now_ms, parse_timestamp
@@ -3571,6 +3572,327 @@ class LexiconService:
                 "mode": mode_value,
                 "source": source_value,
             }
+
+    # -- approval ---------------------------------------------------------------
+
+    def _approval_actor(self, principal: Principal | None) -> str:
+        if principal is None or principal.is_master:
+            return "owner"
+        if principal.kind == "human":
+            return "human:" + (principal.credential_id or principal.owner_id or "owner")
+        raise ForbiddenError("An agent credential cannot approve or withdraw a definition")
+
+    def _validate_focus_sense(
+        self, conn: sqlite3.Connection, owner_id: str, sense_id: int
+    ) -> dict[str, Any]:
+        from .semantics import validate_conn
+
+        return validate_conn(
+            conn,
+            owner_id,
+            iri_base=self.config.iri_base,
+            focus_sense_ids=[int(sense_id)],
+            include_occurrences=False,
+        )
+
+    def _approval_event_lexicon(
+        self, conn: sqlite3.Connection, owner_id: str, target_lexicon_id: str
+    ) -> str:
+        row = conn.execute(
+            "SELECT kind FROM lexicons WHERE id = ?", (target_lexicon_id,)
+        ).fetchone()
+        if row is not None and str(row["kind"]) == "human":
+            return target_lexicon_id
+        return self._ensure_lexicon(conn, owner_id, "human", None)
+
+    def _record_approval(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        owner_id: str,
+        sense_id: int,
+        revision_id: int | None,
+        decision: str,
+        approver: str,
+        note: str | None,
+        now: int,
+        report: dict[str, Any] | None,
+    ) -> int:
+        cursor = conn.execute(
+            "INSERT INTO sense_approvals "
+            "(owner_id, sense_id, revision_id, decision, approver, note, "
+            "validation_digest, validation_triples, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                owner_id,
+                sense_id,
+                revision_id,
+                decision,
+                approver,
+                note,
+                report["digest"] if report is not None else None,
+                int(report["triples"]) if report is not None else None,
+                now,
+            ),
+        )
+        return _last_row_id(cursor)
+
+    def approve(
+        self,
+        *,
+        owner: Any,
+        sense_id: int,
+        revision_id: int | None = None,
+        withdraw: bool = False,
+        note: Any = None,
+        principal: Principal | None = None,
+    ) -> dict[str, Any]:
+        """Approve one exact revision as governed, or withdraw a prior approval."""
+        owner_id = _validate_owner(owner)
+        if principal is not None:
+            if not principal.is_master and principal.owner_id != owner_id:
+                raise ForbiddenError("This credential belongs to another owner")
+            if principal.kind == "agent":
+                raise ForbiddenError("An agent credential cannot approve or withdraw a definition")
+        try:
+            sense_id = int(sense_id)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("sense_id must be an integer") from exc
+        if sense_id <= 0:
+            raise ValidationError("sense_id must be positive")
+        if withdraw and revision_id is not None:
+            raise ValidationError("withdraw does not take a revision_id")
+        if revision_id is not None:
+            try:
+                revision_id = int(revision_id)
+            except (TypeError, ValueError) as exc:
+                raise ValidationError("revision_id must be an integer") from exc
+            if revision_id <= 0:
+                raise ValidationError("revision_id must be positive")
+        note_value = _clean_note(note) if note is not None else None
+        now = self._clock()
+        approver = self._approval_actor(principal)
+        with self.db.transaction():
+            conn = self.db.connection()
+            _ensure_credential_active(conn, principal)
+            row = conn.execute(
+                "SELECT s.id, s.term_id, s.current_revision_id, s.definition, s.source, "
+                "s.approved_revision_id, t.lexicon_id, t.display, l.kind AS lexicon_kind "
+                "FROM senses s JOIN terms t ON t.id = s.term_id "
+                "JOIN lexicons l ON l.id = t.lexicon_id "
+                "WHERE s.id = ? AND l.owner_id = ?",
+                (sense_id, owner_id),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError("That sense does not belong to this owner")
+            target_lexicon = str(row["lexicon_id"])
+            event_lexicon = self._approval_event_lexicon(conn, owner_id, target_lexicon)
+            if withdraw:
+                previous = row["approved_revision_id"]
+                if previous is None:
+                    raise ConflictError("That sense has no approved revision to withdraw")
+                previous_definition = conn.execute(
+                    "SELECT definition FROM sense_revisions WHERE id = ?",
+                    (int(previous),),
+                ).fetchone()
+                approval_id = self._record_approval(
+                    conn,
+                    owner_id=owner_id,
+                    sense_id=sense_id,
+                    revision_id=None,
+                    decision="withdraw",
+                    approver=approver,
+                    note=note_value,
+                    now=now,
+                    report=None,
+                )
+                conn.execute(
+                    "UPDATE senses SET approved_revision_id = NULL, approved_at = ?, "
+                    "approved_by = ? WHERE id = ?",
+                    (now, approver, sense_id),
+                )
+                self._emit_language_event(
+                    conn,
+                    event_lexicon,
+                    "sense.withdrawn",
+                    payload={
+                        "sense_id": sense_id,
+                        "previous_revision_id": int(previous),
+                        "definition": (
+                            str(previous_definition["definition"])
+                            if previous_definition is not None
+                            else ""
+                        ),
+                        "approver": approver,
+                        "note": note_value,
+                        "target_lexicon_id": target_lexicon,
+                    },
+                    now=now,
+                    term_id=int(row["term_id"]),
+                    sense_id=sense_id,
+                    revision_id=int(previous),
+                    actor_kind="human",
+                    actor_model=None,
+                    actor_credential_id=(
+                        principal.credential_id
+                        if principal is not None and not principal.is_master
+                        else None
+                    ),
+                )
+                self.db.bump_epoch()
+                return {
+                    "owner_id": owner_id,
+                    "sense_id": sense_id,
+                    "term": str(row["display"]),
+                    "revision_id": None,
+                    "previous_revision_id": int(previous),
+                    "decision": "withdraw",
+                    "approved": False,
+                    "withdrawn": True,
+                    "approval_id": approval_id,
+                    "approver": approver,
+                    "created_at": now,
+                    "note": note_value,
+                }
+            if revision_id is not None:
+                target_revision: int | None = int(revision_id)
+            elif row["current_revision_id"] is not None:
+                target_revision = int(row["current_revision_id"])
+            else:
+                target_revision = None
+            if target_revision is None:
+                raise ValidationError(
+                    "This sense is provisional and has no definition revision to approve"
+                )
+            revision = conn.execute(
+                "SELECT id, sense_id, definition, source FROM sense_revisions WHERE id = ?",
+                (target_revision,),
+            ).fetchone()
+            if revision is None or int(revision["sense_id"]) != sense_id:
+                raise NotFoundError("That revision does not belong to this sense")
+            if not str(revision["definition"]).strip():
+                raise ValidationError("A definition with no text cannot be approved")
+            report = self._validate_focus_sense(conn, owner_id, sense_id)
+            if not report["conforms"]:
+                raise ValidationFailedError(report)
+            if row["approved_revision_id"] == target_revision:
+                existing = conn.execute(
+                    "SELECT id, approver, created_at FROM sense_approvals "
+                    "WHERE sense_id = ? AND revision_id = ? AND decision = 'approve' "
+                    "ORDER BY id DESC LIMIT 1",
+                    (sense_id, target_revision),
+                ).fetchone()
+                if existing is not None:
+                    return {
+                        "owner_id": owner_id,
+                        "sense_id": sense_id,
+                        "term": str(row["display"]),
+                        "revision_id": target_revision,
+                        "decision": "approve",
+                        "approved": True,
+                        "withdrawn": False,
+                        "approval_id": int(existing["id"]),
+                        "approver": str(existing["approver"]),
+                        "created_at": int(existing["created_at"]),
+                        "note": note_value,
+                        "idempotent": True,
+                    }
+            approval_id = self._record_approval(
+                conn,
+                owner_id=owner_id,
+                sense_id=sense_id,
+                revision_id=target_revision,
+                decision="approve",
+                approver=approver,
+                note=note_value,
+                now=now,
+                report=report,
+            )
+            conn.execute(
+                "UPDATE senses SET approved_revision_id = ?, approved_at = ?, "
+                "approved_by = ? WHERE id = ?",
+                (target_revision, now, approver, sense_id),
+            )
+            self._emit_language_event(
+                conn,
+                event_lexicon,
+                "sense.approved",
+                payload={
+                    "sense_id": sense_id,
+                    "revision_id": target_revision,
+                    "definition": str(revision["definition"]),
+                    "source": str(revision["source"]),
+                    "approver": approver,
+                    "note": note_value,
+                    "validation_digest": report["digest"],
+                    "validation_triples": int(report["triples"]),
+                    "target_lexicon_id": target_lexicon,
+                },
+                now=now,
+                term_id=int(row["term_id"]),
+                sense_id=sense_id,
+                revision_id=target_revision,
+                actor_kind="human",
+                actor_model=None,
+                actor_credential_id=(
+                    principal.credential_id
+                    if principal is not None and not principal.is_master
+                    else None
+                ),
+            )
+            self.db.bump_epoch()
+            return {
+                "owner_id": owner_id,
+                "sense_id": sense_id,
+                "term": str(row["display"]),
+                "revision_id": target_revision,
+                "decision": "approve",
+                "approved": True,
+                "withdrawn": False,
+                "approval_id": approval_id,
+                "approver": approver,
+                "created_at": now,
+                "note": note_value,
+                "definition": str(revision["definition"]),
+                "source": str(revision["source"]),
+                "validation": report,
+            }
+
+    def list_approvals(
+        self,
+        owner: Any,
+        *,
+        sense_id: int | None = None,
+        limit: int = 100,
+        principal: Principal | None = None,
+    ) -> list[dict[str, Any]]:
+        owner_id = _validate_owner(owner)
+        self._check_owner_read(principal, owner_id)
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise ValidationError("limit must be an integer")
+        if not 1 <= limit <= 500:
+            raise ValidationError("limit must be between 1 and 500")
+        clauses = ["a.owner_id = ?"]
+        params: list[Any] = [owner_id]
+        if sense_id is not None:
+            try:
+                sense_value = int(sense_id)
+            except (TypeError, ValueError) as exc:
+                raise ValidationError("sense_id must be an integer") from exc
+            clauses.append("a.sense_id = ?")
+            params.append(sense_value)
+        params.append(limit)
+        rows = self.db.connection().execute(
+            "SELECT a.id, a.owner_id, a.sense_id, a.revision_id, a.decision, a.approver, "
+            "a.note, a.validation_digest, a.validation_triples, a.created_at, "
+            "t.id AS term_id, t.norm, t.display "
+            "FROM sense_approvals a JOIN senses s ON s.id = a.sense_id "
+            "JOIN terms t ON t.id = s.term_id WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY a.id DESC LIMIT ?",
+            tuple(params),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     # -- clarification ----------------------------------------------------------
 

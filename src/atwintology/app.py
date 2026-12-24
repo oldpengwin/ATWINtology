@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from .config import Config, load_config
 from .lexicon import LexiconService
 from .retrieval import RetrievalService
+from .semantics import SemanticService
 from .translate import TranslationService
 
 
@@ -16,6 +17,7 @@ class Runtime:
     service: LexiconService
     retrieval: RetrievalService
     translation: TranslationService
+    semantics: SemanticService
 
     def close(self) -> None:
         self.service.db.close()
@@ -26,4 +28,5 @@ def build_runtime(config: Config | None = None) -> Runtime:
     service = LexiconService(resolved)
     retrieval = RetrievalService(service)
     translation = TranslationService(service, retrieval)
-    return Runtime(resolved, service, retrieval, translation)
+    semantics = SemanticService(resolved, service.db)
+    return Runtime(resolved, service, retrieval, translation, semantics)

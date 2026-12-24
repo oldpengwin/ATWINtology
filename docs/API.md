@@ -26,9 +26,11 @@ A principal can be:
   owner and write only `agent:<owner>:<model>`.
 
 A scoped credential cannot create another credential, create an owner, seed a
-demo, or resolve a human distinction. A contradictory `owner`, `model`, or
-`author_kind` is rejected with `403`, not silently replaced. The master token
-can cross owner boundaries.
+demo, or resolve a human distinction. An agent credential also cannot approve or
+withdraw a definition; a human credential can do so for its own owner, and the
+master can for any owner. A contradictory `owner`, `model`, or `author_kind` is
+rejected with `403`, not silently replaced. The master token can cross owner
+boundaries.
 
 `GET /api/v1/health` is the only endpoint that is always public. It reports
 whether auth is required, but never returns a token or a path.
@@ -47,6 +49,12 @@ Most reads take:
 - `agent` reads `agent:<owner>:<model>`.
 - `collated` reads every lexicon for that owner, plus one model lane when
   `model` is supplied. It is read-only.
+
+The semantic endpoints are owner-wide: `/ontology`, `/ontology/validate`,
+`/ontology/export`, `/ontology/mappings`, `/ontology/sparql`, `/approvals` and
+`/approve` take `owner` and do not take `scope` or `model`. They still require a
+principal that may read that owner. Approval has the additional human-only rule
+below.
 
 ## Read endpoints
 
@@ -68,6 +76,11 @@ Most reads take:
 | GET | `/credentials?owner=` | credential metadata, never a token; a scoped credential sees only itself |
 | GET | `/language/updates?owner=&since=&client=&limit=` | owner-scoped language-event delta; omit `since` to use the acknowledged cursor |
 | GET | `/language/agents?owner=` | each agent instance's cursor, lag, last-seen time, and revocation state |
+| GET | `/ontology?owner=` | T-Box classes, reused vocabularies, properties, SHACL rules, mapping file and digests |
+| GET | `/ontology/validate?owner=&occurrences=` | SHACL + OWL-RL report, inferred `owl:sameAs`, contradictions, dangling references and graph digest |
+| GET | `/ontology/export?owner=&format=&occurrences=` | Turtle (`turtle`), N-Triples (`nt`), RDF/XML (`xml`) or JSON-LD (`json-ld`) |
+| GET | `/ontology/mappings?owner=` | the generated R2RML mapping as Turtle |
+| GET | `/approvals?owner=&sense_id=&limit=` | the append-only approval log, newest first |
 
 `sort` is `usage`, `recent`, or `alpha`. `limit` is 1–200 for term pages;
 `offset` is 0–100,000. A search query is capped at 500 characters. The search
@@ -170,6 +183,75 @@ The UI uses `update` for "save meaning" and offers a separate-sense checkbox.
 `changed`. Repeating the exact current definition with identical provenance is a
 no-op in history; a changed confidence, source, model, or note appends a
 revision even when the definition text is the same.
+
+A definition write does not approve itself. Human, agent, model, imported and
+surface definitions are stored with their provenance as proposals. Approval is
+a separate `POST /approve` that names a sense and an exact revision; the write
+path does not run the reasoner. Existing human definitions migrated from schema
+v4 are the one exception: they were grandfathered with the `migration` steward.
+An agent credential cannot approve, and a failed approval returns `422
+validation_failed` with the report under `error.validation` and no change to the
+pointer or log.
+
+### `POST /approve`
+
+```json
+{
+  "owner": "alex",
+  "sense_id": 2,
+  "revision_id": 2,
+  "note": "the narrower meaning is the governed one"
+}
+```
+
+`revision_id` is optional; when omitted the current revision is approved. An
+older `revision_id` is the rollback path. Add `"withdraw": true` (and omit
+`revision_id`) to clear the approved pointer; the decision log keeps both
+events. An agent credential is refused with `403`; a human credential may act
+for its own owner; the master may act for any owner.
+
+```json
+{
+  "approved": true,
+  "sense_id": 2,
+  "revision_id": 2,
+  "decision": "approve",
+  "approval_id": 3,
+  "approver": "human:cred_...",
+  "validation": {
+    "conforms": true,
+    "digest": "…",
+    "triples": 569
+  }
+}
+```
+
+The full validation report is returned on success. A `withdraw` returns
+`withdrawn: true` and the previous revision id. Approving the same revision twice
+is idempotent and adds no new approval row. Failure of the SHACL/OWL/dangling
+check is `422 validation_failed`, with the report in `error.validation`; no
+approval row or pointer change is committed.
+
+### `POST /ontology/sparql`
+
+```json
+{
+  "owner": "alex",
+  "query": "SELECT ?sense ?definition WHERE { ?sense a atw:Sense ; skos:definition ?definition }",
+  "limit": 200,
+  "infer": true
+}
+```
+
+Only SELECT and ASK are accepted. `limit` is 1–1,000 (default 200); `infer`
+defaults to true. Prefixes `atw`, `skos`, `rdf`, `rdfs`, `owl`, `xsd`, `schema`
+and `prov` are pre-bound. The response contains `columns`, `rows`,
+`row_count`, `truncated`, `inferred`, `inferred_triples`, `warnings`,
+`contradictions`, `digest` and `tbox_digest`. Queries that use `SERVICE`,
+`FROM`, `REGEX`, `REPLACE`, unbounded property paths, SPARQL Update or
+CONSTRUCT/DESCRIBE are refused with `400`. The query runs in a separate
+read-only process with a 30-second timeout; timeout is `504 query_timeout`.
+See [docs/LIMITS.md](docs/LIMITS.md) for the character, line and pattern bounds.
 
 ### `POST /translate`
 
@@ -307,10 +389,14 @@ Common codes and HTTP statuses:
 | `language_sync_required` | 409 | an agent write is behind the language feed; sync and acknowledge first |
 | `payload_too_large` | 413 | request body exceeds the cap |
 | `uri_too_long` | 414 | the request URI exceeds the server limit |
+| `validation_failed` | 422 | the SHACL/OWL check did not conform; `error.validation` carries the report |
 | `model_output_invalid` | 502 | the chat model did not return the required JSON |
 | `provider_unavailable` | 503 | the configured model endpoint is unavailable |
+| `busy` | 503 | the bounded semantic slot or another service semaphore is busy; retry shortly |
 | `storage_busy` | 503 | another process is writing; retry the same request once |
+| `query_timeout` | 504 | the SPARQL worker exceeded its 30-second bound |
 | `configuration_error` | 500 | embedding space or configuration is inconsistent |
+| `semantic_error` | 500 | the semantic graph could not be built or queried; run doctor |
 
 Remote model error text is not copied into the API error. The model output is
 validated against the requested JSON shape before it is used.
@@ -326,6 +412,11 @@ validated against the requested JSON shape before it is used.
 - Language feed: page 1–500, default 100. Act text 500 characters; act/sense and
   client ids bounded. Agent lag default 64 semantic events; `since` is a
   non-negative sequence, never ahead of the latest event for an ack.
+- Semantic reads: SPARQL is 16,000 characters measured before trimming, 400
+  lines, 64 triple patterns and 1–1,000 rows (default 200), with a 30-second
+  worker timeout. The service allows two concurrent semantic operations and
+  waits 10 seconds for a slot before `503 busy`. Approval notes are 500
+  characters. `sense_id`/`revision_id` are positive integers.
 - Credential labels: 80 characters; owner ids: 64 characters.
 - A malformed `Content-Type`, malformed JSON, or a missing `Content-Length` for
   a body is rejected before the service is called.

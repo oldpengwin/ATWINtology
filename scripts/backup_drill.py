@@ -52,6 +52,7 @@ TABLES = (
     "embedding_cache",
     "inbox",
     "meta",
+    "sense_approvals",
     "sense_fts",
     "sense_relations",
     "sense_revisions",

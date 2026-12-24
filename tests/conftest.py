@@ -12,6 +12,7 @@ from atwintology.app import Runtime
 from atwintology.config import load_config
 from atwintology.lexicon import LexiconService
 from atwintology.retrieval import RetrievalService
+from atwintology.semantics import SemanticService
 from atwintology.translate import TranslationService
 
 
@@ -112,7 +113,8 @@ def make_runtime(
     service = LexiconService(config, embedder=embedder, chat=chat)
     retrieval = RetrievalService(service)
     translation = TranslationService(service, retrieval)
-    return Runtime(config, service, retrieval, translation)
+    semantics = SemanticService(config, service.db)
+    return Runtime(config, service, retrieval, translation, semantics)
 
 
 def mcp_tool_golden_path() -> Path:
