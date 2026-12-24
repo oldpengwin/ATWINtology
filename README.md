@@ -45,7 +45,7 @@ When multiple coding agents work on the same repository, they attach different o
 
 ## The semantic foundation
 
-The meaning layer is built on the design in Martin Ristov's [*Ontologies 101: RDF, OWL, SHACL and the semantic layer*](https://youtu.be/lbFjTa9NO3A) and the [AWS Context Ontology Accelerator](https://github.com/aws/context-ontology-accelerator): write the facts, kinds and rules in open standards; check the data closed-world; map the classes back to where the data lives; and keep a human in control of every governed element.
+The meaning layer is explicit: write the facts, kinds and rules in open standards; check the data closed-world; map the classes back to where the data lives; and keep a human in control when a governed baseline is wanted.
 
 - **RDF facts, RDFS kinds, OWL rules, SHACL checks, R2RML mappings.** The T-Box is [`atwintology.ttl`](src/atwintology/ontology/atwintology.ttl); the checks are [`shapes.ttl`](src/atwintology/ontology/shapes.ttl); the mapping is generated from one table in [`semantics.py`](src/atwintology/semantics.py) and pinned by a test.
 - **The graph is materialized from SQLite on demand.** The store of record stays the single WAL file; the A-Box is not copied into a graph store. The mapping turns definitions, revisions, evidence, relations, approvals and language acts into named resources.
@@ -60,7 +60,7 @@ atwintology ontology query --owner alex \
   --query "SELECT ?sense ?definition WHERE { ?sense a atw:Sense ; skos:definition ?definition }"
 ```
 
-The full model, the exact source lineage, the adopted rules and the deliberate deviations are in [docs/ONTOLOGY.md](docs/ONTOLOGY.md). Use the **Semantics** view in the browser to run the SHACL/OWL check, read the classes and mapping, and query the graph with the bounded SPARQL form.
+The full model, the rules and the deliberate deviations are in [docs/ONTOLOGY.md](docs/ONTOLOGY.md). Use the **Semantics** view in the browser to run the SHACL/OWL check, read the classes and mapping, and query the graph with the bounded SPARQL form.
 
 ---
 

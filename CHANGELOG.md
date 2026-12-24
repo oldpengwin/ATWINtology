@@ -9,12 +9,11 @@ the versioning policy in [docs/RELEASE.md](docs/RELEASE.md).
 
 Semantic foundation and human stewardship.
 
-This release re-founds the lexicon on the design in Martin Ristov's *Ontologies
-101* and the AWS Context Ontology Accelerator: write the meaning down in open
-standards, reason over it, validate it closed-world, and map every class back to
-where its data lives. SQLite remains the transactional store of record; the graph
-is materialized on demand through an R2RML mapping table, so the hot lookup path
-does not wait on a reasoner.
+This release re-founds the lexicon on an explicit written meaning layer: write the
+meaning down in open standards, reason over it, validate it closed-world, and map
+every class back to where its data lives. SQLite remains the transactional store
+of record; the graph is materialized on demand through an R2RML mapping table, so
+the hot lookup path does not wait on a reasoner.
 
 ### Added
 
@@ -63,8 +62,8 @@ does not wait on a reasoner.
   word-ledger UI show the state and let the human approve or withdraw.
 - **Semantics web view:** on-demand SHACL/OWL check, class/rule/mapping tables,
   and a bounded SPARQL form, plus Turtle and R2RML downloads.
-- **Ontology documentation:** `docs/ONTOLOGY.md` records the exact video, PDF and
-  repository lineage, the normative rules adopted, and the deliberate deviations.
+- **Ontology documentation:** `docs/ONTOLOGY.md` records the model, the rules and
+  the deliberate deviations.
 
 ### Changed
 
@@ -79,7 +78,7 @@ does not wait on a reasoner.
 - **UI centering:** the rail adds Semantics, the lexicon table and map tooltip
   prefer approved definitions, and the word ledger exposes approval history and
   actions. The site and product copy now describe the written semantic layer.
-- **Reference design adoption:** the meaning model is explicit written semantics
+- **Written meaning adoption:** the meaning model is explicit written semantics
   (RDF/RDFS/OWL plus SHACL), not an implicit continuous vector space. Vectors
   remain a retrieval index over written definitions and provenance.
 

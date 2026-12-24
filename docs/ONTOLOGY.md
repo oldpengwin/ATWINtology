@@ -12,88 +12,10 @@ ATWINtology has two layers, and the difference matters:
   on demand, validated closed-world, and can be queried with SPARQL and exported
   as open-standard RDF.
 
-This is the design in Martin Ristov's *Ontologies 101* and in the AWS Context
-Ontology Accelerator (COA). It is not a metaphor layer added on top of the
-product: the classes, properties, rules, checks and mappings are the product's
-contract, and the implementation is in open-standard Turtle, RDFLib, OWL-RL,
-pyshacl and R2RML.
-
-## Source lineage
-
-### Video 1 — *Ontologies 101: RDF, OWL, SHACL and the semantic layer*
-
-Martin Ristov, <https://youtu.be/lbFjTa9NO3A>. The companion guide is
-[ontologies-101.pdf](https://attachments.convertkitcdnn2.com/3020978/13f84564-cdf6-4ef0-932c-27c7397147b1/ontologies-101.pdf).
-
-The normative picture, with the timestamps in the transcript:
-
-- **Facts** are RDF triples with globally agreed names:
-  "From RDF, names every system agrees on." (30:26)
-- **Kinds** are RDFS:
-  "From RDFS, the kinds of things" (30:29)
-- **Richer rules** are OWL, and `owl:sameAs` is the rule to handle with care:
-  "From Owl, richer conclusions as long as it handles same as with care." (30:34)
-- **Checks** are SHACL:
-  "From shackle data I can rely on or a clean report of what's broken." (30:38)
-- **Mappings** connect the words to the tables:
-  "And from the mappings where the data actually lives." (30:43)
-- Inference and validation are different tools:
-  "Shackle checks the data as it was stored and the reasoner works out what
-  follows from it." (30:11–30:15)
-- Grounded answers carry receipts:
-  "Our answer came with receipts, which rule, which dates, which tables were
-  used in deriving that same answer." (33:30–33:34)
-- The reason to do any of this:
-  "The machines are getting very good at guessing, but what our words mean, what
-  we agree is true, nobody can guess that for us. We just have to write it
-  down." (38:26–38:32)
-
-The build order the guide demonstrates is: choose a real question; list the
-words; reuse existing vocabularies; write RDF facts; add only the RDFS kinds and
-OWL rules the question needs; add SHACL for the things the data must satisfy; then
-map the classes to the tables where the data lives. ATWINtology's own design pass
-followed that order: the people and word objects first, then the lane rule, then
-only the OWL axioms the lexicon actually uses, then the SHACL shapes, then the
-mapping.
-
-### Video 2 — *Context Ontology Accelerator by AWS*
-
-<https://youtu.be/vW82N1Jrt7o>. The source repository is
-[aws/context-ontology-accelerator](https://github.com/aws/context-ontology-accelerator)
-and the documentation is <https://aws.github.io/context-ontology-accelerator>.
-This work read the repository at commit
-`5d3d4a9df8890887e1edba36b4ae7630774968ba`, including `README.md`,
-`external-docs/content/ontologies.md`, `rules.md`, `serve.md`,
-`packages/ontology-engine/docs/ontology-data-model.md` and the MCP server.
-
-The normative COA ideas adopted here:
-
-- **Scan → Model → Serve.** Connect the data estate, model the shared meaning,
-  then serve it to agents. COA serves through an MCP server (the video discusses
-  it at 30:41–32:47).
-- **Connect, do not copy.** "We don't mean... doing a copy of those data sources.
-  We just want the pointers of where those things live." (06:45–06:50) The
-  metadata is what is scanned; the data stays in the original source
-  (08:08–08:14).
-- **A steward owns the meaning.** AI-enriched metadata and inferred
-  relationships are proposals; "a steward has to go through them later and
-  approve them" (09:31–09:35). The steward can accept, deny or edit (10:07–10:12).
-- **Open standards.** Ontologies are stored as OWL/Turtle, not a proprietary
-  format (18:17–18:25).
-- **Virtual knowledge graph.** "Nothing is copied... the actual queries are run
-  against the places and data stores in which they are stored." (22:54–23:02)
-  The T-Box is the shared ontology; the A-Box is reached through the mapping.
-- **Rules and mappings.** SHACL is the validation language (15:18–15:39) and
-  R2RML is the mapping language (22:03).
-- **Governed metrics.** Where a governed metric exists, the question is resolved
-  deterministically first, so the same question gets the same answer
-  (23:07–23:45).
-
-The COA repository also documents ontology versions, publish/deploy/rollback,
-namespace isolation, RBAC, SHACL checks over query results, and SQL-first
-resolver routing. Those are platform features above the shared substrate; the
-local single-file product does not copy the cloud form of them. The
-[deviations](#deliberate-deviations) section says exactly what differs and why.
+The semantic layer is a written contract, not a hidden model: explicit Turtle,
+RDFLib, OWL-RL, pyshacl and R2RML, with SQLite as the store of record. The rest
+of this page states the contract, the mapping, the checks, the approval model
+and the deviations.
 
 ## The five-part contract
 
@@ -281,10 +203,10 @@ revision explicit. The model is:
 - A definition write — manual, imported, model-extracted or agent-authored —
   records provenance and remains a proposal. The write path does not run the
   reasoner. A human explicitly approves one revision; that approval is the
-  decision with a receipt. This is the steward boundary in the reference: the
-  person reviews and approves, and an agent's proposal never approves itself.
-- An explicit `approve` names a sense and either the current revision or a
-  specific older revision. Approving an older revision is the rollback path: it
+  decision with a receipt. This is the steward boundary: the person reviews and
+  approves, and an agent's proposal never approves itself.
+- An explicit `approve` names a sense and either the current revision or an
+  older revision. Approving an older revision is the rollback path: it
   moves the governed pointer without pretending the later revision never
   happened. The later revision remains in the history and appears as a stale
   current revision.
@@ -352,7 +274,7 @@ plain Turtle files with conventional vocabulary, so another tool can read them.
 
 ## Receipts and provenance
 
-The reference's "receipts" idea is implemented at three points:
+The receipts idea is implemented at three points:
 
 - **Revision receipt:** each definition row is immutable and carries its source,
   model, confidence, observation and timestamps. The `sense_revisions` row is
@@ -375,20 +297,20 @@ schemas to golden fixtures.
 
 ## Deliberate deviations
 
-The reference is the design; the local product has a narrower footprint. These
-are the differences a reader should know:
+This local product has a narrower footprint than a cloud ontology platform.
+These are the differences a reader should know:
 
 1. **No graph store and no copy.** The A-Box is materialized from SQLite on
-   demand. This is the COA "do not copy the data" principle, implemented with a
-   virtual read instead of a cloud virtual knowledge graph. The graph is not
-   persisted, indexed or versioned separately.
+   demand. This is the connect-don't-copy principle, implemented with a virtual
+   read instead of a cloud virtual knowledge graph. The graph is not persisted,
+   indexed or versioned separately.
 2. **SQLite is the store of record.** There is no triple store to back up or
    keep in sync. A change to the T-Box or shapes is a code change (and a release
    digest), not a publish/deploy/rollback operation in a cloud console. The
    local build has no managed ontology registry, no cloud namespaces and no
    per-namespace RBAC. It has per-owner stores, human/agent lane credentials,
    immutable revisions and an append-only approval log.
-3. **T-Box plus lexicon records.** COA's T-Box is an ontology of a business
+3. **T-Box plus lexicon records.** A cloud T-Box is an ontology of a business
    domain; the A-Box is generally the business data reached by a virtual
    knowledge graph. ATWINtology's domain is the language layer itself, so its
    observations, occurrences, clarifications, approvals and language acts are
@@ -402,24 +324,23 @@ are the differences a reader should know:
 5. **Timestamps.** Epoch milliseconds are coerced to `xsd:dateTime` by the
    materializer. A generic R2RML processor would see the raw integer; the
    mapping file states this. See the mapping section above.
-6. **SHACL over the graph, not over query results.** COA validates query
-   results because its VKG is virtual. ATWINtology materializes first and
-   validates the graph, so a query's rows are already checked by the same
-   materialization that validation used. The validation report is per owner (or
+6. **SHACL over the graph, not over query results.** A cloud VKG can validate
+   query results directly. ATWINtology materializes first and validates the
+   graph, so a query's rows are already checked by the same materialization that
+   validation used. The validation report is per owner (or
    per focus neighbourhood); this is how the workflow scopes it.
 7. **No governed-metric SQL router.** The lexicon has no metric definitions that
    need a deterministic SQL path. SPARQL is read-only and bounded; the product
-   has no LLM-driven query translation. The reference's governed-metric rule is
-   therefore not copied because the thing it governs does not exist here.
+   has no LLM-driven query translation, so there is no governed-metric route to
+   copy.
 8. **No independent graph namespaces.** Every resource is named in one `atw:`
    namespace with owner-scoped IRIs. The owner boundary is enforced by the store,
    the API and the MCP session; there is no second namespace layer.
 9. **No separate ontology publish/rollback.** Revisions and approvals are
    immutable and the T-Box/shapes/mapping have digests. Moving the governed
    definition pointer is the rollback mechanism. Reverting the schema/bootstrap
-   is a code/release operation. This is the local form of the reference's
-   immutable ontology version; it is deliberately not a cloud deployment
-   pipeline.
+   is a code/release operation. This is the local form of immutable ontology
+   versioning; it is deliberately not a cloud deployment pipeline.
 10. **The vectors are an index, not the meaning.** The definitions are the
     written RDF data. The embedding index still powers search, translation and
     the semantic plate, and it still updates from the same writes. A vector

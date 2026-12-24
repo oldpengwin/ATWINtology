@@ -46,14 +46,33 @@ def test_the_repository_skill_matches_the_installed_skill():
     assert package_skill == repository_skill
 
 
-def test_ontology_document_records_the_source_lineage():
-    text = (ROOT / "docs" / "ONTOLOGY.md").read_text(encoding="utf-8")
-    assert "lbFjTa9NO3A" in text
-    assert "vW82N1Jrt7o" in text
-    assert "context-ontology-accelerator" in text
-    assert "ontologies-101.pdf" in text
-    assert "Deliberate deviations" in text
-    assert "nobody can guess that for us" in text
+def test_the_semantic_docs_keep_the_model_without_external_citations():
+    paths = [
+        ROOT / "README.md",
+        ROOT / "PRODUCT.md",
+        ROOT / "CHANGELOG.md",
+        ROOT / "docs" / "ONTOLOGY.md",
+        ROOT / "docs" / "ARCHITECTURE.md",
+        ROOT / "site" / "index.html",
+        ROOT / "src" / "atwintology" / "semantics.py",
+        ROOT / "src" / "atwintology" / "ontology" / "atwintology.ttl",
+    ]
+    banned = (
+        "Ristov",
+        "Ontologies 101",
+        "youtu.be",
+        "context-ontology-accelerator",
+        "ontologies-101.pdf",
+        "AWS Context Ontology Accelerator",
+        "source lineage",
+    )
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        for phrase in banned:
+            assert phrase not in text, f"{phrase!r} remains in {path.name}"
+    ontology = (ROOT / "docs" / "ONTOLOGY.md").read_text(encoding="utf-8")
+    assert "Deliberate deviations" in ontology
+    assert "five-part contract" in ontology
 
 
 def test_architecture_does_not_overclaim_removed_features():

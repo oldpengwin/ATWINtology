@@ -1,9 +1,7 @@
 """ATWINtology's semantic layer: RDF facts, OWL rules, SHACL checks, R2RML map.
 
-The design is the one in Martin Ristov's Ontologies 101 guide and the AWS
-Context Ontology Accelerator: write the meaning down as explicit data in open
-standards, reason over it with OWL, check it with SHACL, and map the classes to
-where their data lives.
+Write the meaning down as explicit data in open standards, reason over it with
+OWL, check it with SHACL, and map the classes to where their data lives.
 
 * ``ontology/atwintology.ttl`` is the T-Box (classes, properties, axioms).
 * ``ontology/shapes.ttl`` is the closed-world check (the rules data must meet).
@@ -11,9 +9,8 @@ where their data lives.
   serializes the same table as R2RML for other tools.
 
 The A-Box is never stored; it is materialized from the SQLite store by the
-mapping on demand, the way COA's virtual knowledge graph reaches source data.
-The hot path (lookup, search, ingest) still reads SQLite directly, so adding
-the semantic layer does not tax ordinary writes.
+mapping on demand. The hot path (lookup, search, ingest) still reads SQLite
+directly, so adding the semantic layer does not tax ordinary writes.
 """
 
 from __future__ import annotations

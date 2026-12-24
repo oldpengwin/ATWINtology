@@ -2552,7 +2552,7 @@ function buildOntologyPage(data) {
     h("p", { class: "field-note", text: data.materialization }),
     h("p", {
       class: "field-note",
-      text: "The design follows Martin Ristov's Ontologies 101 and the AWS Context Ontology Accelerator: write the meaning down in open standards, reason over it, check it closed-world, and map every class back to the table where its data lives. The graph is read from SQLite on demand; the store of record is unchanged.",
+      text: "Write the meaning down in open standards, reason over it, check it closed-world, and map every class back to the table where its data lives. The graph is read from SQLite on demand; the store of record is unchanged.",
     }),
     h(
       "div",

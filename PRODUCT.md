@@ -46,9 +46,8 @@ for them. The same mechanism serves human reading, agent tools, low-friction
 cross-person translation, and a steward's approval of the exact revision that
 is governed.
 
-The design is taken from Martin Ristov's *Ontologies 101* and the AWS Context
-Ontology Accelerator: an explicit T-Box, a mapped A-Box, closed-world checks,
-and a human in control of every governed element.
+The design is an explicit T-Box, a mapped A-Box, closed-world checks, and a
+human in control when a governed baseline is wanted.
 
 ## Operating Context
 

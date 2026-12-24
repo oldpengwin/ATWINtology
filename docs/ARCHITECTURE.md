@@ -175,8 +175,7 @@ conservative stem hint links obvious forms for the related-forms list.
 ## Semantic layer and approval
 
 SQLite remains the store of record. The semantic layer is a read-time view of it,
-built on the design in Martin Ristov's *Ontologies 101* and the AWS Context
-Ontology Accelerator:
+built around an explicit T-Box, a mapped A-Box and closed-world checks:
 
 - `ontology/atwintology.ttl` is the T-Box: classes, RDFS kinds, OWL disjointness
   and property axioms. `HumanLexicon` and `AgentLexicon` are derived by
