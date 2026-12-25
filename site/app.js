@@ -18,6 +18,8 @@ const motion = {
   },
 };
 
+window.atwinMotion = motion;
+
 function el(tag, className, text) {
   const n = document.createElement(tag);
   if (className) n.className = className;

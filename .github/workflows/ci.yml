@@ -70,6 +70,10 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
         run: uv run --extra mcp --extra semantics --extra dev python tests/ui/run_smoke.py
+      - name: Public-site browser smoke
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: uv run --extra mcp --extra semantics --extra dev python tests/ui/run_site_smoke.py
 
   npm-audit:
     runs-on: ubuntu-latest

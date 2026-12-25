@@ -300,6 +300,7 @@ Run `atwintology <command> --help` for flags (`--json` is supported across data 
 python -m pytest -q
 uv run --extra mcp --extra semantics --extra dev pytest -q
 python tests/ui/run_smoke.py
+python tests/ui/run_site_smoke.py
 uv run --extra mcp --extra semantics --extra dev ruff check src tests
 uv run --extra mcp --extra semantics --extra dev mypy src/atwintology
 uv run --extra mcp --extra semantics --extra dev bandit -c pyproject.toml -r src/atwintology -q
