@@ -5,6 +5,18 @@ the versioning policy in [docs/RELEASE.md](docs/RELEASE.md).
 
 ## [Unreleased]
 
+### Added
+
+- **In-browser site guide.** The public site now has an ATWIN companion whose
+  vector eyes follow the reader down the page, with #80b7ba scan lines and the
+  basic blink, gaze, thinking, talking and happy motions. Opening it asks the
+  repository its own questions: a checked-in chunk index supplies the context,
+  the common repository questions answer directly from it, and other free-form
+  questions load a small model (SmolLM2-360M via Transformers.js) into the tab
+  after a one-time download. The generated answer is checked against the
+  retrieved text; a contradiction, a failed load or an ungrounded answer falls
+  back to the closest repository excerpts.
+
 ## [0.4.0] - 2026-12-24
 
 Autonomy guards for concurrent agents: stop a current-mode overwrite loop, keep

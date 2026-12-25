@@ -24,6 +24,7 @@
   <link rel="preload" href="assets/fonts/azeret-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/libre-caslon-display-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="atwin-companion.css">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -293,6 +294,81 @@
     </div>
   </footer>
 
+  <div class="atwin-companion" id="atwin-companion">
+    <button
+      class="atwin-launcher"
+      id="atwin-launcher"
+      type="button"
+      aria-label="Ask ATWIN about this repository"
+      aria-expanded="false"
+      aria-controls="atwin-chat"
+    >
+      <span class="atwin-eyes" aria-hidden="true">
+        <svg viewBox="0 0 360 224" role="presentation" focusable="false" shape-rendering="geometricPrecision">
+          <defs>
+            <pattern id="atwin-scan" width="8" height="9" patternUnits="userSpaceOnUse">
+              <rect width="8" height="9" fill="#80b7ba"></rect>
+              <rect y="6" width="8" height="1.4" fill="#070a0f" opacity=".55"></rect>
+            </pattern>
+          </defs>
+          <g class="atwin-eye atwin-eye-left">
+            <g class="atwin-gaze">
+              <g class="atwin-blink">
+                <g class="atwin-eye-pulse">
+                  <g class="atwin-eye-shape">
+                    <rect x="30" y="32" width="128" height="160" rx="28" fill="url(#atwin-scan)" stroke="#060a0e" stroke-width="4"></rect>
+                  </g>
+                </g>
+              </g>
+            </g>
+          </g>
+          <g class="atwin-eye atwin-eye-right">
+            <g class="atwin-gaze">
+              <g class="atwin-blink">
+                <g class="atwin-eye-pulse">
+                  <g class="atwin-eye-shape">
+                    <rect x="202" y="32" width="128" height="160" rx="28" fill="url(#atwin-scan)" stroke="#060a0e" stroke-width="4"></rect>
+                  </g>
+                </g>
+              </g>
+            </g>
+          </g>
+        </svg>
+      </span>
+      <span class="atwin-bubble" id="atwin-bubble">Ask me how the repo works</span>
+    </button>
+  </div>
+
+  <section class="atwin-chat" id="atwin-chat" hidden aria-label="ATWIN repository guide">
+    <header class="atwin-chat-head">
+      <div class="atwin-chat-id">
+        <strong>ATWIN</strong>
+        <span>repo guide</span>
+      </div>
+      <button class="atwin-close" id="atwin-close" type="button">Close</button>
+    </header>
+    <div class="atwin-messages" id="atwin-messages" aria-live="polite" aria-relevant="additions text">
+      <div class="atwin-message atwin-message-assistant">I'm ATWIN, the little vector-eyed guide to this repo. Ask me about the 409 gate, lanes, handoff, or why the semantic layer is optional.</div>
+      <div class="atwin-suggestions">
+        <button class="atwin-suggestion" type="button" data-atwin-question="What is ATWINtology?">What is ATWINtology?</button>
+        <button class="atwin-suggestion" type="button" data-atwin-question="What are lanes?">What are lanes?</button>
+        <button class="atwin-suggestion" type="button" data-atwin-question="Do I need RDF?">Do I need RDF?</button>
+        <button class="atwin-suggestion" type="button" data-atwin-question="How does the 409 gate work?">How does the 409 gate work?</button>
+        <button class="atwin-suggestion" type="button" data-atwin-question="How does handoff work?">How does handoff work?</button>
+        <button class="atwin-suggestion" type="button" data-atwin-question="Why do agents guess?">Why do agents guess?</button>
+      </div>
+    </div>
+    <div class="atwin-status" id="atwin-status" aria-live="polite"></div>
+    <form class="atwin-composer" id="atwin-form">
+      <label class="atwin-sr-only" for="atwin-input">Ask about the repository</label>
+      <textarea class="atwin-input" id="atwin-input" rows="1" maxlength="500" placeholder="Ask about the 409 gate, lanes, RDF…" enterkeyhint="send"></textarea>
+      <button class="atwin-send" id="atwin-send" type="submit">Ask</button>
+    </form>
+    <p class="atwin-note">Common questions are answered from the repo. Other free-form questions load a local model into this browser (one-time download). Questions stay in this tab. It can still be wrong; check the repository.</p>
+  </section>
+
   <script src="app.js"></script>
+  <script src="atwin-llm.js"></script>
+  <script src="atwin-companion.js"></script>
 </body>
 </html>
