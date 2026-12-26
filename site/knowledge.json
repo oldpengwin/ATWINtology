@@ -47,170 +47,182 @@
       "text": "When multiple coding agents work on the same repository, they attach different operational definitions to loaded words such as safe, ship, clean, trace and done. Passive docs and opt-in wikis fail because agents skip them and keep writing, so each agent guesses from its own private context. ATWINtology puts the current shared definition in the agent's path and refuses a write from a stale cursor."
     },
     {
-      "id": "overview-the-semantic-foundation",
-      "title": "The semantic foundation",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too",
+      "title": "You know what `safe` means here. Your agent should too.",
       "source": "Overview",
-      "text": "The meaning layer is optional; the lexicon, MCP server, CLI, UI, sync gate, taxonomy and handoff work without RDFLib, OWL-RL or pyshacl. Install the semantic extra when you want the graph. The meaning layer is explicit: write the facts, kinds and rules in open standards; check the data closed-world; map the classes back to where the data lives; and keep a human in control when a governed baseline is wanted."
+      "text": "ATWINtology is a local dictionary for the words you and your coding agents use every day: safe, ship, clean, trace, done. It records what each word means now, who changed it, and when. It puts that meaning in front of the model before it writes. When an agent is behind the shared feed, the server refuses the write.\n\n**Type in shorthand. Get your exact standard on the first try.**"
     },
     {
-      "id": "overview-the-semantic-foundation-2",
-      "title": "The semantic foundation",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-2",
+      "title": "You know what `safe` means here. Your agent should too.",
       "source": "Overview",
-      "text": "- **RDF facts, RDFS kinds, OWL rules, SHACL checks, R2RML mappings.** The T-Box is atwintology.ttl; the checks are shapes.ttl; the mapping is generated from one table in semantics.py and pinned by a test.\n- **The graph is materialized from SQLite on demand.** The store of record stays the single WAL file; the A-Box is not copied into a graph store. The mapping turns definitions, revisions, evidence, relations, approvals and language acts into named resources; taxonomy classes are added from the same store.\n- **Approval is an optional baseline.** Current mode (ATWINTOLOGY_GOVERNANCE=current, the default) makes the latest revision effective immediately, so a headless agent is never stuck in proposal limbo. Steward mode (ATWINTOLOGY_GOVERNANCE=steward) keeps the approved revision effective and labels an unapproved meaning as a proposal. Approval validates the focus neighbourhood and records the receipt; an agent credential cannot approve. The approval log is append-only; a later agent"
+      "text": "- **It runs on your laptop.** Python service, CLI, browser UI and one SQLite file per workspace. No account, no cloud, no telemetry.\n- **It reaches the model before the turn.** The agent gets the current definitions in a short block before it writes.\n- **It stops stale writes.** An agent that has fallen behind the shared feed gets 409 language_sync_required. It syncs, then retries.\n- **It gives the next agent the same state.** The leaving agent saves a checkpoint. The next one resumes from it.\n- **It keeps the final say with you.** Agents cannot overwrite human definitions, and only a human can approve one.\n- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex and other MCP clients can connect.\n- **The graph is optional.** The core runs without RDF, OWL or SPARQL. Install the semantics extra when you want the graph.\n\nThe words are yours. So is the record."
     },
     {
-      "id": "overview-the-semantic-foundation-3",
-      "title": "The semantic foundation",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-3",
+      "title": "You know what `safe` means here. Your agent should too.",
       "source": "Overview",
-      "text": "sh\natwintology ontology validate --owner alex --json\natwintology ontology export --owner alex --format turtle --output atw.ttl\natwintology ontology query --owner alex \\\n  --query \"SELECT ?sense ?definition WHERE { ?sense a atw:Sense ; skos:definition ?definition }\"\n\nThe full model, the rules and the deliberate deviations are in docs/ONTOLOGY.md. Use the **Semantics** view in the browser to run the SHACL/OWL check, read the classes and mapping, and query the graph with the bounded SPARQL form. Without the semantic extra, the Semantics view reports the install command and the rest of the product keeps working."
+      "text": "Start with the quickstart. The live site shows the grid and has a guide you can ask about the repository. Read the API. Free and open source (MIT).\n\n---"
     },
     {
-      "id": "overview-the-semantic-foundation-claude-cursor-and-any-mcp-client",
-      "title": "The semantic foundation / Claude, Cursor and any MCP client",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-same-migration-twice",
+      "title": "You know what `safe` means here. Your agent should too. / Same migration. Twice.",
       "source": "Overview",
-      "text": "atwintology-mcp is a stdio MCP server over the same store. It is read-only by default; --write --scope agent --model <model> exposes the agent-lane write tools. No ATWINtology HTTP server is required."
+      "text": "Ask for \"Make the migration safe.\"\n\n| | Without ATWINtology | With ATWINtology |\n| --- | --- | --- |\n| **What safe means** | Three private readings: covered by tests, reversible, no data loss. | One shared revision: reversible, zero data loss, covered by tests. |\n| **What happens** | One agent drops a legacy column. Another skips rollback and tests. | An agent that has not synced gets 409. The agent syncs, challenges, and a human approves the shared revision. |\n| **Result** | Stale writes land. The migration breaks. | No stale write. The human's rule holds. |\n\n<p align=\"center\">\n  <a href=\"https://oldpengwin.github.io/ATWINtology/\">\n    <img src=\"docs/assets/overview.png\" alt=\"The ATWINtology public site\" width=\"100%\">\n  </a>\n</p>\n\n---"
     },
     {
-      "id": "overview-the-semantic-foundation-claude-cursor-and-any-mcp-client-2",
-      "title": "The semantic foundation / Claude, Cursor and any MCP client",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-quickstart",
+      "title": "You know what `safe` means here. Your agent should too. / Quickstart",
       "source": "Overview",
-      "text": "- Start a turn with atwin_resume: it returns the latest handoff, the feed delta, current effective meanings, the taxonomy and open clarifications.\n- atwin_sync reads and acknowledges the cursor. A write without a current cursor returns language_sync_required; sync and retry.\n- atwin_define, atwin_ingest, atwin_act, atwin_classify, atwin_unclassify, atwin_resolve and atwin_handoff use the same lane and sync rules as HTTP.\n- A leaving agent calls atwin_handoff with the complete continuation state (stored whole or refused above 65,536 bytes). A new agent calls atwin_resume; this is the end-to-end handoff path.\n- atwin_clarifications reads the distinction queue. In current mode an agent may resolve a high-similarity pair as same or dismiss; different and steward mode remain human decisions, and stale current-mode questions auto-expire with a feed event.\n- Repeated agent revisions or challenges on one word return term_contention and a cooldown. A configured lead lane (atwintology lead"
+      "text": "You need Python 3.10+. SQLite ships with Python. The browser UI and fonts ship in the package, so there is no Node build.\n\nsh\ngit clone https://github.com/oldpengwin/ATWINtology.git\ncd ATWINtology\npython -m pip install -e .\n# optional extras: the semantic graph, the MCP server, or both\npython -m pip install -e \".[semantics,mcp]\"\natwintology demo --owner demo && atwintology serve --open\n\nOr use uv:\n\nsh\nuv sync --extra semantics --extra mcp\nuv run atwintology demo --owner demo && uv run atwintology serve --open\n\nserve starts the local HTTP API, the browser UI and the background worker at http://127.0.0.1:8755. The demo data is synthetic. Delete it with atwintology demo --owner demo --reset.\n\n<details>\n<summary>Create your own ledger</summary>"
     },
     {
-      "id": "overview-the-semantic-foundation-claude-cursor-and-any-mcp-client-3",
-      "title": "The semantic foundation / Claude, Cursor and any MCP client",
-      "source": "Overview",
-      "text": "sh\npython -m pip install -e \".[mcp,semantics]\"\natwintology token create --owner alice --kind agent --model claude-sonnet --label \"Claude Code\"\natwintology-mcp --owner alice --scope agent --model claude-sonnet --write --client-id claude-code\n\nThe client uses its own agent credential in ATWINTOLOGY_MCP_TOKEN; a human credential cannot write the agent lane, and an agent credential cannot approve a definition. atwintology resume --owner alice --scope collated --context --detect-workspace prints the prompt-ready block for a SessionStart hook. atwintology-hook-delta injects only new feed events between turns, without acknowledging the MCP cursor."
-    },
-    {
-      "id": "overview-the-semantic-foundation-branch-workspaces",
-      "title": "The semantic foundation / Branch workspaces",
-      "source": "Overview",
-      "text": "ATWINTOLOGY_WORKSPACE or atwintology-mcp --detect-workspace selects a branch-scoped store. It starts as a snapshot of main, so a feature-branch experiment cannot leak into main while agents are working. Merge the branch's definition revisions deliberately:\n\nsh\natwintology workspace merge --from feat/oauth --owner alice --strategy skip\n\nskip is the default and leaves a sense that main changed since the snapshot; overwrite is explicit. The merge applies new revisions to main and reports skipped conflicts. Observations, approvals and taxonomy assignments stay in their own store. The Claude Code and Cursor configs include --detect-workspace. ATWINTOLOGY_DB is a single explicit store and cannot be combined with a non-main workspace."
-    },
-    {
-      "id": "overview-the-semantic-foundation-taxonomy-overlay",
-      "title": "The semantic foundation / Taxonomy overlay",
-      "source": "Overview",
-      "text": "A word can be close to another word in meaning space and still take a different path through the shared hierarchy. The taxonomy is an owner-scoped class graph (classes can have parents; a sense can belong to more than one class). The Map view draws shared-class ropes and the class hierarchy over the grid.\n\nsh\natwintology taxonomy add Animal --owner alice\natwintology taxonomy add Mammal --owner alice --parent Animal\natwintology taxonomy add Fish --owner alice --parent Animal\natwintology taxonomy assign --owner alice --term dolphin --class Mammal\natwintology taxonomy assign --owner alice --term fish --class Fish\n\nDolphin and fish can sit near one another on the grid; the ropes show connected classes, not merely proximity. The taxonomy works without the semantic extra and also appears in the optional graph as atw:TaxonomyClass and atw:inClass.\n\n---"
-    },
-    {
-      "id": "overview-the-semantic-foundation-same-migration-twice",
-      "title": "The semantic foundation / Same migration. Twice.",
-      "source": "Overview",
-      "text": "Prompt: *\"Make the migration safe.\"* (steward mode: a human-pinned baseline is the effective meaning.)\n\n| | Without ATWINtology | With ATWINtology |\n| --- | --- | --- |\n| **Definitions of safe** | **3 private:** you mean *covered by tests*, atlas means *reversible*, other means *no data loss* | **1 approved revision (#414):** *reversible, zero data loss, covered by tests* |\n| **What happens** | atlas drops a legacy column assuming rollback exists; other skips rollback and tests assuming row counts are enough | atlas proposes #412; other's write from cursor 0 is refused with 409; other syncs, challenges (#413), and you approve #414 |\n| **Outcome** | Stale writes land · tests skipped · broken migration | **0 stale writes** · human constraint preserved · migration green |\n\n<p align=\"center\">\n  <a href=\"https://oldpengwin.github.io/ATWINtology/#two-runs\">\n    <img src=\"docs/assets/overview.png\" alt=\"ATWINtology interactive two-run comparison\" width=\"100%\">\n  </a>\n</p>\n\n---"
-    },
-    {
-      "id": "overview-the-semantic-foundation-how-it-works-1-inject-a-bounded-delta-before-the-turn",
-      "title": "The semantic foundation / How it works / 1. Inject a bounded delta before the turn",
-      "source": "Overview",
-      "text": "The host adapter reads the owner's feed and injects the effective definitions (current mode by default; steward mode uses the approved baseline), without linguistic metadata bloat:\n\ntext\n# injected before turn (cursor 414)\nsafe: reversible, zero data loss, covered by tests (current · #414)\nship: CI green, changelog updated, tagged release (current · #398)"
-    },
-    {
-      "id": "overview-the-semantic-foundation-how-it-works-2-refuse-stale-writes-at-the-boundary-409",
-      "title": "The semantic foundation / How it works / 2. Refuse stale writes at the boundary (`409`)",
-      "source": "Overview",
-      "text": "Any agent writing from an outdated cursor is stopped before the mutation commits:\n\njson\nHTTP/1.1 409 Conflict\n{\n  \"error\": \"language_sync_required\",\n  \"agent_cursor\": 0,\n  \"latest_seq\": 412,\n  \"sync\": \"/api/v1/language/updates\"\n}\n\nThe agent fetches the delta, acknowledges cursor 412, and either writes or emits a typed act (propose, challenge, confirm, defer, clarify) grounded in that term or sense."
-    },
-    {
-      "id": "overview-the-semantic-foundation-how-it-works-3-keep-history-surface-drift-let-humans-resolve-conflicts",
-      "title": "The semantic foundation / How it works / 3. Keep history, surface drift, let humans resolve conflicts",
-      "source": "Overview",
-      "text": "- **Revision ledger & 30-day timeline:** Every use is timestamped; every revision retains provenance and source lane.\n- **Clarification queue:** Near-duplicate terms (e.g., roaming vs. wandering) ask the human *same* or *different* instead of silently merging.\n- **Hybrid retrieval:** SQLite FTS5 lexical search fused with local embeddings via reciprocal-rank fusion (RRF).\n- **Semantic plate:** Current definitions project via PCA onto a growing grid (1×1 → 1×2 → 2×2 → 3×2 → 3×3 → 4×4 → …) that reflows when meaning shifts.\n\n---"
-    },
-    {
-      "id": "overview-the-semantic-foundation-measured-performance",
-      "title": "The semantic foundation / Measured performance",
-      "source": "Overview",
-      "text": "Measured locally on Ryzen 9 3950X, Windows 11, Python 3.13.5, hash-256 embedder, single SQLite WAL file (2,000 terms / 8,000 uses). Full methodology and ceilings are in benchmarks/README.md and docs/PERFORMANCE.md.\n\n| Operation | Measured | Notes |\n| --- | --- | --- |\n| Strict 409 sync gate check | **23 µs** | Keyset lookup on (owner_id, seq) |\n| Async write-behind enqueue | **0.14–0.23 ms** | Producer wait vs. ~2.6 ms direct ingest |\n| Language feed page (100 events) | **~1 ms** | Keyset-paginated with payload parsing |\n| Warm hybrid search (FTS5 + RRF) | **16–20 ms** | Incremental vector index over 2,000 terms |\n| Semantic grid projection (PCA) | **0.19–0.24 s** | Computed on demand, off the write path |\n| Storage / memory footprint | **17 MB / 80 MB RSS** | Single SQLite store per workspace, zero external services |\n\nReproduce locally:"
-    },
-    {
-      "id": "overview-the-semantic-foundation-measured-performance-2",
-      "title": "The semantic foundation / Measured performance",
-      "source": "Overview",
-      "text": "sh\npython benchmarks/benchmark.py --terms 2000 --observations 2000 --queries 50\npython benchmarks/mesh_benchmark.py --terms 2000 --page 100 --keep 1000\npython benchmarks/worker_benchmark.py --terms 2000 --observations 2000 --batch 64\n\n---"
-    },
-    {
-      "id": "overview-the-semantic-foundation-quickstart",
-      "title": "The semantic foundation / Quickstart",
-      "source": "Overview",
-      "text": "Requires **Python 3.10+** (SQLite is bundled). All web assets and fonts ship inside the package—no Node build step required.\n\nsh\ngit clone https://github.com/oldpengwin/ATWINtology.git\ncd ATWINtology\npython -m pip install -e .\n# optional extras: the semantic graph and/or the MCP server\npython -m pip install -e \".[semantics,mcp]\"\natwintology demo --owner demo && atwintology serve --open\n\nOr with the uv project manager:\nsh\nuv sync --extra semantics --extra mcp\nuv run atwintology demo --owner demo && uv run atwintology serve --open\n\nserve starts the local HTTP API, bundled browser UI, and background inbox worker on http://127.0.0.1:8755. Remove the synthetic demo ledger anytime with atwintology demo --owner demo --reset.\n\n<details>\n<summary>Create your own ledger from scratch</summary>"
-    },
-    {
-      "id": "overview-the-semantic-foundation-quickstart-2",
-      "title": "The semantic foundation / Quickstart",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-quickstart-2",
+      "title": "You know what `safe` means here. Your agent should too. / Quickstart",
       "source": "Overview",
       "text": "sh\natwintology init --owner alex\natwintology ingest --owner alex \\\n  --text \"Review the trace, then ship.\" \\\n  --author human \\\n  --definition \"trace=the recorded path of a run\"\natwintology look trace --owner alex\natwintology search \"the path of a run\" --owner alex\natwintology define trace \"the recorded path of a run, with its timestamps\" \\\n  --owner alex --mode update\natwintology serve --open\n\n</details>\n\n---"
     },
     {
-      "id": "overview-the-semantic-foundation-agent-integration",
-      "title": "The semantic foundation / Agent integration",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-how-it-works",
+      "title": "You know what `safe` means here. Your agent should too. / How it works",
       "source": "Overview",
-      "text": "An API, a skill file and an MCP attachment are **opt-in**—an agent can ignore all three. ATWINtology pairs a portable contract with a first-party host adapter:"
+      "text": "An owner is one ledger. A lane is one writer's place in that record: the person or one agent model. The human lane is human:<owner>; an agent lane is agent:<owner>:<model>. A cursor is the feed position an agent last read. A sense is one meaning of a word; the same spelling can carry more than one."
     },
     {
-      "id": "overview-the-semantic-foundation-agent-integration-2",
-      "title": "The semantic foundation / Agent integration",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-how-it-works-1-put-the-current-meaning-in-front-of-the-agent",
+      "title": "You know what `safe` means here. Your agent should too. / How it works / 1. Put the current meaning in front of the agent",
       "source": "Overview",
-      "text": "1. **First-party host adapter (Cordis):** integrations/dsh-atwintology hooks into the turn lifecycle—injecting the bounded delta before each model call, queueing both human and agent turns after completion, and registering 5 tools (atwintology_look, atwintology_search, atwintology_sync, atwintology_define, atwintology_act). Fails open if the service is down; the server still enforces 409 on writes.\n2. **Portable agent skill:** Install skill/SKILL.md into any workspace for Claude Code, Cursor, Codex, or custom harnesses:\n   sh\n   atwintology install-skill --target .\n   atwintology token create --owner alex --model <model-id> --label \"coding agent\"\n   \n3. **Loopback HTTP API + durable async inbox:** Send X-Atwin-Agent-Id, sync via GET /api/v1/language/updates, acknowledge via POST /api/v1/language/ack, and enqueue high-rate turns with \"async\": true (202 receipt with Idempotency-Key protection).\n4. **MCP attachment (stdio):** uv run --extra mcp atwintology-mcp --owner <owner> serves"
+      "text": "The host adapter reads the feed for the owner and adds the effective definitions before the model call. Current mode is the default: the latest revision takes effect at once. Steward mode keeps the approved revision and marks a new meaning as a proposal.\n\ntext\n# injected before the turn (cursor 414)\nsafe: reversible, zero data loss, covered by tests (current · #414)\nship: CI green, changelog updated, tagged release (current · #398)"
     },
     {
-      "id": "overview-the-semantic-foundation-agent-integration-3",
-      "title": "The semantic foundation / Agent integration",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-how-it-works-2-stop-stale-writes-at-the-boundary",
+      "title": "You know what `safe` means here. Your agent should too. / How it works / 2. Stop stale writes at the boundary",
       "source": "Overview",
-      "text": "See docs/AGENT_INTEGRATION.md, docs/LANGUAGE_MESH.md, and docs/MCP.md for the full wire protocol and MCP trust boundaries.\n\n---"
+      "text": "A write carries the cursor the agent has seen. If the feed has moved, the server refuses the write and returns:\n\njson\nHTTP/1.1 409 Conflict\n{\n  \"error\": \"language_sync_required\",\n  \"agent_cursor\": 0,\n  \"latest_seq\": 412,\n  \"sync\": \"/api/v1/language/updates\"\n}\n\nThe agent reads the new events, acknowledges the new cursor, and retries. It can also send one of five acts: propose, challenge, confirm, defer or clarify."
     },
     {
-      "id": "overview-the-semantic-foundation-local-models-embeddings",
-      "title": "The semantic foundation / Local models & embeddings",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-how-it-works-3-keep-the-record-and-let-people-settle-conflicts",
+      "title": "You know what `safe` means here. Your agent should too. / How it works / 3. Keep the record and let people settle conflicts",
       "source": "Overview",
-      "text": "ATWINtology runs offline by default (ATWINTOLOGY_EMBED_PROVIDER=auto uses local Ollama if reachable, falling back to a deterministic hash-256 baseline). To pin a local semantic model:\n\nsh\nexport ATWINTOLOGY_EMBED_PROVIDER=ollama\nexport ATWINTOLOGY_EMBED_MODEL=nomic-embed-text\nexport ATWINTOLOGY_LLM_PROVIDER=ollama\nexport ATWINTOLOGY_CHAT_MODEL=llama3.2\n\n# Changing embedding space later (takes an automatic backup first)\natwintology reindex --provider ollama --model nomic-embed-text\n\nOpenAI-compatible local endpoints (ATWINTOLOGY_EMBED_PROVIDER=openai, ATWINTOLOGY_LLM_PROVIDER=openai) are also supported. See docs/LIMITS.md for what the hash fallback does and does not measure.\n\n---"
+      "text": "Every use has a timestamp. Every revision keeps the lane that wrote it. When two terms are close, the queue asks a person \"same or different?\" It does not merge them. Search combines SQLite full-text with local embeddings. The grid places words by meaning and moves them when the meaning changes.\n\n---"
     },
     {
-      "id": "overview-the-semantic-foundation-cli-reference",
-      "title": "The semantic foundation / CLI reference",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration",
+      "title": "You know what `safe` means here. Your agent should too. / Agent integration",
       "source": "Overview",
-      "text": "| Command | Purpose |\n| --- | --- |\n| init / demo | Initialize a store and owner, or seed/reset the synthetic demo ledger |\n| ingest / define | Record observations or create/update versioned definitions |\n| look / search / terms | Inspect a word's revisions & 30-day timeline, hybrid search, or browse |\n| overview / grid / translate | Ledger summary, PCA semantic plate, or concept-first translation |\n| ontology | Describe, validate (SHACL + OWL-RL), export RDF, print the R2RML, or run a bounded SPARQL query (requires the semantics extra) |\n| approve / withdraw / approvals | Pin an exact sense revision as the approved baseline, withdraw that approval, or list the approval log (the default current mode does not require it) |\n| taxonomy | Add, delete, assign and list the owner's class hierarchy and sense classes |\n| handoff / resume | Store a complete continuation checkpoint, or read the latest handoff and current meanings; --context prints a hook-ready block |\n| clarify | List or resolve"
+      "text": "The CLI and UI work without an agent. The HTTP API, the skill and the MCP server are optional."
     },
     {
-      "id": "overview-the-semantic-foundation-cli-reference-2",
-      "title": "The semantic foundation / CLI reference",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration-mcp-model-context-protocol",
+      "title": "You know what `safe` means here. Your agent should too. / Agent integration / MCP (Model Context Protocol)",
       "source": "Overview",
-      "text": "Run atwintology <command> --help for flags (--json is supported across data commands).\n\n---"
+      "text": "atwintology-mcp is a local MCP server over the same store. It reads and writes on standard input and output. It starts read-only. Add --write --scope agent --model <model> to expose the agent-lane tools. It does not need the HTTP server."
     },
     {
-      "id": "overview-the-semantic-foundation-privacy-security-boundaries",
-      "title": "The semantic foundation / Privacy, security & boundaries",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration-mcp-model-context-protocol-2",
+      "title": "You know what `safe` means here. Your agent should too. / Agent integration / MCP (Model Context Protocol)",
       "source": "Overview",
-      "text": "- **Local by default:** Data stays in .atwintology/ on your machine. Nothing leaves localhost unless you configure a remote model endpoint.\n- **Scoped credentials:** With ATWINTOLOGY_TOKEN set, tokens are stored as SHA-256 hashes (shown once). Agent tokens can only write agent:<owner>:<model> and cannot write human:<owner> or resolve clarifications.\n- **MCP write mode is explicit:** The stdio MCP attachment is bound to one owner and lane and re-authenticates every call. Without --write it is read-only. --write --scope agent --model <model> exposes agent-lane tools that require atwin_sync; they do not fall back to the HTTP master token. A human credential cannot write an agent lane, and an agent credential cannot approve. See docs/MCP.md.\n- **Human-only approval:** Agent credentials cannot approve or withdraw. Every approval names one sense revision, the steward and the validation digest; the approval log is append-only. Owner scoping applies to describe, validate, export, SPARQL and"
+      "text": "- Start a turn with atwin_resume. It returns the latest handoff, new feed events, current meanings, the taxonomy and open clarifications.\n- atwin_sync reads and acknowledges the cursor. A write without a current cursor returns language_sync_required.\n- atwin_define, atwin_ingest, atwin_act, atwin_classify, atwin_unclassify, atwin_resolve and atwin_handoff follow the same lane and sync rules as HTTP.\n- A leaving agent calls atwin_handoff with its checkpoint. The store keeps it whole or refuses it above 65,536 bytes. The next agent calls atwin_resume.\n- atwin_clarifications reads the queue. In current mode an agent may resolve a near-duplicate pair as same or dismiss. different and steward mode stay with a person. Stale current-mode questions expire with a feed event.\n- Repeated revisions or challenges on one word return term_contention and a cooldown. A lead lane or a human write breaks it."
     },
     {
-      "id": "overview-the-semantic-foundation-privacy-security-boundaries-2",
-      "title": "The semantic foundation / Privacy, security & boundaries",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration-mcp-model-context-protocol-3",
+      "title": "You know what `safe` means here. Your agent should too. / Agent integration / MCP (Model Context Protocol)",
+      "source": "Overview",
+      "text": "sh\npython -m pip install -e \".[mcp,semantics]\"\natwintology token create --owner alice --kind agent --model claude-sonnet --label \"Claude Code\"\natwintology-mcp --owner alice --scope agent --model claude-sonnet --write --client-id claude-code\n\nThe client uses its own agent credential in ATWINTOLOGY_MCP_TOKEN. A human credential cannot write an agent lane, and an agent credential cannot approve a definition. atwintology resume --owner alice --scope collated --context --detect-workspace prints a block a SessionStart hook can pass to the model. atwintology-hook-delta sends only new feed events between turns and does not acknowledge the MCP cursor. The Stop hook can queue a bounded code or transcript harvest.\n\nClient configs and hook examples live in integrations/claude-code, integrations/cursor and integrations/generic-mcp."
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration-host-adapter-and-skill",
+      "title": "You know what `safe` means here. Your agent should too. / Agent integration / Host adapter and skill",
+      "source": "Overview",
+      "text": "The Cordis adapter, integrations/dsh-atwintology, runs around each turn. It adds the current definitions before each model call, queues human and agent turns after each one, and registers five tools: atwintology_look, atwintology_search, atwintology_sync, atwintology_define and atwintology_act. If the service is down, the adapter keeps going. The server still enforces 409 when it returns.\n\nInstall the portable skill for Claude Code, Cursor, Codex or another harness:\n\nsh\natwintology install-skill --target .\natwintology token create --owner alex --model <model-id> --label \"coding agent\"\n\nThe HTTP API accepts X-Atwin-Agent-Id. Agents sync with GET /api/v1/language/updates, acknowledge with POST /api/v1/language/ack, and can queue high-rate turns with \"async\": true. ATWINtology protects the 202 receipt with an Idempotency-Key. Full details are in docs/AGENT_INTEGRATION.md, docs/LANGUAGE_MESH.md and docs/MCP.md.\n\n---"
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-branch-workspaces",
+      "title": "You know what `safe` means here. Your agent should too. / Branch workspaces",
+      "source": "Overview",
+      "text": "A branch can keep its own store. ATWINTOLOGY_WORKSPACE or atwintology-mcp --detect-workspace selects it. It starts as a copy of main, so a feature branch cannot leak into main while agents work. Merge the branch's definition revisions when you are ready:\n\nsh\natwintology workspace merge --from feat/oauth --owner alice --strategy skip\n\nskip is the default and leaves a sense that is new since the copy; overwrite is explicit. The merge applies new revisions to main and reports skipped conflicts. Observations, approvals and taxonomy assignments stay in their own store. ATWINTOLOGY_DB is one explicit store and cannot be combined with a non-main workspace.\n\n---"
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-taxonomy",
+      "title": "You know what `safe` means here. Your agent should too. / Taxonomy",
+      "source": "Overview",
+      "text": "A word can sit near another word on the grid and still take a different path through the class tree. The taxonomy groups words into classes for each owner: classes can have parents, and a sense can belong to more than one class. The Map view draws shared-class ropes and the class hierarchy.\n\nsh\natwintology taxonomy add Animal --owner alice\natwintology taxonomy add Mammal --owner alice --parent Animal\natwintology taxonomy add Fish --owner alice --parent Animal\natwintology taxonomy assign --owner alice --term dolphin --class Mammal\natwintology taxonomy assign --owner alice --term fish --class Fish\n\nDolphin and fish can sit close on the grid; the ropes show connected classes, not proximity. The taxonomy works without the semantic extra and also appears in the optional graph as atw:TaxonomyClass and atw:inClass.\n\n---"
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-optional-semantic-graph",
+      "title": "You know what `safe` means here. Your agent should too. / Optional semantic graph",
+      "source": "Overview",
+      "text": "The core product does not need RDF, OWL, SHACL, a graph database or a separate server. Install the semantics extra when you want the graph."
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-optional-semantic-graph-2",
+      "title": "You know what `safe` means here. Your agent should too. / Optional semantic graph",
+      "source": "Overview",
+      "text": "- **Facts and rules.** The package writes RDF facts, RDFS kinds, OWL rules and SHACL checks. R2RML maps the classes back to SQLite tables.\n- **One SQLite file.** ATWINtology builds the graph from that file when you ask. The graph store is not a second copy.\n- **Checks run both ways.** OWL-RL adds what follows, including owl:sameAs from functional properties. SHACL reports what the data does not satisfy. The report names owl:sameAs; the product never uses it to merge terms.\n- **Reads are bounded.** Describe, validate, export, read the R2RML and run a bounded SELECT or ASK query in a separate process. The graph tools refuse SPARQL Update, SERVICE, FROM, REGEX, REPLACE and unbounded paths.\n- **Approval is optional.** Current mode makes the latest revision effective at once. Steward mode keeps the approved revision and marks an unapproved meaning as a proposal. An agent credential cannot approve. The approval log is append-only."
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-optional-semantic-graph-3",
+      "title": "You know what `safe` means here. Your agent should too. / Optional semantic graph",
+      "source": "Overview",
+      "text": "sh\natwintology ontology validate --owner alex --json\natwintology ontology export --owner alex --format turtle --output atw.ttl\natwintology ontology query --owner alex \\\n  --query \"SELECT ?sense ?definition WHERE { ?sense a atw:Sense ; skos:definition ?definition }\"\n\nThe checks live in atwintology.ttl and shapes.ttl. The Semantics view in the app runs the same check, reads the classes and mapping, and accepts the bounded query. Without the extra, it shows the install command and the rest of the app keeps working. The full model, the rules and the deliberate deviations are in docs/ONTOLOGY.md.\n\n---"
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-measured-performance",
+      "title": "You know what `safe` means here. Your agent should too. / Measured performance",
+      "source": "Overview",
+      "text": "Measured on a Ryzen 9 3950X, Windows 11, Python 3.13.5, hash-256 embedder and one SQLite WAL file with 2,000 terms and 8,000 uses. The full method and ceilings are in benchmarks/README.md and docs/PERFORMANCE.md.\n\n| Operation | Measured | Notes |\n| --- | --- | --- |\n| Strict 409 sync gate check | **23 µs** | Keyset lookup on (owner_id, seq) |\n| Async write-behind enqueue | **0.14–0.23 ms** | Producer wait vs. ~2.6 ms direct ingest |\n| Language feed page (100 events) | **~1 ms** | Keyset-paginated with payload parsing |\n| Warm hybrid search (FTS5 + RRF) | **16–20 ms** | Incremental vector index over 2,000 terms |\n| Semantic grid projection (PCA) | **0.19–0.24 s** | Computed on demand, off the write path |\n| Storage and memory | **17 MB / 80 MB RSS** | One SQLite store per workspace, no external services |\n\nReproduce locally:"
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-measured-performance-2",
+      "title": "You know what `safe` means here. Your agent should too. / Measured performance",
+      "source": "Overview",
+      "text": "sh\npython benchmarks/benchmark.py --terms 2000 --observations 2000 --queries 50\npython benchmarks/mesh_benchmark.py --terms 2000 --page 100 --keep 1000\npython benchmarks/worker_benchmark.py --terms 2000 --observations 2000 --batch 64\n\n---"
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-local-models-and-embeddings",
+      "title": "You know what `safe` means here. Your agent should too. / Local models and embeddings",
+      "source": "Overview",
+      "text": "ATWINtology runs offline by default. ATWINTOLOGY_EMBED_PROVIDER=auto uses local Ollama if it is reachable; otherwise it uses a deterministic hash-256 baseline. Pin a local model with:\n\nsh\nexport ATWINTOLOGY_EMBED_PROVIDER=ollama\nexport ATWINTOLOGY_EMBED_MODEL=nomic-embed-text\nexport ATWINTOLOGY_LLM_PROVIDER=ollama\nexport ATWINTOLOGY_CHAT_MODEL=llama3.2\n\n# Changing the embedding space later takes an automatic backup first.\natwintology reindex --provider ollama --model nomic-embed-text\n\nOpenAI-compatible local endpoints work with ATWINTOLOGY_EMBED_PROVIDER=openai and ATWINTOLOGY_LLM_PROVIDER=openai. See docs/LIMITS.md for what the hash fallback measures.\n\n---"
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-cli-reference",
+      "title": "You know what `safe` means here. Your agent should too. / CLI reference",
+      "source": "Overview",
+      "text": "| Command | What it does |\n| --- | --- |\n| init / demo | Create a store and owner, or seed/reset the synthetic demo |\n| ingest / define | Record observations or create and update definitions |\n| look / search / terms | Read a word, search, or browse the lexicon |\n| overview / grid / translate | Summary, semantic grid, or concept-first translation |\n| ontology | Describe, validate, export, print the mapping or query the graph (needs semantics) |\n| approve / withdraw / approvals | Set a baseline, remove it, or read the approval log |\n| taxonomy | Add, delete, assign and list classes |\n| handoff / resume | Save a checkpoint or read the latest handoff and current meanings |\n| clarify | List or resolve near-duplicate prompts |\n| token | Create, list or revoke scoped credentials |\n| serve / worker | Run the API, UI and worker, or drain the inbox |\n| doctor / backup / reindex | Check health, back up SQLite or rebuild vectors |\n| skill / install-skill | Print or write SKILL.md |\n|"
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-cli-reference-2",
+      "title": "You know what `safe` means here. Your agent should too. / CLI reference",
+      "source": "Overview",
+      "text": "Run atwintology <command> --help for flags. --json works across the data commands.\n\n---"
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-privacy-and-limits",
+      "title": "You know what `safe` means here. Your agent should too. / Privacy and limits",
+      "source": "Overview",
+      "text": "- **Local by default.** Data stays in .atwintology/ on your machine. Nothing leaves localhost unless you configure a remote model endpoint.\n- **Scoped credentials.** With ATWINTOLOGY_TOKEN set, the service stores tokens as SHA-256 hashes and shows each one once. An agent token can write only its own agent lane. It cannot write the human lane or resolve a different clarification.\n- **MCP write mode is explicit.** The MCP process binds to one owner and lane and checks its credential on each call. Without --write it is read-only. With --write --scope agent --model <model> it exposes agent-lane tools that require atwin_sync. It does not fall back to the HTTP master token.\n- **Only a human can approve.** An agent credential cannot approve or withdraw. Each approval names one revision, the steward and the validation digest. The approval log is append-only.\n- **Bounded graph reads.** The graph builds from one owner's rows. SPARQL runs in a read-only child process with a 30-second timeout and"
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-privacy-and-limits-2",
+      "title": "You know what `safe` means here. Your agent should too. / Privacy and limits",
       "source": "Overview",
       "text": "---"
     },
     {
-      "id": "overview-the-semantic-foundation-tests-project-layout",
-      "title": "The semantic foundation / Tests & project layout",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-tests-and-project-layout",
+      "title": "You know what `safe` means here. Your agent should too. / Tests and project layout",
       "source": "Overview",
-      "text": "sh\npython -m pytest -q\nuv run --extra mcp --extra semantics --extra dev pytest -q\npython tests/ui/run_smoke.py\npython tests/ui/run_site_smoke.py\nuv run --extra mcp --extra semantics --extra dev ruff check src tests\nuv run --extra mcp --extra semantics --extra dev mypy src/atwintology\nuv run --extra mcp --extra semantics --extra dev bandit -c pyproject.toml -r src/atwintology -q\nuv run --extra mcp --extra semantics --extra dev pytest tests/test_fuzz.py -q"
+      "text": "sh\npython -m pytest -q\nuv run --extra mcp --extra semantics --extra dev pytest -q\npython tests/ui/run_smoke.py\npython tests/ui/run_site_smoke.py\nuv run --extra mcp --extra semantics --extra dev ruff check src tests\nuv run --extra mcp --extra semantics --extra dev mypy src/atwintology\nuv run --extra mcp --extra semantics --extra dev bandit -c pyproject.toml -r src/atwintology -q\nuv run --extra mcp --extra semantics --extra dev pytest tests/test_fuzz.py -q\n\nThe suite covers the engine and the browser UI. It checks tokenization, Unicode, timelines, lanes, scoped auth, origin checks, hostile input, concurrent writers, inbox receipts and replay, worker leases, secrets, backup and restore, MCP and lane parity, handoff, taxonomy, the optional graph and approval boundaries. A Playwright and axe smoke runs at 360px, 390px, 720px and 1440px. CI also runs the CVE audit and the signed release workflow in docs/RELEASE.md."
     },
     {
-      "id": "overview-the-semantic-foundation-tests-project-layout-2",
-      "title": "The semantic foundation / Tests & project layout",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-tests-and-project-layout-2",
+      "title": "You know what `safe` means here. Your agent should too. / Tests and project layout",
       "source": "Overview",
-      "text": "The test suite covers tokenization, Unicode, timestamp timelines, revision lineage, lanes, scoped auth, CSRF/origin checks, hostile inputs, concurrent writers, async inbox receipts/idempotency/crash replay, worker lease expiry/fencing, secret handling, backup/restore, MCP stdio and write-mode lane parity, handoff/resume and taxonomy, Hypothesis properties, the optional semantic layer (T-Box inference, R2RML freshness, SHACL/OWL reports, SPARQL bounds and timeout, dangling mappings), approval lifecycle, owner/credential boundaries, and a Playwright + axe-core browser smoke suite across 360px, 390px, 720px, and 1440px viewports. CI also runs the CVE audit from the hash-pinned lock and a tag-driven signed release workflow (see docs/RELEASE.md)."
+      "text": "text\nsrc/atwintology/   Engine, HTTP API, CLI, web UI, agent skill, MCP adapter and ontology assets\nintegrations/      Cordis host adapter plus Claude Code, Cursor and generic MCP configs\nsite/              Public GitHub Pages site (static HTML/CSS/JS)\nskill/             Vendor-neutral agent instruction (SKILL.md)\ndocs/              Architecture, API, data model, ontology, language mesh, MCP, security, limits\nbenchmarks/        Reproducible storage, worker and mesh benchmarks\ntests/             Unit, integration, hostile-input, concurrency and UI smoke tests"
     },
     {
-      "id": "overview-the-semantic-foundation-tests-project-layout-3",
-      "title": "The semantic foundation / Tests & project layout",
-      "source": "Overview",
-      "text": "text\nsrc/atwintology/   Engine, HTTP API, CLI, bundled web UI, agent skill, MCP adapter and the ontology assets\nintegrations/      Cordis host adapter plus Claude Code, Cursor and generic MCP configs\nsite/              Public GitHub Pages site (zero-build static HTML/CSS/JS)\nskill/             Vendor-neutral agent instruction (SKILL.md)\ndocs/              Architecture, API, data model, ontology, language mesh, MCP, security, limits\nbenchmarks/        Reproducible local storage, worker, and mesh benchmarks\ntests/             Unit, integration, hostile-input, concurrency, and UI smoke tests"
-    },
-    {
-      "id": "overview-the-semantic-foundation-license",
-      "title": "The semantic foundation / License",
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-license",
+      "title": "You know what `safe` means here. Your agent should too. / License",
       "source": "Overview",
       "text": "MIT — see LICENSE. Bundled fonts carry their OFL licenses under src/atwintology/web/fonts/ and site/assets/fonts/."
     },
