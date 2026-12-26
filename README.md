@@ -34,16 +34,28 @@
 
 # You know what `safe` means here. Your agent should too.
 
-ATWINtology is a local dictionary for the words you and your coding agents use every day: `safe`, `ship`, `clean`, `trace`, `done`. It records what each word means now, who changed it, and when. It puts that meaning in front of the model before it writes. When an agent is behind the shared feed, the server refuses the write.
+ATWINtology is a local dictionary for the words you and your coding agents use every day: `safe`, `ship`, `clean`, `trace`, `done`.
+
+It records what each word means now, who changed it, and when.
+
+It puts that meaning in front of the model before it writes.
+
+When an agent is behind the shared feed, the server refuses the write.
 
 **Type in shorthand. Get your exact standard on the first try.**
 
 - **It runs on your laptop.** Python service, CLI, browser UI and one SQLite file per workspace. No account, no cloud, no telemetry.
+
 - **It reaches the model before the turn.** The agent gets the current definitions in a short block before it writes.
+
 - **It stops stale writes.** An agent that has fallen behind the shared feed gets `409 language_sync_required`. It syncs, then retries.
+
 - **It gives the next agent the same state.** The leaving agent saves a checkpoint. The next one resumes from it.
+
 - **It keeps the final say with you.** Agents cannot overwrite human definitions, and only a human can approve one.
+
 - **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex and other MCP clients can connect.
+
 - **The graph is optional.** The core runs without RDF, OWL or SPARQL. Install the `semantics` extra when you want the graph.
 
 The words are yours. So is the record.
@@ -72,7 +84,9 @@ Ask for "Make the migration safe."
 
 ## Quickstart
 
-You need Python 3.10+. SQLite ships with Python. The browser UI and fonts ship in the package, so there is no Node build.
+You need Python 3.10+.
+
+SQLite ships with Python. The browser UI and fonts ship in the package, so there is no Node build.
 
 ```sh
 git clone https://github.com/oldpengwin/ATWINtology.git
@@ -90,7 +104,9 @@ uv sync --extra semantics --extra mcp
 uv run atwintology demo --owner demo && uv run atwintology serve --open
 ```
 
-`serve` starts the local HTTP API, the browser UI and the background worker at `http://127.0.0.1:8755`. The demo data is synthetic. Delete it with `atwintology demo --owner demo --reset`.
+`serve` starts the local HTTP API, the browser UI and the background worker at `http://127.0.0.1:8755`.
+
+The demo data is synthetic. Delete it with `atwintology demo --owner demo --reset`.
 
 <details>
 <summary>Create your own ledger</summary>
@@ -114,11 +130,21 @@ atwintology serve --open
 
 ## How it works
 
-An owner is one ledger. A lane is one writer's place in that record: the person or one agent model. The human lane is `human:<owner>`; an agent lane is `agent:<owner>:<model>`. A cursor is the feed position an agent last read. A sense is one meaning of a word; the same spelling can carry more than one.
+### Terms
+
+- **Owner:** one ledger.
+
+- **Lane:** one writer's place in that record, either the person or one agent model. The human lane is `human:<owner>`; an agent lane is `agent:<owner>:<model>`.
+
+- **Cursor:** the feed position an agent last read.
+
+- **Sense:** one meaning of a word; the same spelling can carry more than one.
 
 ### 1. Put the current meaning in front of the agent
 
-The host adapter reads the feed for the owner and adds the effective definitions before the model call. Current mode is the default: the latest revision takes effect at once. Steward mode keeps the approved revision and marks a new meaning as a proposal.
+The host adapter reads the feed for the owner and adds the effective definitions before the model call.
+
+Current mode is the default: the latest revision takes effect at once. Steward mode keeps the approved revision and marks a new meaning as a proposal.
 
 ```text
 # injected before the turn (cursor 414)
@@ -128,7 +154,9 @@ ship: CI green, changelog updated, tagged release (current · #398)
 
 ### 2. Stop stale writes at the boundary
 
-A write carries the cursor the agent has seen. If the feed has moved, the server refuses the write and returns:
+A write carries the cursor the agent has seen.
+
+If the feed has moved, the server refuses the write and returns:
 
 ```json
 HTTP/1.1 409 Conflict
@@ -140,11 +168,19 @@ HTTP/1.1 409 Conflict
 }
 ```
 
-The agent reads the new events, acknowledges the new cursor, and retries. It can also send one of five acts: `propose`, `challenge`, `confirm`, `defer` or `clarify`.
+The agent reads the new events, acknowledges the new cursor, and retries.
+
+It can also send one of five acts: `propose`, `challenge`, `confirm`, `defer` or `clarify`.
 
 ### 3. Keep the record and let people settle conflicts
 
-Every use has a timestamp. Every revision keeps the lane that wrote it. When two terms are close, the queue asks a person "same or different?" It does not merge them. Search combines SQLite full-text with local embeddings. The grid places words by meaning and moves them when the meaning changes.
+Every use has a timestamp. Every revision keeps the lane that wrote it.
+
+When two terms are close, the queue asks a person "same or different?" It does not merge them.
+
+Search combines SQLite full-text with local embeddings.
+
+The grid places words by meaning and moves them when the meaning changes.
 
 ---
 
@@ -154,13 +190,20 @@ The CLI and UI work without an agent. The HTTP API, the skill and the MCP server
 
 ### MCP (Model Context Protocol)
 
-`atwintology-mcp` is a local MCP server over the same store. It reads and writes on standard input and output. It starts read-only. Add `--write --scope agent --model <model>` to expose the agent-lane tools. It does not need the HTTP server.
+`atwintology-mcp` is a local MCP server over the same store. It reads and writes on standard input and output.
+
+It starts read-only. Add `--write --scope agent --model <model>` to expose the agent-lane tools. It does not need the HTTP server.
 
 - Start a turn with `atwin_resume`. It returns the latest handoff, new feed events, current meanings, the taxonomy and open clarifications.
+
 - `atwin_sync` reads and acknowledges the cursor. A write without a current cursor returns `language_sync_required`.
+
 - `atwin_define`, `atwin_ingest`, `atwin_act`, `atwin_classify`, `atwin_unclassify`, `atwin_resolve` and `atwin_handoff` follow the same lane and sync rules as HTTP.
+
 - A leaving agent calls `atwin_handoff` with its checkpoint. The store keeps it whole or refuses it above 65,536 bytes. The next agent calls `atwin_resume`.
+
 - `atwin_clarifications` reads the queue. In current mode an agent may resolve a near-duplicate pair as `same` or `dismiss`. `different` and steward mode stay with a person. Stale current-mode questions expire with a feed event.
+
 - Repeated revisions or challenges on one word return `term_contention` and a cooldown. A lead lane or a human write breaks it.
 
 ```sh
@@ -169,13 +212,21 @@ atwintology token create --owner alice --kind agent --model claude-sonnet --labe
 atwintology-mcp --owner alice --scope agent --model claude-sonnet --write --client-id claude-code
 ```
 
-The client uses its own agent credential in `ATWINTOLOGY_MCP_TOKEN`. A human credential cannot write an agent lane, and an agent credential cannot approve a definition. `atwintology resume --owner alice --scope collated --context --detect-workspace` prints a block a `SessionStart` hook can pass to the model. `atwintology-hook-delta` sends only new feed events between turns and does not acknowledge the MCP cursor. The `Stop` hook can queue a bounded code or transcript harvest.
+The client uses its own agent credential in `ATWINTOLOGY_MCP_TOKEN`. A human credential cannot write an agent lane, and an agent credential cannot approve a definition.
+
+`atwintology resume --owner alice --scope collated --context --detect-workspace` prints a block a `SessionStart` hook can pass to the model.
+
+`atwintology-hook-delta` sends only new feed events between turns and does not acknowledge the MCP cursor. The `Stop` hook can queue a bounded code or transcript harvest.
 
 Client configs and hook examples live in [integrations/claude-code](integrations/claude-code/README.md), [integrations/cursor](integrations/cursor/README.md) and [integrations/generic-mcp](integrations/generic-mcp/README.md).
 
 ### Host adapter and skill
 
-The Cordis adapter, [`integrations/dsh-atwintology`](integrations/dsh-atwintology/README.md), runs around each turn. It adds the current definitions before each model call, queues human and agent turns after each one, and registers five tools: `atwintology_look`, `atwintology_search`, `atwintology_sync`, `atwintology_define` and `atwintology_act`. If the service is down, the adapter keeps going. The server still enforces `409` when it returns.
+The Cordis adapter, [`integrations/dsh-atwintology`](integrations/dsh-atwintology/README.md), runs around each turn.
+
+It adds the current definitions before each model call, queues human and agent turns after each one, and registers five tools: `atwintology_look`, `atwintology_search`, `atwintology_sync`, `atwintology_define` and `atwintology_act`.
+
+If the service is down, the adapter keeps going. The server still enforces `409` when it returns.
 
 Install the portable skill for Claude Code, Cursor, Codex or another harness:
 
@@ -184,25 +235,43 @@ atwintology install-skill --target .
 atwintology token create --owner alex --model <model-id> --label "coding agent"
 ```
 
-The HTTP API accepts `X-Atwin-Agent-Id`. Agents sync with `GET /api/v1/language/updates`, acknowledge with `POST /api/v1/language/ack`, and can queue high-rate turns with `"async": true`. ATWINtology protects the `202` receipt with an `Idempotency-Key`. Full details are in [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md), [docs/LANGUAGE_MESH.md](docs/LANGUAGE_MESH.md) and [docs/MCP.md](docs/MCP.md).
+The HTTP API accepts `X-Atwin-Agent-Id`. Agents sync with `GET /api/v1/language/updates`, acknowledge with `POST /api/v1/language/ack`, and can queue high-rate turns with `"async": true`.
+
+ATWINtology protects the `202` receipt with an `Idempotency-Key`.
+
+Full details are in [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md), [docs/LANGUAGE_MESH.md](docs/LANGUAGE_MESH.md) and [docs/MCP.md](docs/MCP.md).
 
 ---
 
 ## Branch workspaces
 
-A branch can keep its own store. `ATWINTOLOGY_WORKSPACE` or `atwintology-mcp --detect-workspace` selects it. It starts as a copy of main, so a feature branch cannot leak into main while agents work. Merge the branch's definition revisions when you are ready:
+A branch can keep its own store. `ATWINTOLOGY_WORKSPACE` or `atwintology-mcp --detect-workspace` selects it.
+
+It starts as a copy of main, so a feature branch cannot leak into main while agents work.
+
+Merge the branch's definition revisions when you are ready:
 
 ```sh
 atwintology workspace merge --from feat/oauth --owner alice --strategy skip
 ```
 
-`skip` is the default and leaves a sense that is new since the copy; `overwrite` is explicit. The merge applies new revisions to main and reports skipped conflicts. Observations, approvals and taxonomy assignments stay in their own store. `ATWINTOLOGY_DB` is one explicit store and cannot be combined with a non-main workspace.
+`skip` is the default and leaves a sense that is new since the copy; `overwrite` is explicit.
+
+The merge applies new revisions to main and reports skipped conflicts.
+
+Observations, approvals and taxonomy assignments stay in their own store.
+
+`ATWINTOLOGY_DB` is one explicit store and cannot be combined with a non-main workspace.
 
 ---
 
 ## Taxonomy
 
-A word can sit near another word on the grid and still take a different path through the class tree. The taxonomy groups words into classes for each owner: classes can have parents, and a sense can belong to more than one class. The Map view draws shared-class ropes and the class hierarchy.
+A word can sit near another word on the grid and still take a different path through the class tree.
+
+The taxonomy groups words into classes for each owner: classes can have parents, and a sense can belong to more than one class.
+
+The Map view draws shared-class ropes and the class hierarchy.
 
 ```sh
 atwintology taxonomy add Animal --owner alice
@@ -212,18 +281,26 @@ atwintology taxonomy assign --owner alice --term dolphin --class Mammal
 atwintology taxonomy assign --owner alice --term fish --class Fish
 ```
 
-Dolphin and fish can sit close on the grid; the ropes show connected classes, not proximity. The taxonomy works without the semantic extra and also appears in the optional graph as `atw:TaxonomyClass` and `atw:inClass`.
+Dolphin and fish can sit close on the grid; the ropes show connected classes, not proximity.
+
+The taxonomy works without the semantic extra and also appears in the optional graph as `atw:TaxonomyClass` and `atw:inClass`.
 
 ---
 
 ## Optional semantic graph
 
-The core product does not need RDF, OWL, SHACL, a graph database or a separate server. Install the `semantics` extra when you want the graph.
+The core product does not need RDF, OWL, SHACL, a graph database or a separate server.
+
+Install the `semantics` extra when you want the graph.
 
 - **Facts and rules.** The package writes RDF facts, RDFS kinds, OWL rules and SHACL checks. R2RML maps the classes back to SQLite tables.
+
 - **One SQLite file.** ATWINtology builds the graph from that file when you ask. The graph store is not a second copy.
+
 - **Checks run both ways.** OWL-RL adds what follows, including `owl:sameAs` from functional properties. SHACL reports what the data does not satisfy. The report names `owl:sameAs`; the product never uses it to merge terms.
+
 - **Reads are bounded.** Describe, validate, export, read the R2RML and run a bounded `SELECT` or `ASK` query in a separate process. The graph tools refuse SPARQL Update, `SERVICE`, `FROM`, `REGEX`, `REPLACE` and unbounded paths.
+
 - **Approval is optional.** Current mode makes the latest revision effective at once. Steward mode keeps the approved revision and marks an unapproved meaning as a proposal. An agent credential cannot approve. The approval log is append-only.
 
 ```sh
@@ -233,13 +310,17 @@ atwintology ontology query --owner alex \
   --query "SELECT ?sense ?definition WHERE { ?sense a atw:Sense ; skos:definition ?definition }"
 ```
 
-The checks live in [`atwintology.ttl`](src/atwintology/ontology/atwintology.ttl) and [`shapes.ttl`](src/atwintology/ontology/shapes.ttl). The Semantics view in the app runs the same check, reads the classes and mapping, and accepts the bounded query. Without the extra, it shows the install command and the rest of the app keeps working. The full model, the rules and the deliberate deviations are in [docs/ONTOLOGY.md](docs/ONTOLOGY.md).
+The checks live in [`atwintology.ttl`](src/atwintology/ontology/atwintology.ttl) and [`shapes.ttl`](src/atwintology/ontology/shapes.ttl). The Semantics view in the app runs the same check, reads the classes and mapping, and accepts the bounded query.
+
+Without the extra, it shows the install command and the rest of the app keeps working. The full model, the rules and the deliberate deviations are in [docs/ONTOLOGY.md](docs/ONTOLOGY.md).
 
 ---
 
 ## Measured performance
 
-Measured on a Ryzen 9 3950X, Windows 11, Python 3.13.5, `hash-256` embedder and one SQLite WAL file with 2,000 terms and 8,000 uses. The full method and ceilings are in [benchmarks/README.md](benchmarks/README.md) and [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+Measured on a Ryzen 9 3950X, Windows 11, Python 3.13.5, `hash-256` embedder and one SQLite WAL file with 2,000 terms and 8,000 uses.
+
+The full method and ceilings are in [benchmarks/README.md](benchmarks/README.md) and [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 | Operation | Measured | Notes |
 | --- | --- | --- |
@@ -262,7 +343,9 @@ python benchmarks/worker_benchmark.py --terms 2000 --observations 2000 --batch 6
 
 ## Local models and embeddings
 
-ATWINtology runs offline by default. `ATWINTOLOGY_EMBED_PROVIDER=auto` uses local Ollama if it is reachable; otherwise it uses a deterministic `hash-256` baseline. Pin a local model with:
+ATWINtology runs offline by default. `ATWINTOLOGY_EMBED_PROVIDER=auto` uses local Ollama if it is reachable; otherwise it uses a deterministic `hash-256` baseline.
+
+Pin a local model with:
 
 ```sh
 export ATWINTOLOGY_EMBED_PROVIDER=ollama
@@ -274,7 +357,9 @@ export ATWINTOLOGY_CHAT_MODEL=llama3.2
 atwintology reindex --provider ollama --model nomic-embed-text
 ```
 
-OpenAI-compatible local endpoints work with `ATWINTOLOGY_EMBED_PROVIDER=openai` and `ATWINTOLOGY_LLM_PROVIDER=openai`. See [docs/LIMITS.md](docs/LIMITS.md) for what the hash fallback measures.
+OpenAI-compatible local endpoints work with `ATWINTOLOGY_EMBED_PROVIDER=openai` and `ATWINTOLOGY_LLM_PROVIDER=openai`.
+
+See [docs/LIMITS.md](docs/LIMITS.md) for what the hash fallback measures.
 
 ---
 
@@ -304,10 +389,15 @@ Run `atwintology <command> --help` for flags. `--json` works across the data com
 ## Privacy and limits
 
 - **Local by default.** Data stays in `.atwintology/` on your machine. Nothing leaves localhost unless you configure a remote model endpoint.
+
 - **Scoped credentials.** With `ATWINTOLOGY_TOKEN` set, the service stores tokens as SHA-256 hashes and shows each one once. An agent token can write only its own agent lane. It cannot write the human lane or resolve a `different` clarification.
+
 - **MCP write mode is explicit.** The MCP process binds to one owner and lane and checks its credential on each call. Without `--write` it is read-only. With `--write --scope agent --model <model>` it exposes agent-lane tools that require `atwin_sync`. It does not fall back to the HTTP master token.
+
 - **Only a human can approve.** An agent credential cannot approve or withdraw. Each approval names one revision, the steward and the validation digest. The approval log is append-only.
+
 - **Bounded graph reads.** The graph builds from one owner's rows. SPARQL runs in a read-only child process with a 30-second timeout and caps on rows, characters, lines and patterns. It makes no network requests.
+
 - **A record, not an execution sandbox.** ATWINtology records who defined what and when, and it blocks stale writes. It does not replace tool permissions or execution sandboxes. See [docs/SECURITY.md](docs/SECURITY.md).
 
 ---
@@ -325,7 +415,13 @@ uv run --extra mcp --extra semantics --extra dev bandit -c pyproject.toml -r src
 uv run --extra mcp --extra semantics --extra dev pytest tests/test_fuzz.py -q
 ```
 
-The suite covers the engine and the browser UI. It checks tokenization, Unicode, timelines, lanes, scoped auth, origin checks, hostile input, concurrent writers, inbox receipts and replay, worker leases, secrets, backup and restore, MCP and lane parity, handoff, taxonomy, the optional graph and approval boundaries. A Playwright and axe smoke runs at `360px`, `390px`, `720px` and `1440px`. CI also runs the CVE audit and the signed release workflow in [docs/RELEASE.md](docs/RELEASE.md).
+The suite covers the engine and the browser UI.
+
+It checks tokenization, Unicode, timelines, lanes, scoped auth, origin checks, hostile input, concurrent writers, inbox receipts and replay, worker leases, secrets, backup and restore, MCP and lane parity, handoff, taxonomy, the optional graph and approval boundaries.
+
+A Playwright and axe smoke runs at `360px`, `390px`, `720px` and `1440px`.
+
+CI also runs the CVE audit and the signed release workflow in [docs/RELEASE.md](docs/RELEASE.md).
 
 ```text
 src/atwintology/   Engine, HTTP API, CLI, web UI, agent skill, MCP adapter and ontology assets
