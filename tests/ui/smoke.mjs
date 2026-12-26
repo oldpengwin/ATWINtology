@@ -83,6 +83,11 @@ async function main() {
     assert.ok(await page.locator(".ledger-strip").isVisible());
     assert.ok(await page.locator("#overview-map-canvas").isVisible());
     await assertAccessible(page, "Overview");
+    await page.locator("#theme-toggle").click();
+    await page.waitForTimeout(260);
+    await assertAccessible(page, "Overview light");
+    await page.locator("#theme-toggle").click();
+    await page.waitForTimeout(260);
     await screenshot(page, "01-overview.png");
 
     await page.getByRole("link", { name: "Lexicon", exact: true }).click();
@@ -290,6 +295,11 @@ async function main() {
       () => document.documentElement.scrollWidth > window.innerWidth + 1
     );
     assert.equal(overflow, false, "mobile overview overflows horizontally");
+    await mobilePage.locator("#theme-toggle").click();
+    await mobilePage.waitForTimeout(260);
+    await assertAccessible(mobilePage, "Mobile light");
+    await mobilePage.locator("#theme-toggle").click();
+    await mobilePage.waitForTimeout(260);
     await screenshot(mobilePage, "05-mobile-overview.png");
 
     await mobilePage.getByRole("link", { name: "Lexicon", exact: true }).click();

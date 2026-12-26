@@ -498,7 +498,7 @@ function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   localStorage.setItem(STORAGE.theme, theme);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", theme === "dark" ? "#07060b" : "#f1ede2");
+  if (meta) meta.setAttribute("content", theme === "dark" ? "#070b0e" : "#f4f2ec");
   const button = $("#theme-toggle");
   if (button) {
     button.replaceChildren(svgIcon(theme === "dark" ? "sun" : "moon"));

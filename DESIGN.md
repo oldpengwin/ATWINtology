@@ -47,23 +47,23 @@ the two-run sequence. The site ships no GIF.
 
 | Role | Site | App dark | App light | Meaning |
 | --- | --- | --- | --- | --- |
-| Desk | `#08090a` | `--forest #050409` | `--forest #112a20` | Page and rail ground |
-| Bone | `#f3efe6` | `--paper #0a0810` | `--paper #f1ede2` | Record panel / working surface |
-| Ink | `#0b0c0d` | `--ink #f4ede4` | `--ink #142019` | Reading text |
-| Ember | `#ff7a45` | `--signal #ff7a45` | `--signal #c2410c` | Signal and primary action |
-| Ember ink | `--ember-ink #9c3308` | `--signal-ink #1b0b05` | `--signal-ink #fff8f0` | Text on the bone panel |
-| Rose | `#ff5c6c` | `--stamp #ff5c6c` | `--stamp #c94c2c` | Blocked, private, unresolved |
+| Desk | `#08090a` | `--forest #08131a` | `--forest #08131a` | Page and rail ground |
+| Bone | `#f3efe6` | `--paper #070b0e` | `--paper #f4f2ec` | Record panel / working surface |
+| Ink | `#0b0c0d` | `--ink #eef4f1` | `--ink #111920` | Reading text |
+| Signal | `#ff7a45` | `--signal #80b7ba` | `--signal #0b7a80` | Signal and primary action |
+| Signal ink | `--ember-ink #9c3308` | `--signal-ink #071012` | `--signal-ink #ffffff` | Text on the signal fill |
+| Rose | `#ff5c6c` | `--stamp #ff7a8a` | `--stamp #c2412d` | Blocked, private, unresolved |
 | Rose ink | `--rose-ink #961c32` | — | — | Text on the bone panel |
-| Iris | `#9b6bff` | `--blue #9b6bff` | `--blue #315c8a` | Agent lane and map |
+| Iris | `#9b6bff` | `--blue #7aa8de` | `--blue #2b6da2` | Agent lane and map |
 | Iris ink | `--iris-ink #382ba8` | — | — | Text on the bone panel |
-| Cyan | `#3ee0c8` | `--leaf #3ee0c8` | `--leaf #2d6b4e` | Synced and linked |
+| Cyan | `#3ee0c8` | `--leaf #7dd3c7` | `--leaf #0e7a72` | Synced and linked |
 | Cyan ink | `--cyan-ink #0a5b54` | — | — | Text on the bone panel |
-| Quiet | `--light-3 #87857f` | `--ink-3 #8e8389` | `--ink-3 #7a837a` | Metadata |
+| Quiet | `--light-3 #87857f` | `--ink-3 #8fa2ab` | `--ink-3 #5c6b71` | Metadata |
 | Quiet ink | `--ink-3 #55595b` | — | — | Metadata on the bone panel |
 
 The site is dark only. The app default is dark; light is a deliberate day-ledger
-alternate with a burnt-orange signal. The site's on-bone accents are darker than
-the dark-mode accents so the small labels pass contrast. The brand mark is the
+alternate with a teal signal. The site's on-bone accents are darker than the
+dark-mode accents so the small labels pass contrast. The site brand mark is the
 only gradient.
 
 ## Type
@@ -77,8 +77,9 @@ only gradient.
 
 - The site's H1 is Public Sans 700 with `Twice.` in Public Sans 400 italic. No
   serif display headline.
-- The app keeps Libre Caslon for its overview and word forms; the instrument has
-  its own voice.
+- The app keeps Libre Caslon for word entries, definitions and the brand; view
+  titles and panel headings use Public Sans 600. The instrument has its own
+  voice without making every page a headline.
 - Mono is for data, timestamps, event ids, the 409, and code. It is not costume.
 - No gradient text. On the site, no functional text below 11px and body is
   14-16px. The app keeps its existing dense 9-11px instrument labels; both
@@ -92,8 +93,9 @@ only gradient.
   panels use a 1:1 grid; the record's two panels use a 1:1 grid. The record band
   is bone; the hero, handoff, install, and footer are dark. On mobile the side
   rail is hidden and the panels stack.
-- **App:** fixed 252 px rail, 32 px main gutter, content maximum 1480 px. Below
-  760 px the rail becomes a bottom tab bar. Panels are sheets; no nested cards.
+- **App:** fixed 232 px rail at wide sizes, a 78 px icon rail from 1220 px down,
+  and a bottom tab bar below 760 px. Content maximum 1480 px. Panels are
+  rounded-12 sheets; no nested cards.
 - **No eyebrow above a heading.** The side rails sit to the left of the heading
   and are hidden on mobile. The panels' `without` / `with ATWINtology` labels are
   part of the panel chrome, not section eyebrows.
@@ -114,8 +116,9 @@ only gradient.
 - **Install:** a dark terminal with the two install lines and a Copy action.
 - **Motion control:** a header icon button, `aria-pressed` reflects motion-on.
   The same control pauses the two-run step and the map growth.
-- **App:** 42 px controls, 4 px radius, fine rules; the brand glyph is the shared
-  gradient ring. The light theme is the day ledger.
+- **App:** 40-42 px controls, 10-12 px radius, fine rules; the brand glyph is a
+  flat teal ring. The light theme is the day ledger. View titles are Public Sans
+  600; the ledger's word entries keep Libre Caslon.
 - **Mobile menu:** the header action toggles a fixed panel; Escape closes it,
   links close it, and the body does not scroll behind it.
 

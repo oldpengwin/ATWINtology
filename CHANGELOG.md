@@ -17,6 +17,15 @@ the versioning policy in [docs/RELEASE.md](docs/RELEASE.md).
   retrieved text; a contradiction, a failed load or an ungrounded answer falls
   back to the closest repository excerpts.
 
+### Changed
+
+- **Local app refresh.** The ledger moves from the old amber/violet palette to
+  the shared slate/teal instrument: Public Sans view titles, squared data type
+  for counts and controls, a flat teal brand ring, a compact 232 px rail, and
+  rounded 10-12 px controls and sheets. Word entries and definitions keep Libre
+  Caslon. The sheet now floats, the map and table inherit the brighter signal,
+  and the light theme has a teal day-ledger accent. Version label is v0.4.0.
+
 ## [0.4.0] - 2026-12-24
 
 Autonomy guards for concurrent agents: stop a current-mode overwrite loop, keep
