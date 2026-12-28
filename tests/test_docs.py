@@ -116,6 +116,36 @@ def test_client_mcp_configs_are_valid_and_use_the_write_mode():
     assert "atwin_classify" in skill
 
 
+def test_codex_and_opencode_examples_use_the_same_write_contract():
+    import json
+
+    codex = (ROOT / "integrations" / "codex" / "config.toml.example").read_text(
+        encoding="utf-8"
+    )
+    assert "[mcp_servers.atwintology]" in codex
+    assert 'command = "atwintology-mcp"' in codex
+    assert '"--write"' in codex
+    assert "ATWINTOLOGY_MCP_TOKEN" in codex
+
+    opencode = json.loads(
+        (ROOT / "integrations" / "opencode" / "opencode.jsonc.example").read_text(
+            encoding="utf-8"
+        )
+    )
+    entry = opencode["mcp"]["servers"]["atwintology"]
+    assert entry["type"] == "local"
+    assert entry["command"][0] == "atwintology-mcp"
+    assert "--write" in entry["command"]
+    assert "ATWINTOLOGY_MCP_TOKEN" in entry["environment"]
+
+
+def test_readme_documents_the_one_command_install():
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "## Agent setup" in text
+    assert "atwintology install --owner alice --model claude-sonnet" in text
+    assert "atwintology setup" in text
+
+
 def test_no_personal_profile_paths_in_shipped_documentation():
     pattern = re.compile(r"C:(?:\\|/)Users(?:\\|/)[^\\/\s]+", re.IGNORECASE)
     paths: list[Path] = []

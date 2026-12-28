@@ -3,6 +3,10 @@
 ATWINtology speaks MCP over stdio through `atwintology-mcp`. It reads the local
 SQLite store directly; the loopback HTTP API is not required.
 
+`atwintology install --owner <owner> --model <model>` detects Claude Code,
+Cursor, Codex and OpenCode and patches their user-level configs. Use this guide
+for another client or a manual project-scoped config.
+
 Recommended configuration for any MCP client:
 
 - command: `atwintology-mcp`

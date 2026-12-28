@@ -9,6 +9,8 @@
   &nbsp;&middot;&nbsp;
   <a href="#quickstart">Quickstart</a>
   &nbsp;&middot;&nbsp;
+  <a href="#agent-setup">Agent Setup</a>
+  &nbsp;&middot;&nbsp;
   <a href="#how-it-works">Protocol</a>
   &nbsp;&middot;&nbsp;
   <a href="#measured-performance">Benchmarks</a>
@@ -54,7 +56,9 @@ When an agent is behind the shared feed, the server refuses the write.
 
 - **It keeps the final say with you.** Agents cannot overwrite human definitions, and only a human can approve one.
 
-- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex and other MCP clients can connect.
+- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex, OpenCode and other MCP clients can connect.
+
+- **It sets up your agent in one command.** `atwintology install --model <model>` installs the skill, creates or reuses the token, and patches Claude Code, Cursor, Codex and OpenCode. It stays read-only until you add `--write`.
 
 - **The graph is optional.** The core runs without RDF, OWL or SPARQL. Install the `semantics` extra when you want the graph.
 
@@ -128,6 +132,36 @@ atwintology serve --open
 
 ---
 
+## Agent setup
+
+After installing the package, one command wires the skill, token and MCP configs:
+
+```sh
+atwintology install --owner alice --model claude-sonnet
+```
+
+It:
+
+- detects Claude Code, Cursor, Codex and OpenCode on this machine;
+
+- writes `./atwintology/SKILL.md`;
+
+- creates or reuses one scoped agent token;
+
+- patches each detected client's user-level MCP config;
+
+- leaves write tools off until you add `--write`.
+
+The token goes into those private configs and is not printed. User-level configs keep it out of the repository.
+
+Restart the detected clients after the command finishes.
+
+Use `--client claude,cursor` to choose clients. Use `--dry-run` to preview, and `--rotate-token` to replace the saved token. `atwintology setup` is an alias.
+
+The manual per-client setups below remain available.
+
+---
+
 ## How it works
 
 ### Terms
@@ -186,6 +220,8 @@ The grid places words by meaning and moves them when the meaning changes.
 
 ## Agent integration
 
+The one-command setup above is the fast path. The manual pieces below remain available for per-client configs, hooks and a host adapter.
+
 The CLI and UI work without an agent. The HTTP API, the skill and the MCP server are optional.
 
 ### MCP (Model Context Protocol)
@@ -218,7 +254,7 @@ The client uses its own agent credential in `ATWINTOLOGY_MCP_TOKEN`. A human cre
 
 `atwintology-hook-delta` sends only new feed events between turns and does not acknowledge the MCP cursor. The `Stop` hook can queue a bounded code or transcript harvest.
 
-Client configs and hook examples live in [integrations/claude-code](integrations/claude-code/README.md), [integrations/cursor](integrations/cursor/README.md) and [integrations/generic-mcp](integrations/generic-mcp/README.md).
+Client configs and hook examples live in [integrations/claude-code](integrations/claude-code/README.md), [integrations/cursor](integrations/cursor/README.md), [integrations/codex](integrations/codex/README.md), [integrations/opencode](integrations/opencode/README.md) and [integrations/generic-mcp](integrations/generic-mcp/README.md).
 
 ### Host adapter and skill
 
@@ -228,7 +264,7 @@ It adds the current definitions before each model call, queues human and agent t
 
 If the service is down, the adapter keeps going. The server still enforces `409` when it returns.
 
-Install the portable skill for Claude Code, Cursor, Codex or another harness:
+For manual setup, install the portable skill and create a credential:
 
 ```sh
 atwintology install-skill --target .
@@ -367,6 +403,7 @@ See [docs/LIMITS.md](docs/LIMITS.md) for what the hash fallback measures.
 
 | Command | What it does |
 | --- | --- |
+| `install` / `setup` | Install the skill, create a token and patch detected MCP clients |
 | `init` / `demo` | Create a store and owner, or seed/reset the synthetic demo |
 | `ingest` / `define` | Record observations or create and update definitions |
 | `look` / `search` / `terms` | Read a word, search, or browse the lexicon |
@@ -425,7 +462,7 @@ CI also runs the CVE audit and the signed release workflow in [docs/RELEASE.md](
 
 ```text
 src/atwintology/   Engine, HTTP API, CLI, web UI, agent skill, MCP adapter and ontology assets
-integrations/      Cordis host adapter plus Claude Code, Cursor and generic MCP configs
+integrations/      Cordis host adapter plus Claude Code, Cursor, Codex, OpenCode and generic MCP configs
 site/              Public GitHub Pages site (static HTML/CSS/JS)
 skill/             Vendor-neutral agent instruction (SKILL.md)
 docs/              Architecture, API, data model, ontology, language mesh, MCP, security, limits

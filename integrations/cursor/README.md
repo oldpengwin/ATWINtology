@@ -3,6 +3,16 @@
 Cursor can run ATWINtology as a stdio MCP server. No ATWINtology HTTP server is
 required.
 
+## Fast path
+
+```sh
+atwintology install --owner alice --model cursor-agent
+```
+
+This writes `./atwintology/SKILL.md`, creates or reuses the scoped agent token,
+and patches the user-scope `~/.cursor/mcp.json`. It is read-only until you add
+`--write`. The manual project-scope setup follows.
+
 1. Create an agent credential for the lane named in the config:
 
    ```powershell

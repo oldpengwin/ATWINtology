@@ -7,6 +7,21 @@ is the canonical path for standard clients: it is read-only by default and
 same service and 409 sync gate. The CLI and loopback HTTP API remain equivalent
 paths. The instruction the agent reads is a single Markdown file.
 
+## Fast path
+
+Run one command from the project after installing the package:
+
+```sh
+atwintology install --owner alex --model claude-sonnet
+```
+
+It detects Claude Code, Cursor, Codex and OpenCode, writes
+`./atwintology/SKILL.md`, creates or reuses one scoped agent token, and patches
+their user-level MCP configs. It is read-only by default. Add `--write` to expose
+the agent-lane write tools; use `--client` to choose clients and `--dry-run` to
+preview. The manual steps below remain available for project-scoped configs,
+hooks and a host adapter.
+
 ## 1. Install the skill
 
 ```sh

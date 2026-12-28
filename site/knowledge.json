@@ -17,6 +17,12 @@
       "text": "ATWINtology is a local-first shared dictionary for people and coding agents. It records how words are used, stores explicit definitions and revisions, separates each agent model into its own lane, and refuses a write from an agent that is behind the shared language feed. Agents reach it through the stdio MCP server, the CLI or the local HTTP API. The RDF, OWL, SHACL, R2RML and SPARQL layer is optional. A handoff checkpoint lets a fresh agent continue without the previous agent's private context."
     },
     {
+      "id": "faq-install",
+      "title": "How do I install an agent?",
+      "source": "Overview",
+      "text": "Run atwintology install --owner <owner> --model <model> from the project. It writes ./atwintology/SKILL.md, creates or reuses one scoped agent token, detects Claude Code, Cursor, Codex and OpenCode, and patches their user-level MCP configs. It is read-only until you add --write. Use --client to choose clients and --dry-run to preview. The token is stored in those configs and is not printed."
+    },
+    {
       "id": "faq-lanes",
       "title": "What are lanes?",
       "source": "Overview",
@@ -56,7 +62,7 @@
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-2",
       "title": "You know what `safe` means here. Your agent should too.",
       "source": "Overview",
-      "text": "- **It keeps the final say with you.** Agents cannot overwrite human definitions, and only a human can approve one.\n\n- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex and other MCP clients can connect.\n\n- **The graph is optional.** The core runs without RDF, OWL or SPARQL. Install the semantics extra when you want the graph.\n\nThe words are yours. So is the record.\n\nStart with the quickstart. The live site shows the grid and has a guide you can ask about the repository. Read the API. Free and open source (MIT).\n\n---"
+      "text": "- **It keeps the final say with you.** Agents cannot overwrite human definitions, and only a human can approve one.\n\n- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex, OpenCode and other MCP clients can connect.\n\n- **It sets up your agent in one command.** atwintology install --model <model> installs the skill, creates or reuses the token, and patches Claude Code, Cursor, Codex and OpenCode. It stays read-only until you add --write.\n\n- **The graph is optional.** The core runs without RDF, OWL or SPARQL. Install the semantics extra when you want the graph.\n\nThe words are yours. So is the record.\n\nStart with the quickstart. The live site shows the grid and has a guide you can ask about the repository. Read the API. Free and open source (MIT).\n\n---"
     },
     {
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-same-migration-twice",
@@ -75,6 +81,12 @@
       "title": "You know what `safe` means here. Your agent should too. / Quickstart",
       "source": "Overview",
       "text": "sh\natwintology init --owner alex\natwintology ingest --owner alex \\\n  --text \"Review the trace, then ship.\" \\\n  --author human \\\n  --definition \"trace=the recorded path of a run\"\natwintology look trace --owner alex\natwintology search \"the path of a run\" --owner alex\natwintology define trace \"the recorded path of a run, with its timestamps\" \\\n  --owner alex --mode update\natwintology serve --open\n\n</details>\n\n---"
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-setup",
+      "title": "You know what `safe` means here. Your agent should too. / Agent setup",
+      "source": "Overview",
+      "text": "After installing the package, one command wires the skill, token and MCP configs:\n\nsh\natwintology install --owner alice --model claude-sonnet\n\nIt:\n\n- detects Claude Code, Cursor, Codex and OpenCode on this machine;\n\n- writes ./atwintology/SKILL.md;\n\n- creates or reuses one scoped agent token;\n\n- patches each detected client's user-level MCP config;\n\n- leaves write tools off until you add --write.\n\nThe token goes into those private configs and is not printed. User-level configs keep it out of the repository.\n\nRestart the detected clients after the command finishes.\n\nUse --client claude,cursor to choose clients. Use --dry-run to preview, and --rotate-token to replace the saved token. atwintology setup is an alias.\n\nThe manual per-client setups below remain available.\n\n---"
     },
     {
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-how-it-works-terms",
@@ -104,7 +116,7 @@
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration",
       "title": "You know what `safe` means here. Your agent should too. / Agent integration",
       "source": "Overview",
-      "text": "The CLI and UI work without an agent. The HTTP API, the skill and the MCP server are optional."
+      "text": "The one-command setup above is the fast path. The manual pieces below remain available for per-client configs, hooks and a host adapter.\n\nThe CLI and UI work without an agent. The HTTP API, the skill and the MCP server are optional."
     },
     {
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration-mcp-model-context-protocol",
@@ -122,13 +134,13 @@
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration-mcp-model-context-protocol-3",
       "title": "You know what `safe` means here. Your agent should too. / Agent integration / MCP (Model Context Protocol)",
       "source": "Overview",
-      "text": "atwintology-hook-delta sends only new feed events between turns and does not acknowledge the MCP cursor. The Stop hook can queue a bounded code or transcript harvest.\n\nClient configs and hook examples live in integrations/claude-code, integrations/cursor and integrations/generic-mcp."
+      "text": "atwintology-hook-delta sends only new feed events between turns and does not acknowledge the MCP cursor. The Stop hook can queue a bounded code or transcript harvest.\n\nClient configs and hook examples live in integrations/claude-code, integrations/cursor, integrations/codex, integrations/opencode and integrations/generic-mcp."
     },
     {
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration-host-adapter-and-skill",
       "title": "You know what `safe` means here. Your agent should too. / Agent integration / Host adapter and skill",
       "source": "Overview",
-      "text": "The Cordis adapter, integrations/dsh-atwintology, runs around each turn.\n\nIt adds the current definitions before each model call, queues human and agent turns after each one, and registers five tools: atwintology_look, atwintology_search, atwintology_sync, atwintology_define and atwintology_act.\n\nIf the service is down, the adapter keeps going. The server still enforces 409 when it returns.\n\nInstall the portable skill for Claude Code, Cursor, Codex or another harness:\n\nsh\natwintology install-skill --target .\natwintology token create --owner alex --model <model-id> --label \"coding agent\"\n\nThe HTTP API accepts X-Atwin-Agent-Id. Agents sync with GET /api/v1/language/updates, acknowledge with POST /api/v1/language/ack, and can queue high-rate turns with \"async\": true.\n\nATWINtology protects the 202 receipt with an Idempotency-Key.\n\nFull details are in docs/AGENT_INTEGRATION.md, docs/LANGUAGE_MESH.md and docs/MCP.md.\n\n---"
+      "text": "The Cordis adapter, integrations/dsh-atwintology, runs around each turn.\n\nIt adds the current definitions before each model call, queues human and agent turns after each one, and registers five tools: atwintology_look, atwintology_search, atwintology_sync, atwintology_define and atwintology_act.\n\nIf the service is down, the adapter keeps going. The server still enforces 409 when it returns.\n\nFor manual setup, install the portable skill and create a credential:\n\nsh\natwintology install-skill --target .\natwintology token create --owner alex --model <model-id> --label \"coding agent\"\n\nThe HTTP API accepts X-Atwin-Agent-Id. Agents sync with GET /api/v1/language/updates, acknowledge with POST /api/v1/language/ack, and can queue high-rate turns with \"async\": true.\n\nATWINtology protects the 202 receipt with an Idempotency-Key.\n\nFull details are in docs/AGENT_INTEGRATION.md, docs/LANGUAGE_MESH.md and docs/MCP.md.\n\n---"
     },
     {
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-branch-workspaces",
@@ -176,7 +188,7 @@
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-cli-reference",
       "title": "You know what `safe` means here. Your agent should too. / CLI reference",
       "source": "Overview",
-      "text": "| Command | What it does |\n| --- | --- |\n| init / demo | Create a store and owner, or seed/reset the synthetic demo |\n| ingest / define | Record observations or create and update definitions |\n| look / search / terms | Read a word, search, or browse the lexicon |\n| overview / grid / translate | Summary, semantic grid, or concept-first translation |\n| ontology | Describe, validate, export, print the mapping or query the graph (needs semantics) |\n| approve / withdraw / approvals | Set a baseline, remove it, or read the approval log |\n| taxonomy | Add, delete, assign and list classes |\n| handoff / resume | Save a checkpoint or read the latest handoff and current meanings |\n| clarify | List or resolve near-duplicate prompts |\n| token | Create, list or revoke scoped credentials |\n| serve / worker | Run the API, UI and worker, or drain the inbox |\n| doctor / backup / reindex | Check health, back up SQLite or rebuild vectors |\n| skill / install-skill | Print or write SKILL.md |\n|"
+      "text": "| Command | What it does |\n| --- | --- |\n| install / setup | Install the skill, create a token and patch detected MCP clients |\n| init / demo | Create a store and owner, or seed/reset the synthetic demo |\n| ingest / define | Record observations or create and update definitions |\n| look / search / terms | Read a word, search, or browse the lexicon |\n| overview / grid / translate | Summary, semantic grid, or concept-first translation |\n| ontology | Describe, validate, export, print the mapping or query the graph (needs semantics) |\n| approve / withdraw / approvals | Set a baseline, remove it, or read the approval log |\n| taxonomy | Add, delete, assign and list classes |\n| handoff / resume | Save a checkpoint or read the latest handoff and current meanings |\n| clarify | List or resolve near-duplicate prompts |\n| token | Create, list or revoke scoped credentials |\n| serve / worker | Run the API, UI and worker, or drain the inbox |\n| doctor / backup / reindex | Check health, back up SQLite"
     },
     {
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-cli-reference-2",
@@ -206,7 +218,7 @@
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-tests-and-project-layout-2",
       "title": "You know what `safe` means here. Your agent should too. / Tests and project layout",
       "source": "Overview",
-      "text": "text\nsrc/atwintology/   Engine, HTTP API, CLI, web UI, agent skill, MCP adapter and ontology assets\nintegrations/      Cordis host adapter plus Claude Code, Cursor and generic MCP configs\nsite/              Public GitHub Pages site (static HTML/CSS/JS)\nskill/             Vendor-neutral agent instruction (SKILL.md)\ndocs/              Architecture, API, data model, ontology, language mesh, MCP, security, limits\nbenchmarks/        Reproducible storage, worker and mesh benchmarks\ntests/             Unit, integration, hostile-input, concurrency and UI smoke tests"
+      "text": "text\nsrc/atwintology/   Engine, HTTP API, CLI, web UI, agent skill, MCP adapter and ontology assets\nintegrations/      Cordis host adapter plus Claude Code, Cursor, Codex, OpenCode and generic MCP configs\nsite/              Public GitHub Pages site (static HTML/CSS/JS)\nskill/             Vendor-neutral agent instruction (SKILL.md)\ndocs/              Architecture, API, data model, ontology, language mesh, MCP, security, limits\nbenchmarks/        Reproducible storage, worker and mesh benchmarks\ntests/             Unit, integration, hostile-input, concurrency and UI smoke tests"
     },
     {
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-license",
@@ -482,13 +494,13 @@
       "id": "mcp-mcp-attachment-run-it",
       "title": "MCP attachment / Run it",
       "source": "MCP",
-      "text": "sh\nuv sync --extra mcp --extra semantics --extra dev\natwintology token create --owner alice --kind agent --model claude-sonnet \\\n  --label \"Claude Code\"\nATWINTOLOGY_MCP_TOKEN=<agent-token> atwintology-mcp --owner alice \\\n  --scope agent --model claude-sonnet --write --client-id claude-code \\\n  --detect-workspace\n\nThe read-only default is:\n\nsh\nATWINTOLOGY_MCP_TOKEN=<reader-token> atwintology-mcp --owner alice \\\n  --scope collated\n\nThe process reads the same ATWINTOLOGY_HOME / ATWINTOLOGY_DB as the API.\n--home selects a different home explicitly. --scope defaults to human.\nATWINTOLOGY_DB is a single explicit store and cannot be combined with a\nnon-main workspace (including --detect-workspace on a feature branch); use the\nhome-based workspace model for branches.\n--write requires --scope agent and a stable --client-id; the client id is\npart of the sync cursor key. The write tools are not exposed without --write.\n\nAn MCP client configuration with an agent credential:"
+      "text": "Install the skill, create the token and patch the detected clients in one\ncommand:\n\nsh\natwintology install --owner alice --model claude-sonnet\n\nIt is read-only until you add --write. The manual launch commands are:\n\nsh\nuv sync --extra mcp --extra semantics --extra dev\natwintology token create --owner alice --kind agent --model claude-sonnet \\\n  --label \"Claude Code\"\nATWINTOLOGY_MCP_TOKEN=<agent-token> atwintology-mcp --owner alice \\\n  --scope agent --model claude-sonnet --write --client-id claude-code \\\n  --detect-workspace\n\nThe read-only default is:\n\nsh\nATWINTOLOGY_MCP_TOKEN=<reader-token> atwintology-mcp --owner alice \\\n  --scope collated"
     },
     {
       "id": "mcp-mcp-attachment-run-it-2",
       "title": "MCP attachment / Run it",
       "source": "MCP",
-      "text": "json\n{\n  \"mcpServers\": {\n    \"atwintology\": {\n      \"command\": \"atwintology-mcp\",\n      \"args\": [\n        \"--owner\", \"alice\",\n        \"--scope\", \"agent\",\n        \"--model\", \"claude-sonnet\",\n        \"--write\",\n        \"--client-id\", \"claude-code\",\n        \"--detect-workspace\"\n      ],\n      \"env\": {\n        \"ATWINTOLOGY_MCP_TOKEN\": \"<agent token for the claude-sonnet lane>\"\n      }\n    }\n  }\n}"
+      "text": "The process reads the same ATWINTOLOGY_HOME / ATWINTOLOGY_DB as the API.\n--home selects a different home explicitly. --scope defaults to human.\nATWINTOLOGY_DB is a single explicit store and cannot be combined with a\nnon-main workspace (including --detect-workspace on a feature branch); use the\nhome-based workspace model for branches.\n--write requires --scope agent and a stable --client-id; the client id is\npart of the sync cursor key. The write tools are not exposed without --write.\n\nAn MCP client configuration with an agent credential:\n\njson\n{\n  \"mcpServers\": {\n    \"atwintology\": {\n      \"command\": \"atwintology-mcp\",\n      \"args\": [\n        \"--owner\", \"alice\",\n        \"--scope\", \"agent\",\n        \"--model\", \"claude-sonnet\",\n        \"--write\",\n        \"--client-id\", \"claude-code\",\n        \"--detect-workspace\"\n      ],\n      \"env\": {\n        \"ATWINTOLOGY_MCP_TOKEN\": \"<agent token for the claude-sonnet lane>\"\n      }\n    }\n  }\n}"
     },
     {
       "id": "mcp-mcp-attachment-run-it-3",
@@ -1527,6 +1539,12 @@
       "title": "Agent integration",
       "source": "Agent integration",
       "text": "ATWINtology is agent-agnostic. There is no required framework, plugin, account,\nor vendor SDK. An agent needs a read path and a write path. The stdio MCP server\nis the canonical path for standard clients: it is read-only by default and\n--write --scope agent --model <model> exposes agent-lane writes through the\nsame service and 409 sync gate. The CLI and loopback HTTP API remain equivalent\npaths. The instruction the agent reads is a single Markdown file."
+    },
+    {
+      "id": "agent-integration-agent-integration-fast-path",
+      "title": "Agent integration / Fast path",
+      "source": "Agent integration",
+      "text": "Run one command from the project after installing the package:\n\nsh\natwintology install --owner alex --model claude-sonnet\n\nIt detects Claude Code, Cursor, Codex and OpenCode, writes\n./atwintology/SKILL.md, creates or reuses one scoped agent token, and patches\ntheir user-level MCP configs. It is read-only by default. Add --write to expose\nthe agent-lane write tools; use --client to choose clients and --dry-run to\npreview. The manual steps below remain available for project-scoped configs,\nhooks and a host adapter."
     },
     {
       "id": "agent-integration-agent-integration-1-install-the-skill",

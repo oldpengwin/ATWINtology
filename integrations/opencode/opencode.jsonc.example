@@ -1,0 +1,26 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "atwintology": {
+        "type": "local",
+        "command": [
+          "atwintology-mcp",
+          "--owner",
+          "alice",
+          "--scope",
+          "agent",
+          "--model",
+          "opencode",
+          "--write",
+          "--client-id",
+          "opencode",
+          "--detect-workspace"
+        ],
+        "environment": {
+          "ATWINTOLOGY_MCP_TOKEN": "atl_a_REPLACE_WITH_AGENT_TOKEN"
+        }
+      }
+    }
+  }
+}

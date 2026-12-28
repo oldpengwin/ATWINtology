@@ -39,6 +39,15 @@ without RDFLib, OWL-RL or pyshacl.
 
 ## Run it
 
+Install the skill, create the token and patch the detected clients in one
+command:
+
+```sh
+atwintology install --owner alice --model claude-sonnet
+```
+
+It is read-only until you add `--write`. The manual launch commands are:
+
 ```sh
 uv sync --extra mcp --extra semantics --extra dev
 atwintology token create --owner alice --kind agent --model claude-sonnet \
