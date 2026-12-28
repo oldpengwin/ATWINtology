@@ -51,11 +51,17 @@ try {
   const hits = await page.evaluate(async () => {
     const first = await window.AtwinLLM.retrieve("What is ATWINtology?");
     const gate = await window.AtwinLLM.retrieve("How does the 409 gate work?");
-    return { first: first.map((item) => item.title), gate: gate.map((item) => item.title) };
+    const install = await window.AtwinLLM.retrieve("How do I set up an agent?");
+    return {
+      first: first.map((item) => item.title),
+      gate: gate.map((item) => item.title),
+      install: install.map((item) => item.title),
+    };
   });
   console.log("retrieve", JSON.stringify(hits));
   assert.ok(hits.first.some((title) => /What is ATWINtology\?/.test(title)));
   assert.ok(hits.gate.length > 0);
+  assert.ok(hits.install.some((title) => /How do I install an agent\?/.test(title)));
 
   const direct = await page.evaluate(async () => {
     const rdf = await window.AtwinLLM.answer("Do I need RDF?");

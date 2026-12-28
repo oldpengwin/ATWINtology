@@ -40,6 +40,9 @@ def test_site_chat_assets_are_wired():
     assert "AtwinLLM" in companion
     assert "api_key" not in script.lower()
     assert "bearer " not in script.lower()
+    assert "Agent Setup" in html
+    install_script = (SITE / "app.js").read_text(encoding="utf-8")
+    assert "atwintology install --owner alex --model claude-opus" in install_script
 
 
 def test_site_knowledge_is_current_and_has_faqs():
@@ -49,6 +52,7 @@ def test_site_knowledge_is_current_and_has_faqs():
     titles = {chunk["title"] for chunk in payload["chunks"]}
     for title in (
         "What is ATWINtology?",
+        "How do I install an agent?",
         "What are lanes?",
         "Do I need RDF?",
         "How does the 409 gate work?",
@@ -65,3 +69,8 @@ def test_site_knowledge_is_current_and_has_faqs():
         "Why do agents guess?",
     ]
     assert all(chunk["text"].strip() for chunk in payload["chunks"])
+    assert any(
+        "Agent setup" in chunk["title"]
+        and "atwintology install --owner alice --model claude-sonnet" in chunk["text"]
+        for chunk in payload["chunks"]
+    )

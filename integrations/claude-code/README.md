@@ -2,6 +2,16 @@
 
 ATWINtology is a local MCP server. No ATWINtology HTTP server is required.
 
+## Fast path
+
+```sh
+atwintology install --owner alice --model claude-sonnet
+```
+
+This writes `./atwintology/SKILL.md`, creates or reuses the scoped agent token,
+and patches the user-scope `~/.claude.json`. It is read-only until you add
+`--write`. The manual project-scope setup follows.
+
 ## 1. Create an agent credential
 
 The credential is bound to one model lane. A human credential cannot write an

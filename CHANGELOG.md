@@ -7,6 +7,12 @@ the versioning policy in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Added
 
+- **One-command agent setup.** `atwintology install` (alias `setup`) installs the
+  skill, creates or reuses one scoped agent token, detects Claude Code, Cursor,
+  Codex and OpenCode, and patches their user-level MCP configs. It is read-only
+  by default; `--write` exposes agent-lane write tools. `--client`, `--dry-run`
+  and `--rotate-token` are supported; the token is not printed.
+
 - **In-browser site guide.** The public site now has an ATWIN companion whose
   vector eyes follow the reader down the page, with #80b7ba scan lines and the
   basic blink, gaze, thinking, talking and happy motions. Opening it asks the

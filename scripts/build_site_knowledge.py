@@ -53,6 +53,19 @@ CURATED = (
         ),
     },
     {
+        "id": "faq-install",
+        "title": "How do I install an agent?",
+        "source": "Overview",
+        "text": (
+            "Run atwintology install --owner <owner> --model <model> from the project. "
+            "It writes ./atwintology/SKILL.md, creates or reuses one scoped agent "
+            "token, detects Claude Code, Cursor, Codex and OpenCode, and patches their "
+            "user-level MCP configs. It is read-only until you add --write. Use "
+            "--client to choose clients and --dry-run to preview. The token is stored "
+            "in those configs and is not printed."
+        ),
+    },
+    {
         "id": "faq-lanes",
         "title": "What are lanes?",
         "source": "Overview",

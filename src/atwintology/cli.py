@@ -9,15 +9,16 @@ import os
 import sys
 import threading
 import webbrowser
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from . import __version__
+from . import installer
 from .api import make_server
 from .app import Runtime, build_runtime
-from .config import is_loopback_host, load_config
+from .config import DEFAULT_HOME, is_loopback_host, load_config
 from .db import Database
 from .errors import AtwintologyError, ConfigError, ValidationError
 from .lexicon import LexiconService
@@ -25,6 +26,14 @@ from .timeutil import iso_utc
 from .worker import LexiconWorker
 
 LOG = logging.getLogger(__name__)
+
+
+@dataclass
+class _InstallTarget:
+    spec: installer.ClientSpec
+    old_text: str | None
+    new_text: str = ""
+    changed: bool = False
 
 
 def _json(value: Any) -> str:
@@ -1251,22 +1260,333 @@ def _cmd_reindex(args: argparse.Namespace) -> int:
     return 0
 
 
+def _skill_text() -> str:
+    return (Path(__file__).resolve().parent / "agent_skill.md").read_text(encoding="utf-8")
+
+
+def _skill_path(target: str) -> Path:
+    return Path(target).expanduser().resolve() / "atwintology" / "SKILL.md"
+
+
 def _cmd_skill(args: argparse.Namespace) -> int:
-    path = Path(__file__).resolve().parent / "agent_skill.md"
-    print(path.read_text(encoding="utf-8"))
+    print(_skill_text())
     return 0
 
 
 def _cmd_install_skill(args: argparse.Namespace) -> int:
-    source = Path(__file__).resolve().parent / "agent_skill.md"
-    target = Path(args.target).expanduser().resolve() / "atwintology" / "SKILL.md"
+    target = _skill_path(args.target)
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists() and not args.force:
         raise ValidationError(
             f"{target} already exists; pass --force to replace it"
         )
-    target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    target.write_text(_skill_text(), encoding="utf-8")
     print(str(target))
+    return 0
+
+
+def _read_optional_text(path: Path, label: str) -> str | None:
+    if not path.exists():
+        return None
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ValidationError(f"{label} config is not valid UTF-8: {path}") from error
+
+
+def _render_mcp_config(
+    spec: installer.ClientSpec,
+    old_text: str | None,
+    *,
+    command: str,
+    server_args: list[str],
+    token: str,
+) -> str:
+    if spec.format == "json":
+        entry = installer.build_json_entry(command=command, args=server_args, token=token)
+        return installer.patch_json_mcp(old_text or "", entry)
+    if spec.format == "toml":
+        return installer.patch_codex_toml(old_text or "", command, server_args, token)
+    entry = installer.build_opencode_entry(command=command, args=server_args, token=token)
+    if old_text is None:
+        return installer.new_opencode_config(entry)
+    return installer.patch_opencode_jsonc(old_text, entry)
+
+
+def _token_for_dry_run(
+    state: dict[str, Any] | None,
+    *,
+    owner: str,
+    model: str,
+    rotate: bool,
+) -> tuple[str | None, bool]:
+    if state is None or rotate:
+        return None, False
+    if state.get("owner") != owner or state.get("model") != model:
+        return None, False
+    token = state.get("token")
+    return (token, True) if isinstance(token, str) and token else (None, False)
+
+
+def _install_payload(
+    *,
+    owner: str,
+    model: str,
+    write: bool,
+    dry_run: bool,
+    clients: list[_InstallTarget],
+    skill_path: Path,
+    skill_changed: bool,
+    token_id: str | None,
+    token_created: bool,
+    token_reused: bool,
+    would_create_token: bool,
+    backup: Path | None,
+    command: str,
+) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "owner": owner,
+        "model": model,
+        "mode": "write" if write else "read-only",
+        "command": command,
+        "clients": [
+            {
+                "id": target.spec.key,
+                "label": target.spec.label,
+                "path": str(target.spec.path),
+                "changed": target.changed,
+            }
+            for target in clients
+        ],
+        "skill": {"path": str(skill_path), "changed": skill_changed},
+        "token": {
+            "id": token_id,
+            "created": token_created,
+            "reused": token_reused,
+            "would_create": would_create_token,
+        },
+        "backup": str(backup) if backup else None,
+    }
+
+
+def _cmd_install(args: argparse.Namespace) -> int:
+    if not args.model:
+        raise ValidationError(
+            "--model is required for the agent lane.",
+            hint="atwintology install --owner alex --model claude-sonnet",
+        )
+
+    requested: list[str] = []
+    for raw in args.client or []:
+        requested.extend(part.strip() for part in raw.split(",") if part.strip())
+    specs = installer.detect_clients()
+    selected = installer.select_clients(specs, requested)
+    config = load_config()
+    default_home = Path.home() / DEFAULT_HOME
+    owner_hint = installer.normalize_owner(args.owner)
+    model_hint = installer.normalize_model(args.model)
+    command = installer.resolve_mcp_command()
+
+    targets: list[_InstallTarget] = []
+    for spec in selected:
+        old_text = _read_optional_text(spec.path, spec.label)
+        targets.append(_InstallTarget(spec, old_text))
+
+    # Preflight every existing config before creating a token or writing
+    # anything. The placeholder token has the same shape as the real one, so
+    # malformed JSON, JSONC or TOML fails while the command is still side-effect
+    # free.
+    preflight_args = installer.build_server_args(
+        owner=owner_hint,
+        model=model_hint,
+        client_id="preflight",
+        write=args.write,
+        app_home=config.home,
+        default_home=default_home,
+    )
+    for target in targets:
+        if target.old_text is not None:
+            _render_mcp_config(
+                target.spec,
+                target.old_text,
+                command=command,
+                server_args=preflight_args,
+                token=os.urandom(8).hex(),
+            )
+
+    state_path = installer.install_state_path(config.home, owner_hint, model_hint)
+    state = None if args.rotate_token else installer.read_install_state(state_path)
+    token: str | None = None
+    owner = owner_hint
+    model = model_hint
+    credential_id: str | None = None
+    token_created = False
+    token_reused = False
+
+    if args.dry_run:
+        if state and state.get("owner") == owner_hint and state.get("model") == model_hint:
+            owner = str(state["owner"])
+            model = str(state["model"])
+            credential_id = state.get("credential_id") if isinstance(state.get("credential_id"), str) else None
+        token, token_reused = _token_for_dry_run(
+            state,
+            owner=owner_hint,
+            model=model_hint,
+            rotate=args.rotate_token,
+        )
+    else:
+        runtime = build_runtime(config)
+        try:
+            service = runtime.service
+            if state and state.get("owner") == owner_hint and state.get("model") == model_hint:
+                candidate = state.get("token")
+                if isinstance(candidate, str) and candidate:
+                    principal = service.authenticate(candidate, touch=False)
+                    if (
+                        principal is not None
+                        and principal.kind == "agent"
+                        and principal.owner_id == owner_hint
+                        and principal.model == model_hint
+                    ):
+                        token = candidate
+                        owner = str(principal.owner_id)
+                        model = str(principal.model)
+                        credential_id = principal.credential_id
+                        token_reused = True
+            if token is None:
+                created = service.create_credential(
+                    owner_hint,
+                    kind="agent",
+                    model=model_hint,
+                    label="atwintology install",
+                )
+                token = created["token"]
+                owner = created["owner_id"]
+                model = created["model"]
+                credential_id = created["id"]
+                token_created = True
+        finally:
+            runtime.close()
+
+    if not args.dry_run and token_created:
+        state_document = {
+            "version": 1,
+            "owner": owner,
+            "model": model,
+            "credential_id": credential_id,
+            "label": "atwintology install",
+            "token": token,
+            "clients": [target.spec.key for target in targets],
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        installer.atomic_write_text(
+            state_path,
+            json.dumps(state_document, ensure_ascii=False, indent=2) + "\n",
+        )
+
+    final_token = token or os.urandom(8).hex()
+    for target in targets:
+        target.new_text = _render_mcp_config(
+            target.spec,
+            target.old_text,
+            command=command,
+            server_args=installer.build_server_args(
+                owner=owner,
+                model=model,
+                client_id=target.spec.client_id,
+                write=args.write,
+                app_home=config.home,
+                default_home=default_home,
+            ),
+            token=final_token,
+        )
+        target.changed = target.old_text is None or target.old_text != target.new_text
+
+    skill_path = _skill_path(args.skill_target)
+    skill_text = _skill_text()
+    skill_changed = True
+    if skill_path.exists():
+        try:
+            skill_changed = skill_path.read_text(encoding="utf-8-sig") != skill_text
+        except UnicodeDecodeError:
+            skill_changed = True
+
+    backup: Path | None = None
+    if not args.dry_run:
+        changing = [target for target in targets if target.changed]
+        backup = installer.backup_configs(
+            [
+                (f"{target.spec.key}-{target.spec.path.name}", target.spec.path)
+                for target in changing
+            ],
+            config.home,
+        )
+        written: list[_InstallTarget] = []
+        try:
+            for target in changing:
+                installer.atomic_write_text(target.spec.path, target.new_text)
+                written.append(target)
+            if skill_changed:
+                installer.atomic_write_text(skill_path, skill_text, mode=0o644)
+        except Exception:
+            for target in reversed(written):
+                try:
+                    if target.old_text is None:
+                        target.spec.path.unlink()
+                    else:
+                        installer.atomic_write_text(target.spec.path, target.old_text)
+                except OSError:
+                    pass
+            raise
+
+    would_create = args.dry_run and not token_reused
+    payload = _install_payload(
+        owner=owner,
+        model=model,
+        write=args.write,
+        dry_run=args.dry_run,
+        clients=targets,
+        skill_path=skill_path,
+        skill_changed=skill_changed,
+        token_id=credential_id,
+        token_created=token_created,
+        token_reused=token_reused,
+        would_create_token=would_create,
+        backup=backup,
+        command=command,
+    )
+    if args.json:
+        _emit_json(payload)
+        return 0
+
+    if args.dry_run:
+        print("dry run: no files, tokens or config entries were changed")
+    print(f"mode: {'write' if args.write else 'read-only'}")
+    print(f"owner: {owner}  model: {model}")
+    if token_created:
+        print(f"token: created {credential_id} (stored in the client configs; not printed)")
+    elif token_reused:
+        print(f"token: reused {credential_id}")
+    elif args.dry_run:
+        print("token: would create (not printed)")
+    print(f"skill: {skill_path} ({'would update' if args.dry_run and skill_changed else 'updated' if skill_changed else 'unchanged'})")
+    print("configs:")
+    for target in targets:
+        status = (
+            "would update"
+            if args.dry_run and target.changed
+            else "updated"
+            if target.changed
+            else "unchanged"
+        )
+        print(f"  {target.spec.label}: {target.spec.path} ({status})")
+    if backup:
+        print(f"backup: {backup}")
+    if not args.dry_run:
+        labels = ", ".join(target.spec.label for target in targets)
+        print(f"restart {labels} to load the server")
     return 0
 
 
@@ -1295,6 +1615,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Examples:\n"
             "  atwintology init\n"
             "  atwintology serve --open\n"
+            "  atwintology install --owner alice --model claude-sonnet\n"
             "  atwintology ingest --text \"Rigorous means thorough and verifiable.\"\n"
             "  atwintology look rigorous\n"
             "  atwintology translate --from alice --to bob --text \"gabagoo\""
@@ -1550,6 +1871,52 @@ def build_parser() -> argparse.ArgumentParser:
     install_skill.add_argument("--target", default=".")
     install_skill.add_argument("--force", action="store_true")
     install_skill.set_defaults(func=_cmd_install_skill)
+
+    install = sub.add_parser(
+        "install",
+        aliases=["setup"],
+        help="install the skill, create an agent token and patch detected MCP clients",
+        description=(
+            "One-command client setup. Installs atwintology/SKILL.md, creates or "
+            "reuses a scoped agent token, detects Claude Code, Cursor, Codex and "
+            "OpenCode, and patches their private MCP configs. Read-only by default."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  atwintology install --owner alice --model claude-sonnet\n"
+            "  atwintology install --owner alice --model claude-sonnet --write\n"
+            "  atwintology install --owner alice --model claude-sonnet --client claude,cursor\n"
+            "  atwintology install --owner alice --model claude-sonnet --dry-run"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    install.add_argument("--owner", default="me")
+    install.add_argument("--model", default=None, help="agent model lane for the credential")
+    install.add_argument(
+        "--write",
+        action="store_true",
+        help="expose agent-lane write tools; default is read-only",
+    )
+    install.add_argument(
+        "--client",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="claude, cursor, codex, opencode, all (repeat or comma-separate; default: auto-detect)",
+    )
+    install.add_argument("--dry-run", action="store_true", help="print the plan without writing")
+    install.add_argument(
+        "--rotate-token",
+        action="store_true",
+        help="create a new token even when the saved install token is still valid",
+    )
+    install.add_argument(
+        "--skill-target",
+        default=".",
+        help="directory that receives atwintology/SKILL.md (default: current directory)",
+    )
+    install.add_argument("--json", action="store_true")
+    install.set_defaults(func=_cmd_install)
 
     lead = sub.add_parser(
         "lead", help="show or set the owner's lead agent lane for term contention"

@@ -569,10 +569,10 @@ const INSTALL_TABS = {
   },
   skill: {
     lines: [
-      "atwintology install-skill --target .",
-      'atwintology token create --owner alex --model claude-opus --label "coding agent"',
+      "atwintology install --owner alex --model claude-opus",
+      "# Read-only by default. Add --write for agent-lane write tools.",
     ],
-    note: "Adds SKILL.md for Claude Code, Cursor, or Codex with a scoped agent token.",
+    note: "Detects Claude Code, Cursor, Codex and OpenCode. Installs SKILL.md, creates or reuses the agent token, and patches user-level MCP configs. Read-only by default; add --write.",
   },
   cordis: {
     lines: [
