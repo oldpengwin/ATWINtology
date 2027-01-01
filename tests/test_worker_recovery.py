@@ -423,6 +423,16 @@ def test_crash_at_batch_chunk_boundary_leaves_no_duplicate_or_lost_item(
     assert recovered["attempts"] == 2
 
 
+def test_embedding_cache_miss_is_refused_inside_a_write_transaction(runtime):
+    service = runtime.service
+    with service.db.transaction():
+        with service.models.cache_only():
+            with pytest.raises(RuntimeError, match="cache miss"):
+                service.models.embed(["uncached text"], kind="context")
+    vector = service.models.embed(["uncached text"], kind="context")[0]
+    assert len(vector) == service.models.spec.dim
+
+
 def test_real_process_kill_mid_transaction_recovers_every_queued_item(tmp_path):
     home = tmp_path / "chaos-home"
     marker = tmp_path / "crash-boundary.marker"

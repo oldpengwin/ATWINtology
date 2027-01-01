@@ -1,21 +1,13 @@
-"""Diagnostic probes for limits that are still real.
-
-The remaining probe is deliberately expected to fail until the base process
-batches its SQL work. It is visible with ``pytest -rxX`` and does not break the
-build; a pass means the limit moved.
-"""
+"""Diagnostic probe for the worker's SQL batching contract."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 
-import pytest
-
 from atwintology.worker import LexiconWorker
 from conftest import make_runtime
 
 
-@pytest.mark.xfail(strict=False, reason="worker still commits one ingest per item")
 def test_worker_commits_once_per_batch(tmp_path, monkeypatch):
     runtime = make_runtime(tmp_path)
     try:
@@ -39,6 +31,10 @@ def test_worker_commits_once_per_batch(tmp_path, monkeypatch):
         summary = worker.run_once()
         assert summary["claimed"] == 8
         assert commits["n"] <= 3
+        cached = runtime.service.db.connection().execute(
+            "SELECT COUNT(*) FROM embedding_cache"
+        ).fetchone()[0]
+        assert int(cached) > 0
     finally:
         runtime.close()
 

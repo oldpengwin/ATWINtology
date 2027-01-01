@@ -17,11 +17,13 @@ from .errors import (
     StorageBusy,
 )
 from .lexicon import LexiconService, Principal
+from .providers import _CacheMissInTransaction
 from .timeutil import now_ms
 from .tokenize import content_tokens
 
 LOG = logging.getLogger(__name__)
 MAX_WORKER_ATTEMPTS = 5
+PrewarmedEmbeddings = list[tuple[str, list[str], list[list[float]]]]
 
 
 def _is_transient(error: AtwintologyError) -> bool:
@@ -118,13 +120,14 @@ class LexiconWorker:
         ).fetchone()
         return credential is not None and credential["revoked_at"] is None
 
-    def _prewarm(self, rows: list[sqlite3.Row]) -> None:
+    def _prewarm(self, rows: list[sqlite3.Row]) -> PrewarmedEmbeddings | None:
         """Batch the model calls the individual ingests are about to make.
 
         Contexts, explicit definition texts, and candidate surface texts are
         embedded once per kind for the chunk. The ingest path then finds them in
-        the provider's memory cache instead of making one call per item. A
-        failure here is left to the per-item retry path.
+        the provider's memory cache instead of making one call per item. The
+        returned vectors are persisted inside the batch transaction that uses
+        them. A failure here is left to the per-item retry path.
         """
         contexts: list[str] = []
         surfaces: set[str] = set()
@@ -148,17 +151,147 @@ class LexiconWorker:
                     definition.get("definition"), str
                 ):
                     definitions.add(definition["definition"])
+        pending: PrewarmedEmbeddings = []
         try:
             if contexts:
-                self.service.models.embed(
-                    list(dict.fromkeys(contexts)), kind="context"
+                values = list(dict.fromkeys(contexts))
+                pending.append(
+                    (
+                        "context",
+                        values,
+                        self.service.models.embed(
+                            values, kind="context", write_cache=False
+                        ),
+                    )
                 )
             if definitions:
-                self.service.models.embed(sorted(definitions), kind="definition")
+                values = sorted(definitions)
+                pending.append(
+                    (
+                        "definition",
+                        values,
+                        self.service.models.embed(
+                            values, kind="definition", write_cache=False
+                        ),
+                    )
+                )
             if surfaces:
-                self.service.models.embed(sorted(surfaces), kind="surface")
+                values = sorted(surfaces)
+                pending.append(
+                    (
+                        "surface",
+                        values,
+                        self.service.models.embed(
+                            values, kind="surface", write_cache=False
+                        ),
+                    )
+                )
         except Exception:
             LOG.exception("worker prewarm failed; individual items will retry")
+            return None
+        return pending
+
+    def _can_batch(self, rows: list[sqlite3.Row]) -> bool:
+        for row in rows:
+            try:
+                payload = json.loads(str(row["payload"]))
+            except (TypeError, ValueError):
+                return False
+            if not isinstance(payload, dict) or payload.get("extract"):
+                return False
+        return True
+
+    def _persist_prewarm(self, pending: PrewarmedEmbeddings) -> None:
+        if not pending:
+            return
+        with self.service.db.transaction():
+            for kind, texts, vectors in pending:
+                self.service.models.remember_embeddings(kind, texts, vectors)
+
+    def _ingest_row(self, row: sqlite3.Row, lease_token: str) -> dict[str, Any]:
+        inbox_id = str(row["id"])
+        payload = json.loads(str(row["payload"]))
+        if not isinstance(payload, dict):
+            raise ValueError("inbox payload is not an object")
+        principal_data = payload.pop("principal", None)
+        principal = None
+        if principal_data is not None:
+            principal = Principal(
+                kind=str(principal_data.get("kind") or "human"),
+                owner_id=principal_data.get("owner_id"),
+                model=principal_data.get("model"),
+                credential_id=principal_data.get("credential_id"),
+            )
+        if principal is not None and principal.credential_id and not principal.is_master:
+            credential = self.service.db.connection().execute(
+                "SELECT revoked_at FROM credentials WHERE id = ?",
+                (principal.credential_id,),
+            ).fetchone()
+            if credential is None or credential["revoked_at"] is not None:
+                raise ForbiddenError(
+                    "The credential for this queued item was revoked before processing"
+                )
+        return self.service.ingest(
+            **payload,
+            inbox_id=inbox_id,
+            principal=principal,
+            lease_token=lease_token,
+        )
+
+    def _process_batch(
+        self,
+        chunk: list[sqlite3.Row],
+        lease_token: str,
+        pending: PrewarmedEmbeddings,
+    ) -> list[tuple[str, bool]]:
+        """Write a warmed chunk, keeping each item's failure isolated."""
+        outcomes: list[tuple[str, bool]] = []
+        conn = self.service.db.connection()
+        with self.service.models.cache_only():
+            with self.service.db.transaction():
+                for kind, texts, vectors in pending:
+                    self.service.models.remember_embeddings(kind, texts, vectors)
+                for row in chunk:
+                    inbox_id = str(row["id"])
+                    attempts = int(row["attempts"])
+                    conn.execute("SAVEPOINT worker_item")
+                    try:
+                        result = self._ingest_row(row, lease_token)
+                    except _CacheMissInTransaction:
+                        conn.execute("ROLLBACK TO worker_item")
+                        conn.execute("RELEASE worker_item")
+                        raise
+                    except LeaseLost:
+                        conn.execute("ROLLBACK TO worker_item")
+                        conn.execute("RELEASE worker_item")
+                        outcomes.append(("lost", False))
+                    except AtwintologyError as error:
+                        conn.execute("ROLLBACK TO worker_item")
+                        conn.execute("RELEASE worker_item")
+                        outcomes.append(
+                            (
+                                "retry"
+                                if self._fail(inbox_id, lease_token, attempts, error)
+                                else "error",
+                                False,
+                            )
+                        )
+                    except Exception:
+                        conn.execute("ROLLBACK TO worker_item")
+                        conn.execute("RELEASE worker_item")
+                        LOG.exception("inbox item %s failed", inbox_id)
+                        outcomes.append(
+                            (
+                                "retry"
+                                if self._fail(inbox_id, lease_token, attempts, None)
+                                else "error",
+                                False,
+                            )
+                        )
+                    else:
+                        conn.execute("RELEASE worker_item")
+                        outcomes.append(("done", bool(result.get("duplicate"))))
+        return outcomes
 
     def _heartbeat(self, lease_token: str) -> None:
         with self.service.db.transaction():
@@ -247,42 +380,37 @@ class LexiconWorker:
         }
         for start in range(0, len(rows), 64):
             chunk = rows[start:start + 64]
-            self._prewarm(chunk)
+            pending = self._prewarm(chunk)
+            if pending is not None and self._can_batch(chunk):
+                try:
+                    outcomes = self._process_batch(chunk, lease_token, pending)
+                except Exception:
+                    LOG.debug(
+                        "worker batch rolled back; retrying items individually",
+                        exc_info=True,
+                    )
+                else:
+                    for outcome, duplicate in outcomes:
+                        if outcome == "done":
+                            summary["done"] += 1
+                            if duplicate:
+                                summary["duplicates"] += 1
+                        elif outcome == "retry":
+                            summary["retries"] += 1
+                        elif outcome == "error":
+                            summary["errors"] += 1
+                        else:
+                            summary["lost"] += 1
+                    self._heartbeat(lease_token)
+                    continue
+                self._persist_prewarm(pending)
+            elif pending:
+                self._persist_prewarm(pending)
             for row in chunk:
                 inbox_id = str(row["id"])
                 attempts = int(row["attempts"])
                 try:
-                    payload = json.loads(str(row["payload"]))
-                    if not isinstance(payload, dict):
-                        raise ValueError("inbox payload is not an object")
-                    principal_data = payload.pop("principal", None)
-                    principal = None
-                    if principal_data is not None:
-                        principal = Principal(
-                            kind=str(principal_data.get("kind") or "human"),
-                            owner_id=principal_data.get("owner_id"),
-                            model=principal_data.get("model"),
-                            credential_id=principal_data.get("credential_id"),
-                        )
-                    if (
-                        principal is not None
-                        and principal.credential_id
-                        and not principal.is_master
-                    ):
-                        credential = self.service.db.connection().execute(
-                            "SELECT revoked_at FROM credentials WHERE id = ?",
-                            (principal.credential_id,),
-                        ).fetchone()
-                        if credential is None or credential["revoked_at"] is not None:
-                            raise ForbiddenError(
-                                "The credential for this queued item was revoked before processing"
-                            )
-                    result = self.service.ingest(
-                        **payload,
-                        inbox_id=inbox_id,
-                        principal=principal,
-                        lease_token=lease_token,
-                    )
+                    result = self._ingest_row(row, lease_token)
                 except LeaseLost:
                     summary["lost"] += 1
                 except AtwintologyError as error:

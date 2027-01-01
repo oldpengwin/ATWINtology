@@ -25,6 +25,8 @@ the versioning policy in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Changed
 
+- **Batched worker writes.** The inbox worker now commits the SQL work for a prewarmed batch in one transaction instead of one transaction per ingest. Embedding cache rows are persisted in that same transaction, and a failed batch rolls back to the existing per-item retry path.
+
 - **Local app refresh.** The ledger moves from the old amber/violet palette to
   the shared slate/teal instrument: Public Sans view titles, squared data type
   for counts and controls, a flat teal brand ring, a compact 232 px rail, and
