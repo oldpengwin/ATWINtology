@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 import threading
 import unicodedata
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Callable, Iterable, Sequence
@@ -2588,6 +2589,15 @@ class LexiconService:
             "deduplicated": False,
         }
 
+    @contextmanager
+    def _write_transaction(self):
+        conn = self.db.connection()
+        if self.db.in_transaction():
+            yield conn
+            return
+        with self.db.transaction() as conn:
+            yield conn
+
     def ingest(
         self,
         *,
@@ -2644,7 +2654,7 @@ class LexiconService:
             ).fetchone()
             if existing is not None:
                 if lease_token is not None:
-                    with self.db.transaction():
+                    with self._write_transaction():
                         conn = self.db.connection()
                         self._require_inbox_lease(conn, inbox_value, lease_token)
                         self._finish_inbox(conn, inbox_value, lease_token, self._clock())
@@ -2748,7 +2758,7 @@ class LexiconService:
         }
         if len(json.dumps(stored_metadata, ensure_ascii=False)) > 6_000:
             raise ValidationError("metadata is too large once provenance is included")
-        with self.db.transaction():
+        with self._write_transaction():
             conn = self.db.connection()
             if lease_token is not None:
                 self._require_inbox_lease(conn, str(inbox_value), lease_token)

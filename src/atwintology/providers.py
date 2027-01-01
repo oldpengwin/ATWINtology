@@ -18,6 +18,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Protocol, Sequence
@@ -33,6 +35,10 @@ from .tokenize import LETTER_RE, STOPWORDS, normalize_surface, tokenize
 LOG = logging.getLogger(__name__)
 MAX_RESPONSE_BYTES = 8_000_000
 MODEL_REQUEST_RETRIES = 1
+
+
+class _CacheMissInTransaction(RuntimeError):
+    """A batched write must roll back if it would compute an embedding."""
 
 
 @dataclass(frozen=True)
@@ -530,6 +536,9 @@ class ModelGateway:
         self._memory_cache: OrderedDict[str, list[float]] = OrderedDict()
         self._memory_lock = threading.Lock()
         self._memory_limit = 1024
+        self._cache_only_depth: ContextVar[int] = ContextVar(
+            "atwintology_cache_only_depth", default=0
+        )
 
     # -- setup ------------------------------------------------------------------
 
@@ -713,6 +722,10 @@ class ModelGateway:
         if missing_db:
             cached.update(self._cache_lookup(missing_db, kind))
         missing_indices = [index for index, digest in enumerate(hashes) if digest not in cached]
+        if missing_indices and self._cache_only_depth.get():
+            raise _CacheMissInTransaction(
+                "embedding cache miss during a write transaction; retry the batch"
+            )
         if missing_indices:
             missing_texts = [values[index] for index in missing_indices]
             produced: list[list[float]] = []
@@ -733,6 +746,30 @@ class ModelGateway:
         if cached:
             self._memory_store(kind, list(cached), [cached[key] for key in cached])
         return [cached[digest] for digest in hashes]
+
+    @contextmanager
+    def cache_only(self):
+        """Refuse to call an embedding provider while a batch write is open."""
+        token = self._cache_only_depth.set(self._cache_only_depth.get() + 1)
+        try:
+            yield
+        finally:
+            self._cache_only_depth.reset(token)
+
+    def remember_embeddings(
+        self,
+        kind: str,
+        texts: Sequence[str],
+        vectors: Sequence[Sequence[float]],
+    ) -> None:
+        """Persist vectors already produced by a prewarm pass."""
+        values = [str(text) for text in texts]
+        if len(values) != len(vectors):
+            raise ValueError("texts and vectors must have the same length")
+        if not values:
+            return
+        hashes = [hashlib.sha256(value.encode("utf-8")).hexdigest() for value in values]
+        self._cache_write(hashes, list(range(len(values))), [list(v) for v in vectors], kind)
 
     def clear_memory_cache(self) -> None:
         with self._memory_lock:
@@ -813,13 +850,19 @@ class ModelGateway:
                     now,
                 )
             )
-        with self.db.transaction():
-            self.db.connection().executemany(
+        def write(conn) -> None:
+            conn.executemany(
                 "INSERT OR REPLACE INTO embedding_cache "
                 "(provider, model, kind, sha256, dim, vector, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
+
+        if self.db.in_transaction():
+            write(self.db.connection())
+        else:
+            with self.db.transaction() as conn:
+                write(conn)
 
     # -- generation -------------------------------------------------------------
 
