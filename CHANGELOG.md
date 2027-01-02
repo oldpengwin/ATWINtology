@@ -39,6 +39,10 @@ the versioning policy in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Changed
 
+- **The dashboard is an instrument, not a brochure.** View titles are plain
+  labels; marketing ledes, explanatory asides and redundant empty-state prose are
+  removed. Counts, controls, legends and state messages remain.
+
 - **Surface terms follow the lane.** The human lane keeps a surface term when a
   word has no definition yet. An agent lane now grows from definitions only, so
   bulk agent traffic no longer turns every word into a provisional term. Use
