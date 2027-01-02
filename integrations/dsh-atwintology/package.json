@@ -3,15 +3,19 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "ATWINtology at the DeepSeek Harness turn boundary: pre-turn recall and post-turn capture.",
+  "description": "ATWINtology at the DeepSeek Harness turn boundary: pre-turn recall and post-turn capture over the stdio MCP server and local CLI.",
   "exports": {
     ".": "./index.js"
   },
   "files": [
     "index.js",
+    "mcp-client.js",
     "cordis.patch.yml",
     "README.md"
   ],
+  "scripts": {
+    "test": "node --test"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
