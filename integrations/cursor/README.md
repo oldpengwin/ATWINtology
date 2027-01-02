@@ -9,9 +9,11 @@ required.
 atwintology install --owner alice --model cursor-agent
 ```
 
-This writes `./atwintology/SKILL.md`, creates or reuses the scoped agent token,
-and patches the user-scope `~/.cursor/mcp.json`. It is read-only until you add
-`--write`. The manual project-scope setup follows.
+This writes `./atwintology/SKILL.md`, installs the always-loaded rule in
+`.cursor/rules/atwintology.mdc`, creates or reuses the scoped agent token, and
+patches the user-scope `~/.cursor/mcp.json`. It wires the agent's own lane for
+read, define and act by default; add `--read-only` to keep it read-only. The
+manual project-scope setup follows.
 
 1. Create an agent credential for the lane named in the config:
 

@@ -16,7 +16,7 @@ const state = {
   me: null,
   owners: [],
   owner: "",
-  scope: "human",
+  scope: "collated",
   model: "",
   lexicons: [],
   route: "overview",
@@ -730,7 +730,7 @@ async function bootstrap() {
     if (!state.owners.some((owner) => owner.id === selected)) selected = state.owners[0].id;
     state.owner = selected;
     const storedScope = localStorage.getItem(STORAGE.scope);
-    state.scope = ["human", "collated", "agent"].includes(storedScope) ? storedScope : "human";
+    state.scope = ["human", "collated", "agent"].includes(storedScope) ? storedScope : "collated";
     state.model = localStorage.getItem(STORAGE.model) || "";
     await loadLexicons();
     state.route = routeFromHash();

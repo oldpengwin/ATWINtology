@@ -46,7 +46,8 @@ command:
 atwintology install --owner alice --model claude-sonnet
 ```
 
-It is read-only until you add `--write`. The manual launch commands are:
+It wires the agent's own lane for read, define and act by default; pass
+`--read-only` to keep it read-only. The manual launch commands are:
 
 ```sh
 uv sync --extra mcp --extra semantics --extra dev

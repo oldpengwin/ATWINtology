@@ -10,8 +10,10 @@ keeps separate dictionaries for a human and for each agent model, derives
 definition history and embeddings, and maps each word onto a growing semantic
 grid. Use it through the stdio MCP server (read-only by default, `--write` for
 agent writes), the `atwintology` command, or its local HTTP API. Normal agent
-work should use MCP; the HTTP API is not required. Do not write a second storage
-format.
+work should use MCP; the HTTP API is not required. The one-command
+`atwintology install` attaches the server to your own lane in write mode by
+default and installs the always-loaded language rule; pass `--read-only` to keep
+the attachment read-only. Do not write a second storage format.
 
 ## The rule of the lanes
 
@@ -302,8 +304,11 @@ atwintology ingest \
 
 Definitions must be short, specific to this speaker, and grounded in what was
 said. Do not invent a meaning, do not repeat a dictionary entry, and do not
-mark a guess as a fact. If the meaning is unclear, omit the definition; the
-term will be marked provisional and can be clarified later.
+mark a guess as a fact. If the meaning is unclear, omit the definition. In the
+human lane the surface term is kept as provisional and can be clarified later;
+an agent lane grows from definitions, so create no provisional term there unless
+`--provisional` (or `"provisional_terms": true`) is explicit. `--no-provisional`
+suppresses it even in the human lane.
 
 Use `--extract` explicitly only when the user asked for automatic definition
 extraction, or let the configured harvest hook do it. It sends the utterance to

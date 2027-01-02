@@ -1274,6 +1274,7 @@ def _prepare_ingest(body: dict[str, Any], principal: Principal | None) -> dict[s
         "observed_at": body.get("observed_at"),
         "definitions": body.get("definitions"),
         "extract": bool(body.get("extract", False)),
+        "provisional_terms": body.get("provisional_terms"),
         "metadata": body.get("metadata"),
         "principal": principal,
     }

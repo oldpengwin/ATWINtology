@@ -36,6 +36,15 @@ class _InstallTarget:
     changed: bool = False
 
 
+@dataclass
+class _RuleTarget:
+    key: str
+    path: Path
+    old_text: str | None
+    new_text: str = ""
+    changed: bool = False
+
+
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)
 
@@ -124,6 +133,7 @@ def _observation_kwargs(item: dict[str, Any], defaults: dict[str, Any]) -> dict[
         "observed_at",
         "definitions",
         "extract",
+        "provisional_terms",
         "metadata",
     ):
         if key in item:
@@ -162,6 +172,7 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
                 "role": args.role,
                 "source": args.source,
                 "extract": False,
+                "provisional_terms": args.provisional,
             }
             results = []
             for index, item in enumerate(items):
@@ -210,6 +221,7 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
             "observed_at": args.at,
             "definitions": definitions or None,
             "extract": extract,
+            "provisional_terms": args.provisional,
         }
         if args.async_mode:
             result = runtime.service.enqueue_ingest(
@@ -1264,6 +1276,37 @@ def _skill_text() -> str:
     return (Path(__file__).resolve().parent / "agent_skill.md").read_text(encoding="utf-8")
 
 
+def _rule_text() -> str:
+    return (Path(__file__).resolve().parent / "agent_rules.md").read_text(encoding="utf-8")
+
+
+def _rule_targets(
+    selected: list[installer.ClientSpec], root: Path, rule_text: str
+) -> list[_RuleTarget]:
+    targets: list[_RuleTarget] = []
+    seen: set[Path] = set()
+    for spec in selected:
+        path = installer.rule_path(spec.key, root)
+        if path in seen:
+            continue
+        seen.add(path)
+        old_text = _read_optional_text(path, "ATWINtology rule")
+        if spec.key == "cursor":
+            new_text = installer.cursor_rule(rule_text)
+        else:
+            new_text = installer.merge_marked_rule(old_text, rule_text)
+        targets.append(
+            _RuleTarget(
+                key=spec.key,
+                path=path,
+                old_text=old_text,
+                new_text=new_text,
+                changed=old_text != new_text,
+            )
+        )
+    return targets
+
+
 def _skill_path(target: str) -> Path:
     return Path(target).expanduser().resolve() / "atwintology" / "SKILL.md"
 
@@ -1337,6 +1380,7 @@ def _install_payload(
     clients: list[_InstallTarget],
     skill_path: Path,
     skill_changed: bool,
+    rules: list[_RuleTarget],
     token_id: str | None,
     token_created: bool,
     token_reused: bool,
@@ -1361,6 +1405,14 @@ def _install_payload(
             for target in clients
         ],
         "skill": {"path": str(skill_path), "changed": skill_changed},
+        "rules": [
+            {
+                "client": target.key,
+                "path": str(target.path),
+                "changed": target.changed,
+            }
+            for target in rules
+        ],
         "token": {
             "id": token_id,
             "created": token_created,
@@ -1393,6 +1445,11 @@ def _cmd_install(args: argparse.Namespace) -> int:
     for spec in selected:
         old_text = _read_optional_text(spec.path, spec.label)
         targets.append(_InstallTarget(spec, old_text))
+    rule_targets = _rule_targets(
+        selected,
+        Path(args.skill_target).expanduser().resolve(),
+        _rule_text(),
+    )
 
     # Preflight every existing config before creating a token or writing
     # anything. The placeholder token has the same shape as the real one, so
@@ -1516,27 +1573,42 @@ def _cmd_install(args: argparse.Namespace) -> int:
     backup: Path | None = None
     if not args.dry_run:
         changing = [target for target in targets if target.changed]
+        rule_changing = [target for target in rule_targets if target.changed]
         backup = installer.backup_configs(
             [
                 (f"{target.spec.key}-{target.spec.path.name}", target.spec.path)
                 for target in changing
+            ]
+            + [
+                (f"rule-{target.key}-{target.path.name}", target.path)
+                for target in rule_changing
             ],
             config.home,
         )
-        written: list[_InstallTarget] = []
+        skill_old: str | None = None
+        if skill_changed and skill_path.exists():
+            try:
+                skill_old = skill_path.read_text(encoding="utf-8-sig")
+            except UnicodeDecodeError:
+                skill_old = None
+        written: list[tuple[Path, str | None]] = []
         try:
             for target in changing:
                 installer.atomic_write_text(target.spec.path, target.new_text)
-                written.append(target)
+                written.append((target.spec.path, target.old_text))
+            for target in rule_changing:
+                installer.atomic_write_text(target.path, target.new_text, mode=0o644)
+                written.append((target.path, target.old_text))
             if skill_changed:
                 installer.atomic_write_text(skill_path, skill_text, mode=0o644)
+                written.append((skill_path, skill_old))
         except Exception:
-            for target in reversed(written):
+            for path, old_text in reversed(written):
                 try:
-                    if target.old_text is None:
-                        target.spec.path.unlink()
+                    if old_text is None:
+                        path.unlink()
                     else:
-                        installer.atomic_write_text(target.spec.path, target.old_text)
+                        installer.atomic_write_text(path, old_text)
                 except OSError:
                     pass
             raise
@@ -1550,6 +1622,7 @@ def _cmd_install(args: argparse.Namespace) -> int:
         clients=targets,
         skill_path=skill_path,
         skill_changed=skill_changed,
+        rules=rule_targets,
         token_id=credential_id,
         token_created=token_created,
         token_reused=token_reused,
@@ -1644,6 +1717,22 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--definition", action="append", default=None, metavar="TERM=MEANING")
     ingest.add_argument("--extract", dest="extract", action="store_true", default=None)
     ingest.add_argument("--no-extract", dest="extract", action="store_false")
+    ingest.add_argument(
+        "--provisional",
+        dest="provisional",
+        action="store_true",
+        default=None,
+        help=(
+            "create provisional surface terms for words without a definition; "
+            "default is human lane only"
+        ),
+    )
+    ingest.add_argument(
+        "--no-provisional",
+        dest="provisional",
+        action="store_false",
+        help="do not create provisional surface terms, including in the human lane",
+    )
     ingest.add_argument(
         "--async",
         dest="async_mode",
@@ -1894,8 +1983,16 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--model", default=None, help="agent model lane for the credential")
     install.add_argument(
         "--write",
+        dest="write",
         action="store_true",
-        help="expose agent-lane write tools; default is read-only",
+        default=True,
+        help="expose the agent-lane write tools; the one-command setup does this by default",
+    )
+    install.add_argument(
+        "--read-only",
+        dest="write",
+        action="store_false",
+        help="install a read-only attachment; the agent can read but not define or act",
     )
     install.add_argument(
         "--client",

@@ -11,9 +11,11 @@ Install the skill, create the token and patch the detected clients:
 atwintology install --owner alice --model codex --client codex
 ```
 
-This writes `./atwintology/SKILL.md`, creates or reuses the token and updates
-`[mcp_servers.atwintology]` in `~/.codex/config.toml`. It is read-only until you
-add `--write`.
+This writes `./atwintology/SKILL.md`, installs the always-loaded rule in
+`AGENTS.md`, creates or reuses the token and updates
+`[mcp_servers.atwintology]` in `~/.codex/config.toml`. It wires the agent's own
+lane for read, define and act by default; add `--read-only` to keep it
+read-only.
 
 ## Manual setup
 

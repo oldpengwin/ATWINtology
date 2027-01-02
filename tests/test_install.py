@@ -140,7 +140,12 @@ def test_install_detects_all_clients_and_writes_one_token(context: InstallContex
         "opencode",
     }
     assert all(client["changed"] for client in payload["clients"])
-    assert payload["mode"] == "read-only"
+    assert payload["mode"] == "write"
+    assert {rule["client"] for rule in payload["rules"]} == {
+        "claude",
+        "cursor",
+        "codex",
+    }
     assert payload["token"]["created"] is True
     assert result.stdout.count("atl_") == 0
     assert "atl_" not in result.stderr
@@ -162,12 +167,12 @@ def test_install_detects_all_clients_and_writes_one_token(context: InstallContex
         assert entry["command"] == payload["command"]
         args = entry["args"]
         assert "--owner" in args and "alice" in args
-        assert args[args.index("--scope") + 1] == "collated"
-        assert "--write" not in args
+        assert args[args.index("--scope") + 1] == "agent"
+        assert "--write" in args
         assert args[args.index("--client-id") + 1] in {"claude-code", "cursor"}
         assert "--detect-workspace" in args
         assert entry["env"]["ATWINTOLOGY_MCP_TOKEN"] == token
-    assert "--write" not in codex
+    assert "--write" in codex
     assert "other-codex" in codex
     assert "# keep the model comment" in codex
     assert "// keep the project comment" in opencode
@@ -183,13 +188,74 @@ def test_install_detects_all_clients_and_writes_one_token(context: InstallContex
     assert skill.read_text(encoding="utf-8") == (
         ROOT / "src" / "atwintology" / "agent_skill.md"
     ).read_text(encoding="utf-8")
+    claude_rule = (context.project / "CLAUDE.md").read_text(encoding="utf-8")
+    assert installer.RULE_BEGIN in claude_rule
+    assert "atwin_act" in claude_rule
+    assert "agent-to-agent" in claude_rule
+    agents_rule = (context.project / "AGENTS.md").read_text(encoding="utf-8")
+    assert "atwin_resume" in agents_rule
+    assert "atwintology:begin" in agents_rule
+    cursor_rule = (context.project / ".cursor" / "rules" / "atwintology.mdc").read_text(
+        encoding="utf-8"
+    )
+    assert cursor_rule.startswith("---\n")
+    assert "alwaysApply: true" in cursor_rule
+    assert "atwin_act" in cursor_rule
     assert len(_credentials(context)) == 1
     if os.name != "nt":
         assert stat.S_IMODE((context.home / ".claude.json").stat().st_mode) == 0o600
         assert stat.S_IMODE(skill.stat().st_mode) == 0o644
 
 
-def test_install_is_idempotent_and_write_is_explicit(context: InstallContext) -> None:
+def test_install_merges_the_rule_without_replacing_project_instructions(
+    context: InstallContext,
+) -> None:
+    (context.project / "CLAUDE.md").write_text(
+        "# Project rules\n\nKeep this instruction.\n", encoding="utf-8"
+    )
+    (context.project / "AGENTS.md").write_text(
+        "# Team rules\n\nKeep this too.\n", encoding="utf-8"
+    )
+    result = context.install(
+        "--owner",
+        "alice",
+        "--model",
+        "test-model",
+        "--client",
+        "claude",
+        "--client",
+        "codex",
+        "--json",
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert {rule["client"] for rule in payload["rules"]} == {"claude", "codex"}
+    claude = (context.project / "CLAUDE.md").read_text(encoding="utf-8")
+    assert claude.startswith("# Project rules")
+    assert "Keep this instruction." in claude
+    assert claude.count(installer.RULE_BEGIN) == 1
+    agents = (context.project / "AGENTS.md").read_text(encoding="utf-8")
+    assert agents.startswith("# Team rules")
+    assert "Keep this too." in agents
+    assert agents.count(installer.RULE_BEGIN) == 1
+    assert not (context.project / ".cursor" / "rules" / "atwintology.mdc").exists()
+
+    again = context.install(
+        "--owner",
+        "alice",
+        "--model",
+        "test-model",
+        "--client",
+        "claude",
+        "--client",
+        "codex",
+        "--json",
+    )
+    assert again.returncode == 0, again.stderr
+    assert all(not rule["changed"] for rule in json.loads(again.stdout)["rules"])
+
+
+def test_install_is_idempotent_and_read_only_is_explicit(context: InstallContext) -> None:
     first = context.install("--owner", "alice", "--model", "test-model", "--json")
     assert first.returncode == 0, first.stderr
     second = context.install("--owner", "alice", "--model", "test-model", "--json")
@@ -199,26 +265,27 @@ def test_install_is_idempotent_and_write_is_explicit(context: InstallContext) ->
     assert second_payload["token"]["created"] is False
     assert all(not client["changed"] for client in second_payload["clients"])
     assert second_payload["skill"]["changed"] is False
+    assert all(not rule["changed"] for rule in second_payload["rules"])
     assert second_payload["backup"] is None
     assert len(_credentials(context)) == 1
 
-    write = context.install(
-        "--owner", "alice", "--model", "test-model", "--write", "--json"
+    read_only = context.install(
+        "--owner", "alice", "--model", "test-model", "--read-only", "--json"
     )
-    assert write.returncode == 0, write.stderr
-    write_payload = json.loads(write.stdout)
-    assert write_payload["mode"] == "write"
-    assert write_payload["token"]["reused"] is True
-    assert all(client["changed"] for client in write_payload["clients"])
+    assert read_only.returncode == 0, read_only.stderr
+    read_only_payload = json.loads(read_only.stdout)
+    assert read_only_payload["mode"] == "read-only"
+    assert read_only_payload["token"]["reused"] is True
+    assert all(client["changed"] for client in read_only_payload["clients"])
     claude, cursor, codex, opencode = _configs(context)
     for entry in (
         claude["mcpServers"]["atwintology"],
         cursor["mcpServers"]["atwintology"],
     ):
-        assert "--write" in entry["args"]
-        assert entry["args"][entry["args"].index("--scope") + 1] == "agent"
-    assert "--write" in codex
-    assert "--write" in opencode
+        assert "--write" not in entry["args"]
+        assert entry["args"][entry["args"].index("--scope") + 1] == "collated"
+    assert "--write" not in codex
+    assert "--write" not in opencode
     assert len(_credentials(context)) == 1
 
 
@@ -245,6 +312,9 @@ def test_install_dry_run_does_nothing(context: InstallContext) -> None:
     for path, expected in before.items():
         assert path.read_text(encoding="utf-8") == expected
     assert not (context.project / "atwintology" / "SKILL.md").exists()
+    assert not (context.project / "CLAUDE.md").exists()
+    assert not (context.project / "AGENTS.md").exists()
+    assert not (context.project / ".cursor" / "rules" / "atwintology.mdc").exists()
     assert not (context.app_home / "lexicon.db").exists()
     assert not (context.app_home / "install").exists()
 
