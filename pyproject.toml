@@ -66,6 +66,8 @@ where = ["src"]
 atwintology = [
     "schema.sql",
     "agent_skill.md",
+    "agent_rules.md",
+    "agent_rules_readonly.md",
     "ontology/*",
     "web/*",
     "web/fonts/*",

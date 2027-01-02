@@ -2462,6 +2462,7 @@ class LexiconService:
         observed_at: Any = None,
         definitions: Any = None,
         extract: bool = False,
+        provisional_terms: bool | None = None,
         metadata: Any = None,
         request_key: Any = None,
         principal: Principal | None = None,
@@ -2503,6 +2504,7 @@ class LexiconService:
                 for item in inputs["prepared"]
             ],
             "extract": bool(extract),
+            "provisional_terms": provisional_terms,
             "metadata": inputs["metadata_value"],
             "principal": (
                 {
@@ -2612,6 +2614,7 @@ class LexiconService:
         observed_at: Any = None,
         definitions: Any = None,
         extract: bool = False,
+        provisional_terms: bool | None = None,
         metadata: Any = None,
         inbox_id: Any = None,
         principal: Principal | None = None,
@@ -2739,6 +2742,20 @@ class LexiconService:
             info = existing.get(norm)
             if info is None or int(info["sense_count"]) == 0:
                 provisional.append((occurrence, occurrence.display))
+        keep_provisional = provisional_terms
+        if keep_provisional is None:
+            # The person's own vocabulary keeps surface terms by default; an
+            # agent lane grows from definitions, not from every word the model
+            # happened to use. Callers can override either way.
+            keep_provisional = inputs["kind"] == "human"
+        if not keep_provisional:
+            provisional_norms = {occurrence.norm for occurrence, _ in provisional}
+            occurrence_items = {
+                norm: occurrence
+                for norm, occurrence in occurrence_items.items()
+                if norm not in provisional_norms
+            }
+            provisional = []
         context_vector = self.models.embed([text_value], kind="context")[0]
         definition_vectors = (
             self.models.embed([item.definition for item in prepared], kind="definition")

@@ -8,10 +8,24 @@ the versioning policy in [docs/RELEASE.md](docs/RELEASE.md).
 ### Added
 
 - **One-command agent setup.** `atwintology install` (alias `setup`) installs the
-  skill, creates or reuses one scoped agent token, detects Claude Code, Cursor,
-  Codex and OpenCode, and patches their user-level MCP configs. It is read-only
-  by default; `--write` exposes agent-lane write tools. `--client`, `--dry-run`
-  and `--rotate-token` are supported; the token is not printed.
+  skill and the always-loaded language rule, creates or reuses one scoped agent
+  token, detects Claude Code, Cursor, Codex and OpenCode, and patches their
+  user-level MCP configs. It wires the agent's own lane for read, define and act
+  by default; `--read-only` keeps the attachment read-only. `--client`,
+  `--dry-run` and `--rotate-token` are supported; the token is not printed.
+
+- **Always-loaded language rule.** The installer writes the agent contract into
+  `CLAUDE.md`, `AGENTS.md` and `.cursor/rules/atwintology.mdc`, including the
+  agent-to-agent language acts. The shared `CLAUDE.md`/`AGENTS.md` files are
+  merged without replacing existing instructions; the dedicated Cursor rule is
+  written in place. `--read-only` installs a read-only rule that names no write
+  tools. The agent therefore uses the shared lexicon in ordinary work rather
+  than only when a task mentions it.
+
+- **Agents share meaning without the website.** The DSH adapter now uses the
+  local stdio MCP server for the agent path and the CLI for the human lane, so
+  neither the web view nor the HTTP service must be open. Agents attach through
+  the same MCP path as Claude Code, Cursor, Codex and OpenCode.
 
 - **In-browser site guide.** The public site now has an ATWIN companion whose
   vector eyes follow the reader down the page, with #80b7ba scan lines and the
@@ -24,6 +38,15 @@ the versioning policy in [docs/RELEASE.md](docs/RELEASE.md).
   back to the closest repository excerpts.
 
 ### Changed
+
+- **Surface terms follow the lane.** The human lane keeps a surface term when a
+  word has no definition yet. An agent lane now grows from definitions only, so
+  bulk agent traffic no longer turns every word into a provisional term. Use
+  `--provisional` / `"provisional_terms": true` to override the lane default, or
+  `--no-provisional` to suppress surface terms in the human lane.
+
+- **The local viewer opens on the collated view.** A fresh viewer shows the
+  combined human and agent meanings instead of starting on the human lane alone.
 
 - **Batched worker writes.** The inbox worker now commits the SQL work for a prewarmed batch in one transaction instead of one transaction per ingest. Embedding cache rows are persisted in that same transaction, and a failed batch rolls back to the existing per-item retry path.
 

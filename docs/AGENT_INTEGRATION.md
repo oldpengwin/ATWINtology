@@ -16,11 +16,14 @@ atwintology install --owner alex --model claude-sonnet
 ```
 
 It detects Claude Code, Cursor, Codex and OpenCode, writes
-`./atwintology/SKILL.md`, creates or reuses one scoped agent token, and patches
-their user-level MCP configs. It is read-only by default. Add `--write` to expose
-the agent-lane write tools; use `--client` to choose clients and `--dry-run` to
+`./atwintology/SKILL.md`, installs the always-loaded language rule in
+`CLAUDE.md`, `AGENTS.md` and `.cursor/rules/atwintology.mdc`, creates or reuses
+one scoped agent token, and patches their user-level MCP configs. It wires the
+agent's own lane for read, define and act by default; add `--read-only` to keep
+the attachment read-only. Use `--client` to choose clients and `--dry-run` to
 preview. The manual steps below remain available for project-scoped configs,
-hooks and a host adapter.
+hooks and a host adapter. No ATWINtology website or HTTP service is needed for
+the agent path.
 
 ## 1. Install the skill
 
@@ -31,12 +34,16 @@ atwintology install-skill --target .
 This writes `./atwintology/SKILL.md`. Put that directory wherever your agent
 discovers skills, or paste the contents into the agent's system/instruction
 context. `atwintology skill` prints the same file to stdout. The repository copy
-is [skill/SKILL.md](../skill/SKILL.md).
+is [skill/SKILL.md](../skill/SKILL.md). The one-command `install` also writes the
+short always-loaded rule (`src/atwintology/agent_rules.md`) into the project's
+`CLAUDE.md`, `AGENTS.md` or `.cursor/rules/atwintology.mdc`; that is what makes
+the agent use the shared lexicon in ordinary work rather than only when a task
+mentions it.
 
 The skill tells the agent:
 
 - which lane it may write;
-- how to read and write through the MCP server (read-only by default; `--write` for the bound agent lane);
+- how to read and write through the MCP server (the one-command attaches the agent's own lane in write mode by default; `--read-only` keeps the manual read-only default);
 - how to capture a turn with the exact words and event time;
 - how to look up a term, a timestamp token, and evidence;
 - when to refine a definition (`--mode update`) versus add a separate sense;
@@ -142,8 +149,12 @@ Attach definitions when the exchange supports them:
 }
 ```
 
-If the meaning is not clear, omit the definition. The term becomes provisional;
-a later turn or the person can define it. Automatic extraction is opt-in with
+If the meaning is not clear, omit the definition. The human lane keeps the
+surface term as provisional for a later turn or the person to define. An agent
+lane grows from definitions, so it creates no provisional term by default; send
+`"provisional_terms": true` (CLI `--provisional`) to override that for a specific
+ingest, or `"provisional_terms": false` to suppress it in the human lane.
+Automatic extraction is opt-in with
 `--extract` or `"extract": true`. If no chat model is configured, the observation
 is still stored and the response names the degraded path.
 

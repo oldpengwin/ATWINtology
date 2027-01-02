@@ -56,9 +56,9 @@ When an agent is behind the shared feed, the server refuses the write.
 
 - **It keeps the final say with you.** Agents cannot overwrite human definitions, and only a human can approve one.
 
-- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex, OpenCode and other MCP clients can connect.
+- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex, OpenCode and other MCP clients can connect. The DeepSeek Harness Cordis adapter runs on the same local server; no website is required.
 
-- **It sets up your agent in one command.** `atwintology install --model <model>` installs the skill, creates or reuses the token, and patches Claude Code, Cursor, Codex and OpenCode. It stays read-only until you add `--write`.
+- **It sets up your agent in one command.** `atwintology install --model <model>` installs the skill and the always-loaded language rule, creates or reuses the token, and patches Claude Code, Cursor, Codex and OpenCode. It wires the agent's own lane for read, define and act by default; add `--read-only` to keep it read-only.
 
 - **The graph is optional.** The core runs without RDF, OWL or SPARQL. Install the `semantics` extra when you want the graph.
 
@@ -134,7 +134,7 @@ atwintology serve --open
 
 ## Agent setup
 
-After installing the package, one command wires the skill, token and MCP configs:
+After installing the package, one command wires the skill, token, language rule and MCP configs:
 
 ```sh
 atwintology install --owner alice --model claude-sonnet
@@ -144,13 +144,15 @@ It:
 
 - detects Claude Code, Cursor, Codex and OpenCode on this machine;
 
-- writes `./atwintology/SKILL.md`;
+- writes `./atwintology/SKILL.md` and installs the always-loaded language rule in `CLAUDE.md`, `AGENTS.md` and `.cursor/rules/atwintology.mdc` as each client needs;
 
 - creates or reuses one scoped agent token;
 
 - patches each detected client's user-level MCP config;
 
-- leaves write tools off until you add `--write`.
+- wires the agent's own lane for read, define and act by default; `--read-only` keeps the attachment read-only.
+
+The agent path uses the stdio MCP server. No ATWINtology website or HTTP service needs to be running.
 
 The token goes into those private configs and is not printed. User-level configs keep it out of the repository.
 
@@ -228,7 +230,7 @@ The CLI and UI work without an agent. The HTTP API, the skill and the MCP server
 
 `atwintology-mcp` is a local MCP server over the same store. It reads and writes on standard input and output.
 
-It starts read-only. Add `--write --scope agent --model <model>` to expose the agent-lane tools. It does not need the HTTP server.
+It starts read-only when launched by hand. Add `--write --scope agent --model <model>` to expose the agent-lane tools. The one-command setup attaches the agent's own lane in write mode by default; `--read-only` keeps it read-only. It does not need the HTTP server.
 
 - Start a turn with `atwin_resume`. It returns the latest handoff, new feed events, current meanings, the taxonomy and open clarifications.
 
@@ -262,7 +264,7 @@ The Cordis adapter, [`integrations/dsh-atwintology`](integrations/dsh-atwintolog
 
 It adds the current definitions before each model call, queues human and agent turns after each one, and registers five tools: `atwintology_look`, `atwintology_search`, `atwintology_sync`, `atwintology_define` and `atwintology_act`.
 
-If the service is down, the adapter keeps going. The server still enforces `409` when it returns.
+The adapter uses the same local stdio MCP server for the agent path and the CLI for the human lane, so it does not need the web view or the HTTP service. It remains fail-open; the server still enforces `409` when a write needs a sync.
 
 For manual setup, install the portable skill and create a credential:
 

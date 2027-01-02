@@ -144,8 +144,16 @@ class LexiconWorker:
             text = payload.get("text")
             if isinstance(text, str):
                 contexts.append(text)
-                for token in content_tokens(text):
-                    surfaces.add(token.surface)
+                declared = payload.get("provisional_terms")
+                author = payload.get("author_kind")
+                keep_surface = (
+                    declared
+                    if isinstance(declared, bool)
+                    else author != "agent"
+                )
+                if keep_surface:
+                    for token in content_tokens(text):
+                        surfaces.add(token.surface)
             for definition in payload.get("definitions") or []:
                 if isinstance(definition, dict) and isinstance(
                     definition.get("definition"), str

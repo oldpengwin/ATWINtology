@@ -11,8 +11,10 @@ Install the skill, create the token and patch the detected clients:
 atwintology install --owner alice --model opencode --client opencode
 ```
 
-This writes `./atwintology/SKILL.md`, creates or reuses the token and merges the
-server into the global OpenCode config. It is read-only until you add `--write`.
+This writes `./atwintology/SKILL.md`, installs the always-loaded rule in
+`AGENTS.md`, creates or reuses the token and merges the server into the global
+OpenCode config. It wires the agent's own lane for read, define and act by
+default; add `--read-only` to keep it read-only.
 The installer preserves comments and other servers in a JSONC file.
 
 ## Manual setup

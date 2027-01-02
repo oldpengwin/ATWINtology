@@ -121,6 +121,7 @@ def test_human_and_agent_lanes_stay_separate_in_collated_view(fake_runtime):
         author_kind="agent",
         model="atlas-4b",
         observed_at=BASE + 1000,
+        provisional_terms=True,
         definitions=[{"term": "rigorous", "definition": "thorough"}],
     )
     human = fake_runtime.retrieval.browse("alice", scope="human", limit=10)
@@ -133,6 +134,56 @@ def test_human_and_agent_lanes_stay_separate_in_collated_view(fake_runtime):
     assert collated_rigorous["sense_count"] == 2
     detail = fake_runtime.retrieval.detail("alice", scope="collated", term="rigorous")
     assert len(detail["lanes"]) == 2
+
+
+def test_provisional_terms_default_to_the_human_lane(fake_runtime):
+    service = fake_runtime.service
+    service.ingest(owner="alice", text="The lantern is bright.", observed_at=BASE)
+    human = fake_runtime.retrieval.browse("alice", scope="human", limit=10)
+    assert "lantern" in {item["norm"] for item in human["items"]}
+
+    service.ingest(
+        owner="alice",
+        text="The comet is bright.",
+        author_kind="agent",
+        model="atlas-4b",
+        observed_at=BASE + 1000,
+    )
+    agent = fake_runtime.retrieval.browse("alice", scope="agent", model="atlas-4b", limit=10)
+    assert "comet" not in {item["norm"] for item in agent["items"]}
+
+    service.ingest(
+        owner="alice",
+        text="The comet is bright.",
+        author_kind="agent",
+        model="atlas-4b",
+        observed_at=BASE + 2000,
+        provisional_terms=True,
+    )
+    agent = fake_runtime.retrieval.browse("alice", scope="agent", model="atlas-4b", limit=10)
+    assert "comet" in {item["norm"] for item in agent["items"]}
+
+    service.ingest(
+        owner="alice",
+        text="The nebula is bright.",
+        observed_at=BASE + 3000,
+        provisional_terms=False,
+    )
+    human = fake_runtime.retrieval.browse("alice", scope="human", limit=10)
+    assert "nebula" not in {item["norm"] for item in human["items"]}
+
+    for offset, word, spelling in (
+        (4000, "quasar", "Human"),
+        (5000, "pulsar", None),
+    ):
+        service.ingest(
+            owner="alice",
+            text=f"The {word} is bright.",
+            author_kind=spelling,
+            observed_at=BASE + offset,
+        )
+        human = fake_runtime.retrieval.browse("alice", scope="human", limit=20)
+        assert word in {item["norm"] for item in human["items"]}
 
 
 def test_extraction_marks_inferred_definitions(tmp_path):

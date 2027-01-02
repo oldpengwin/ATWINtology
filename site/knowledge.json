@@ -62,7 +62,13 @@
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-2",
       "title": "You know what `safe` means here. Your agent should too.",
       "source": "Overview",
-      "text": "- **It keeps the final say with you.** Agents cannot overwrite human definitions, and only a human can approve one.\n\n- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex, OpenCode and other MCP clients can connect.\n\n- **It sets up your agent in one command.** atwintology install --model <model> installs the skill, creates or reuses the token, and patches Claude Code, Cursor, Codex and OpenCode. It stays read-only until you add --write.\n\n- **The graph is optional.** The core runs without RDF, OWL or SPARQL. Install the semantics extra when you want the graph.\n\nThe words are yours. So is the record.\n\nStart with the quickstart. The live site shows the grid and has a guide you can ask about the repository. Read the API. Free and open source (MIT).\n\n---"
+      "text": "- **It keeps the final say with you.** Agents cannot overwrite human definitions, and only a human can approve one.\n\n- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex, OpenCode and other MCP clients can connect. The DeepSeek Harness Cordis adapter runs on the same local server; no website is required.\n\n- **It sets up your agent in one command.** atwintology install --model <model> installs the skill and the always-loaded language rule, creates or reuses the token, and patches Claude Code, Cursor, Codex and OpenCode. It wires the agent's own lane for read, define and act by default; add --read-only to keep it read-only.\n\n- **The graph is optional.** The core runs without RDF, OWL or SPARQL. Install the semantics extra when you want the graph.\n\nThe words are yours. So is the record."
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-3",
+      "title": "You know what `safe` means here. Your agent should too.",
+      "source": "Overview",
+      "text": "Start with the quickstart. The live site shows the grid and has a guide you can ask about the repository. Read the API. Free and open source (MIT).\n\n---"
     },
     {
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-same-migration-twice",
@@ -86,7 +92,13 @@
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-setup",
       "title": "You know what `safe` means here. Your agent should too. / Agent setup",
       "source": "Overview",
-      "text": "After installing the package, one command wires the skill, token and MCP configs:\n\nsh\natwintology install --owner alice --model claude-sonnet\n\nIt:\n\n- detects Claude Code, Cursor, Codex and OpenCode on this machine;\n\n- writes ./atwintology/SKILL.md;\n\n- creates or reuses one scoped agent token;\n\n- patches each detected client's user-level MCP config;\n\n- leaves write tools off until you add --write.\n\nThe token goes into those private configs and is not printed. User-level configs keep it out of the repository.\n\nRestart the detected clients after the command finishes.\n\nUse --client claude,cursor to choose clients. Use --dry-run to preview, and --rotate-token to replace the saved token. atwintology setup is an alias.\n\nThe manual per-client setups below remain available.\n\n---"
+      "text": "After installing the package, one command wires the skill, token, language rule and MCP configs:\n\nsh\natwintology install --owner alice --model claude-sonnet\n\nIt:\n\n- detects Claude Code, Cursor, Codex and OpenCode on this machine;\n\n- writes ./atwintology/SKILL.md and installs the always-loaded language rule in CLAUDE.md, AGENTS.md and .cursor/rules/atwintology.mdc as each client needs;\n\n- creates or reuses one scoped agent token;\n\n- patches each detected client's user-level MCP config;\n\n- wires the agent's own lane for read, define and act by default; --read-only keeps the attachment read-only.\n\nThe agent path uses the stdio MCP server. No ATWINtology website or HTTP service needs to be running.\n\nThe token goes into those private configs and is not printed. User-level configs keep it out of the repository.\n\nRestart the detected clients after the command finishes."
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-setup-2",
+      "title": "You know what `safe` means here. Your agent should too. / Agent setup",
+      "source": "Overview",
+      "text": "Use --client claude,cursor to choose clients. Use --dry-run to preview, and --rotate-token to replace the saved token. atwintology setup is an alias.\n\nThe manual per-client setups below remain available.\n\n---"
     },
     {
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-how-it-works-terms",
@@ -122,7 +134,7 @@
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration-mcp-model-context-protocol",
       "title": "You know what `safe` means here. Your agent should too. / Agent integration / MCP (Model Context Protocol)",
       "source": "Overview",
-      "text": "atwintology-mcp is a local MCP server over the same store. It reads and writes on standard input and output.\n\nIt starts read-only. Add --write --scope agent --model <model> to expose the agent-lane tools. It does not need the HTTP server.\n\n- Start a turn with atwin_resume. It returns the latest handoff, new feed events, current meanings, the taxonomy and open clarifications.\n\n- atwin_sync reads and acknowledges the cursor. A write without a current cursor returns language_sync_required.\n\n- atwin_define, atwin_ingest, atwin_act, atwin_classify, atwin_unclassify, atwin_resolve and atwin_handoff follow the same lane and sync rules as HTTP.\n\n- A leaving agent calls atwin_handoff with its checkpoint. The store keeps it whole or refuses it above 65,536 bytes. The next agent calls atwin_resume."
+      "text": "atwintology-mcp is a local MCP server over the same store. It reads and writes on standard input and output.\n\nIt starts read-only when launched by hand. Add --write --scope agent --model <model> to expose the agent-lane tools. The one-command setup attaches the agent's own lane in write mode by default; --read-only keeps it read-only. It does not need the HTTP server.\n\n- Start a turn with atwin_resume. It returns the latest handoff, new feed events, current meanings, the taxonomy and open clarifications.\n\n- atwin_sync reads and acknowledges the cursor. A write without a current cursor returns language_sync_required.\n\n- atwin_define, atwin_ingest, atwin_act, atwin_classify, atwin_unclassify, atwin_resolve and atwin_handoff follow the same lane and sync rules as HTTP.\n\n- A leaving agent calls atwin_handoff with its checkpoint. The store keeps it whole or refuses it above 65,536 bytes. The next agent calls atwin_resume."
     },
     {
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration-mcp-model-context-protocol-2",
@@ -140,7 +152,13 @@
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration-host-adapter-and-skill",
       "title": "You know what `safe` means here. Your agent should too. / Agent integration / Host adapter and skill",
       "source": "Overview",
-      "text": "The Cordis adapter, integrations/dsh-atwintology, runs around each turn.\n\nIt adds the current definitions before each model call, queues human and agent turns after each one, and registers five tools: atwintology_look, atwintology_search, atwintology_sync, atwintology_define and atwintology_act.\n\nIf the service is down, the adapter keeps going. The server still enforces 409 when it returns.\n\nFor manual setup, install the portable skill and create a credential:\n\nsh\natwintology install-skill --target .\natwintology token create --owner alex --model <model-id> --label \"coding agent\"\n\nThe HTTP API accepts X-Atwin-Agent-Id. Agents sync with GET /api/v1/language/updates, acknowledge with POST /api/v1/language/ack, and can queue high-rate turns with \"async\": true.\n\nATWINtology protects the 202 receipt with an Idempotency-Key.\n\nFull details are in docs/AGENT_INTEGRATION.md, docs/LANGUAGE_MESH.md and docs/MCP.md.\n\n---"
+      "text": "The Cordis adapter, integrations/dsh-atwintology, runs around each turn.\n\nIt adds the current definitions before each model call, queues human and agent turns after each one, and registers five tools: atwintology_look, atwintology_search, atwintology_sync, atwintology_define and atwintology_act.\n\nThe adapter uses the same local stdio MCP server for the agent path and the CLI for the human lane, so it does not need the web view or the HTTP service. It remains fail-open; the server still enforces 409 when a write needs a sync.\n\nFor manual setup, install the portable skill and create a credential:\n\nsh\natwintology install-skill --target .\natwintology token create --owner alex --model <model-id> --label \"coding agent\"\n\nThe HTTP API accepts X-Atwin-Agent-Id. Agents sync with GET /api/v1/language/updates, acknowledge with POST /api/v1/language/ack, and can queue high-rate turns with \"async\": true.\n\nATWINtology protects the 202 receipt with an Idempotency-Key."
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-agent-integration-host-adapter-and-skill-2",
+      "title": "You know what `safe` means here. Your agent should too. / Agent integration / Host adapter and skill",
+      "source": "Overview",
+      "text": "Full details are in docs/AGENT_INTEGRATION.md, docs/LANGUAGE_MESH.md and docs/MCP.md.\n\n---"
     },
     {
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-branch-workspaces",
@@ -494,7 +512,7 @@
       "id": "mcp-mcp-attachment-run-it",
       "title": "MCP attachment / Run it",
       "source": "MCP",
-      "text": "Install the skill, create the token and patch the detected clients in one\ncommand:\n\nsh\natwintology install --owner alice --model claude-sonnet\n\nIt is read-only until you add --write. The manual launch commands are:\n\nsh\nuv sync --extra mcp --extra semantics --extra dev\natwintology token create --owner alice --kind agent --model claude-sonnet \\\n  --label \"Claude Code\"\nATWINTOLOGY_MCP_TOKEN=<agent-token> atwintology-mcp --owner alice \\\n  --scope agent --model claude-sonnet --write --client-id claude-code \\\n  --detect-workspace\n\nThe read-only default is:\n\nsh\nATWINTOLOGY_MCP_TOKEN=<reader-token> atwintology-mcp --owner alice \\\n  --scope collated"
+      "text": "Install the skill, create the token and patch the detected clients in one\ncommand:\n\nsh\natwintology install --owner alice --model claude-sonnet\n\nIt wires the agent's own lane for read, define and act by default; pass\n--read-only to keep it read-only. The manual launch commands are:\n\nsh\nuv sync --extra mcp --extra semantics --extra dev\natwintology token create --owner alice --kind agent --model claude-sonnet \\\n  --label \"Claude Code\"\nATWINTOLOGY_MCP_TOKEN=<agent-token> atwintology-mcp --owner alice \\\n  --scope agent --model claude-sonnet --write --client-id claude-code \\\n  --detect-workspace\n\nThe read-only default is:\n\nsh\nATWINTOLOGY_MCP_TOKEN=<reader-token> atwintology-mcp --owner alice \\\n  --scope collated"
     },
     {
       "id": "mcp-mcp-attachment-run-it-2",
@@ -1202,22 +1220,28 @@
       "id": "security-security-model-threat-model-mcp-trust-boundary",
       "title": "Security model / Threat model / MCP trust boundary",
       "source": "Security",
-      "text": "The stdio MCP server is an agent attachment, not an enforcement boundary. It is\nread-only by default; --write --scope agent --model <model> explicitly exposes\nthe bound agent lane's write tools. The MCP process runs as the local account; a\nmalicious agent host can invoke any exposed tool. Therefore the server must\nre-check principal/lane binding per call, require the same sync cursor for\nwrites, never accept an owner override, never fall back to the HTTP master token,\nand its owner binding is not an OS sandbox.\n\nWhat the server enforces:"
+      "text": "The stdio MCP server is an agent attachment, not an enforcement boundary. It is\nread-only by default when launched by hand; --write --scope agent --model\n<model> explicitly exposes the bound agent lane's write tools. The one-command\natwintology install attaches the agent's own lane in write mode by default and\ninstalls the always-loaded language rule; --read-only keeps that attachment\nread-only. The write tools remain scoped to the credential's owner, lane and\nmodel, and every MCP write still needs the current sync cursor. Approval and\nwithdrawal remain human-only, but in the default current mode an agent's\ndefinition is effective immediately; it does not wait for an approval. The MCP\nprocess runs as the local account; a malicious agent host can invoke any exposed\ntool. Therefore the server must\nre-check principal/lane binding per call, require the same sync cursor for\nwrites, never accept an owner override, never fall back to the HTTP master token,\nand its owner binding is not an OS"
     },
     {
       "id": "security-security-model-threat-model-mcp-trust-boundary-2",
       "title": "Security model / Threat model / MCP trust boundary",
       "source": "Security",
-      "text": "- **Per-call principal and lane binding.** ATWINTOLOGY_MCP_TOKEN is\n  authenticated on every tool call; the credential's owner, kind, and model are\n  the principal. Revocation takes effect on the next call. scope and model\n  are validated by the shared view resolver and cannot leave the bound owner or\n  the credential's lane. No tool has an owner parameter, so a model cannot\n  override the startup owner.\n- **Writes are opt-in.** Without --write, the read-only server has no ingest,\n  define, record, act, handoff, classify, resolve or approve/withdraw tools. With\n  --write, the write tools call the same require_agent_sync gate and lane\n  checks as HTTP; the process must be started with --scope agent and a model\n  the credential may write. Approval and withdrawal are never MCP tools.\n  atwin_resolve is available only in --write and, for an agent credential,\n  only in current mode for same/dismiss at or above the configured\n  similarity threshold; different and steward mode stay human."
+      "text": "What the server enforces:"
     },
     {
       "id": "security-security-model-threat-model-mcp-trust-boundary-3",
       "title": "Security model / Threat model / MCP trust boundary",
       "source": "Security",
-      "text": "Consequences:"
+      "text": "- **Per-call principal and lane binding.** ATWINTOLOGY_MCP_TOKEN is\n  authenticated on every tool call; the credential's owner, kind, and model are\n  the principal. Revocation takes effect on the next call. scope and model\n  are validated by the shared view resolver and cannot leave the bound owner or\n  the credential's lane. No tool has an owner parameter, so a model cannot\n  override the startup owner.\n- **Writes are opt-in.** Without --write, the read-only server has no ingest,\n  define, record, act, handoff, classify, resolve or approve/withdraw tools. With\n  --write, the write tools call the same require_agent_sync gate and lane\n  checks as HTTP; the process must be started with --scope agent and a model\n  the credential may write. Approval and withdrawal are never MCP tools.\n  atwin_resolve is available only in --write and, for an agent credential,\n  only in current mode for same/dismiss at or above the configured\n  similarity threshold; different and steward mode stay human."
     },
     {
       "id": "security-security-model-threat-model-mcp-trust-boundary-4",
+      "title": "Security model / Threat model / MCP trust boundary",
+      "source": "Security",
+      "text": "Consequences:"
+    },
+    {
+      "id": "security-security-model-threat-model-mcp-trust-boundary-5",
       "title": "Security model / Threat model / MCP trust boundary",
       "source": "Security",
       "text": "- **Host compromise.** A malicious or compromised host controls which tools are\n  called and can read the process environment, so it can exercise the full\n  authority of the token it was given, not only the exposed tools. In write mode\n  it can use the bound lane's write tools; if that token is a master credential,\n  the host can also write through HTTP. Give the MCP process a scoped agent\n  credential and revoke it when the host is retired; the MCP surface is not a\n  containment for the token.\n- **Token placement.** ATWINTOLOGY_MCP_TOKEN belongs in the environment, not\n  in process arguments, which are visible to other local processes. An\n  environment variable is readable by the host and by other processes on the\n  same local account, so it is not a secret store. The server never logs the\n  token and never accepts it as a tool argument. A token known to a compromised\n  host is a bearer credential for its full authority.\n- **No transcript.** The MCP tools do not receive the"
@@ -1544,13 +1568,19 @@
       "id": "agent-integration-agent-integration-fast-path",
       "title": "Agent integration / Fast path",
       "source": "Agent integration",
-      "text": "Run one command from the project after installing the package:\n\nsh\natwintology install --owner alex --model claude-sonnet\n\nIt detects Claude Code, Cursor, Codex and OpenCode, writes\n./atwintology/SKILL.md, creates or reuses one scoped agent token, and patches\ntheir user-level MCP configs. It is read-only by default. Add --write to expose\nthe agent-lane write tools; use --client to choose clients and --dry-run to\npreview. The manual steps below remain available for project-scoped configs,\nhooks and a host adapter."
+      "text": "Run one command from the project after installing the package:\n\nsh\natwintology install --owner alex --model claude-sonnet\n\nIt detects Claude Code, Cursor, Codex and OpenCode, writes\n./atwintology/SKILL.md, installs the always-loaded language rule in\nCLAUDE.md, AGENTS.md and .cursor/rules/atwintology.mdc, creates or reuses\none scoped agent token, and patches their user-level MCP configs. It wires the\nagent's own lane for read, define and act by default; add --read-only to keep\nthe attachment read-only. Use --client to choose clients and --dry-run to\npreview. The manual steps below remain available for project-scoped configs,\nhooks and a host adapter. No ATWINtology website or HTTP service is needed for\nthe agent path."
     },
     {
       "id": "agent-integration-agent-integration-1-install-the-skill",
       "title": "Agent integration / 1. Install the skill",
       "source": "Agent integration",
-      "text": "sh\natwintology install-skill --target .\n\nThis writes ./atwintology/SKILL.md. Put that directory wherever your agent\ndiscovers skills, or paste the contents into the agent's system/instruction\ncontext. atwintology skill prints the same file to stdout. The repository copy\nis skill/SKILL.md.\n\nThe skill tells the agent:\n\n- which lane it may write;\n- how to read and write through the MCP server (read-only by default; --write for the bound agent lane);\n- how to capture a turn with the exact words and event time;\n- how to look up a term, a timestamp token, and evidence;\n- when to refine a definition (--mode update) versus add a separate sense;\n- how to translate through another vocabulary;\n- what it must not claim or silently merge."
+      "text": "sh\natwintology install-skill --target .\n\nThis writes ./atwintology/SKILL.md. Put that directory wherever your agent\ndiscovers skills, or paste the contents into the agent's system/instruction\ncontext. atwintology skill prints the same file to stdout. The repository copy\nis skill/SKILL.md. The one-command install also writes the\nshort always-loaded rule (src/atwintology/agent_rules.md) into the project's\nCLAUDE.md, AGENTS.md or .cursor/rules/atwintology.mdc; that is what makes\nthe agent use the shared lexicon in ordinary work rather than only when a task\nmentions it.\n\nThe skill tells the agent:"
+    },
+    {
+      "id": "agent-integration-agent-integration-1-install-the-skill-2",
+      "title": "Agent integration / 1. Install the skill",
+      "source": "Agent integration",
+      "text": "- which lane it may write;\n- how to read and write through the MCP server (the one-command attaches the agent's own lane in write mode by default; --read-only keeps the manual read-only default);\n- how to capture a turn with the exact words and event time;\n- how to look up a term, a timestamp token, and evidence;\n- when to refine a definition (--mode update) versus add a separate sense;\n- how to translate through another vocabulary;\n- what it must not claim or silently merge."
     },
     {
       "id": "agent-integration-agent-integration-2-give-the-agent-a-scoped-credential",
@@ -1580,7 +1610,7 @@
       "id": "agent-integration-agent-integration-4-capture-a-turn-2",
       "title": "Agent integration / 4. Capture a turn",
       "source": "Agent integration",
-      "text": "If the meaning is not clear, omit the definition. The term becomes provisional;\na later turn or the person can define it. Automatic extraction is opt-in with\n--extract or \"extract\": true. If no chat model is configured, the observation\nis still stored and the response names the degraded path.\n\nA synchronous ingest is always a new observation. For high-rate or lossy\ntraffic, enqueue with \"async\": true and an idempotency key:\n\nsh\ncurl -s http://127.0.0.1:8755/api/v1/ingest \\\n  -H \"Authorization: Bearer $AGENT_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Idempotency-Key: session-42-turn-7\" \\\n  -d '{\"owner\":\"alex\",\"text\":\"The trace is the recorded path of a run.\",\"async\":true}'"
+      "text": "If the meaning is not clear, omit the definition. The human lane keeps the\nsurface term as provisional for a later turn or the person to define. An agent\nlane grows from definitions, so it creates no provisional term by default; send\n\"provisional_terms\": true (CLI --provisional) to override that for a specific\ningest, or \"provisional_terms\": false to suppress it in the human lane.\nAutomatic extraction is opt-in with\n--extract or \"extract\": true. If no chat model is configured, the observation\nis still stored and the response names the degraded path.\n\nA synchronous ingest is always a new observation. For high-rate or lossy\ntraffic, enqueue with \"async\": true and an idempotency key:\n\nsh\ncurl -s http://127.0.0.1:8755/api/v1/ingest \\\n  -H \"Authorization: Bearer $AGENT_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Idempotency-Key: session-42-turn-7\" \\\n  -d '{\"owner\":\"alex\",\"text\":\"The trace is the recorded path of a run.\",\"async\":true}'"
     },
     {
       "id": "agent-integration-agent-integration-4-capture-a-turn-3",
@@ -1670,7 +1700,7 @@
       "id": "agent-skill-atwintology",
       "title": "ATWINtology",
       "source": "Agent skill",
-      "text": "ATWINtology is a local language layer. It records utterances with timestamps,\nkeeps separate dictionaries for a human and for each agent model, derives\ndefinition history and embeddings, and maps each word onto a growing semantic\ngrid. Use it through the stdio MCP server (read-only by default, --write for\nagent writes), the atwintology command, or its local HTTP API. Normal agent\nwork should use MCP; the HTTP API is not required. Do not write a second storage\nformat."
+      "text": "ATWINtology is a local language layer. It records utterances with timestamps,\nkeeps separate dictionaries for a human and for each agent model, derives\ndefinition history and embeddings, and maps each word onto a growing semantic\ngrid. Use it through the stdio MCP server (read-only by default, --write for\nagent writes), the atwintology command, or its local HTTP API. Normal agent\nwork should use MCP; the HTTP API is not required. The one-command\natwintology install attaches the server to your own lane in write mode by\ndefault and installs the always-loaded language rule; pass --read-only to keep\nthe attachment read-only. Do not write a second storage format."
     },
     {
       "id": "agent-skill-atwintology-the-rule-of-the-lanes",
@@ -1784,13 +1814,13 @@
       "id": "agent-skill-atwintology-capture-after-a-turn-2",
       "title": "ATWINtology / Capture after a turn",
       "source": "Agent skill",
-      "text": "sh\natwintology ingest \\\n  --owner <owner> \\\n  --text \"Use gabagoo to clear the backlog.\" \\\n  --author human \\\n  --definition \"gabagoo=spawn twenty agents and assign each one a task\"\n\nDefinitions must be short, specific to this speaker, and grounded in what was\nsaid. Do not invent a meaning, do not repeat a dictionary entry, and do not\nmark a guess as a fact. If the meaning is unclear, omit the definition; the\nterm will be marked provisional and can be clarified later.\n\nUse --extract explicitly only when the user asked for automatic definition\nextraction, or let the configured harvest hook do it. It sends the utterance to\nthe configured local model. Leave explicit extraction off for bulk agent traffic.\n\nWhen the person sharpens an existing meaning, grow that sense instead of\nsilently forking it:\n\nsh\natwintology define rigorous \"thorough, verifiable and repeatable\" \\\n  --owner alex --mode update"
+      "text": "sh\natwintology ingest \\\n  --owner <owner> \\\n  --text \"Use gabagoo to clear the backlog.\" \\\n  --author human \\\n  --definition \"gabagoo=spawn twenty agents and assign each one a task\"\n\nDefinitions must be short, specific to this speaker, and grounded in what was\nsaid. Do not invent a meaning, do not repeat a dictionary entry, and do not\nmark a guess as a fact. If the meaning is unclear, omit the definition. In the\nhuman lane the surface term is kept as provisional and can be clarified later;\nan agent lane grows from definitions, so create no provisional term there unless\n--provisional (or \"provisional_terms\": true) is explicit. --no-provisional\nsuppresses it even in the human lane.\n\nUse --extract explicitly only when the user asked for automatic definition\nextraction, or let the configured harvest hook do it. It sends the utterance to\nthe configured local model. Leave explicit extraction off for bulk agent traffic."
     },
     {
       "id": "agent-skill-atwintology-capture-after-a-turn-3",
       "title": "ATWINtology / Capture after a turn",
       "source": "Agent skill",
-      "text": "Default to --mode update in conversation. Use --mode new only when the\nword has a genuinely distinct second sense; the result carries the new\nsense_id. The API takes the same mode and sense_id fields."
+      "text": "When the person sharpens an existing meaning, grow that sense instead of\nsilently forking it:\n\nsh\natwintology define rigorous \"thorough, verifiable and repeatable\" \\\n  --owner alex --mode update\n\nDefault to --mode update in conversation. Use --mode new only when the\nword has a genuinely distinct second sense; the result carries the new\nsense_id. The API takes the same mode and sense_id fields."
     },
     {
       "id": "agent-skill-atwintology-capture-after-a-turn-json-and-batch-form",
