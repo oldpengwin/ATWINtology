@@ -3912,3 +3912,14 @@ h2 {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* The dashboard is an instrument: view titles label the job, they do not headline it. */
+.page-head h1 {
+  margin-bottom: 0;
+  font-size: 28px;
+  line-height: 1.1;
+}
+
+.empty-state h2 {
+  font-size: 28px;
+}

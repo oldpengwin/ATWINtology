@@ -811,16 +811,11 @@ function handleHashChange() {
 // Generic pieces
 // ---------------------------------------------------------------------------
 
-function pageHead({ title, lede, aside = null }) {
+function pageHead({ title, aside = null }) {
   return h(
     "header",
     { class: "page-head" },
-    h(
-      "div",
-      {},
-      h("h1", { text: title }),
-      lede ? h("p", { class: "lede", text: lede }) : null
-    ),
+    h("div", {}, h("h1", { text: title })),
     aside ? h("div", { class: "head-aside" }, aside) : null
   );
 }
@@ -942,23 +937,13 @@ function formatToken(token) {
 
 function renderSetup() {
   const view = $("#view");
-  const lede =
-    "A private dictionary for you and your agents. Keep the meaning of your own words, watch it move, and translate it for someone else.";
   const root = h(
     "div",
     {},
-    pageHead({ title: "Start a private lexicon.", lede }),
+    pageHead({ title: "Setup" }),
     h(
       "div",
       { class: "empty-state" },
-      h("h2", { text: "Your words are worth keeping." }),
-      h(
-        "p",
-        {
-          text:
-            "Create an owner for yourself. Every message you add is stored locally with its time, its source, and the definitions it has held.",
-        }
-      ),
       h(
         "div",
         { class: "empty-split" },
@@ -992,14 +977,7 @@ function renderSetup() {
         h(
           "div",
           { class: "demo-card" },
-          h("span", { class: "edition", text: "Look before you write" }),
-          h(
-            "p",
-            {
-              text:
-                "Load a synthetic lexicon: two people, two agent models, evolving definitions, a moving grid, and a distinction to resolve.",
-            }
-          ),
+          h("span", { class: "edition", text: "Demo" }),
           h(
             "button",
             { class: "btn btn-ghost", type: "button", id: "load-demo" },
@@ -1007,7 +985,7 @@ function renderSetup() {
           ),
           h("p", {
             class: "field-note",
-            text: "Synthetic sample data only. You can remove it later with the CLI.",
+            text: "Synthetic sample data.",
           })
         )
       )
@@ -1071,14 +1049,10 @@ function renderAgentUnavailable() {
   const root = h(
     "div",
     {},
-    pageHead({
-      title: "No agent lane yet.",
-      lede: "This owner has no separate dictionary from a model. Connect an agent, or switch back to the human or collated view.",
-    }),
+    pageHead({ title: "Agent" }),
     emptyState({
-      title: "Give a model its own lane.",
-      copy:
-        "An agent lane is created the first time that model writes an observation. A scoped credential keeps the provenance honest.",
+      title: "No agent lane.",
+      copy: "Connect an agent to create one.",
       actions: [
         h(
           "button",
@@ -1098,18 +1072,13 @@ function renderAgentUnavailable() {
 
 function renderEmptyOwnerView(title) {
   const view = $("#view");
-  const owner = ownerLabel(state.owner);
   const root = h(
     "div",
     {},
-    pageHead({
-      title,
-      lede: `${owner} is ready. Add a message or a meaning and the ledger will begin to form.`,
-    }),
+    pageHead({ title }),
     emptyState({
-      title: "This ledger is still quiet.",
-      copy:
-        "Capture a sentence in your own words. The local model is optional; explicit meanings and agent-supplied meanings work without it.",
+      title: "No words yet.",
+      copy: "Capture a message to start.",
       actions: [
         h(
           "button",
@@ -1122,7 +1091,6 @@ function renderEmptyOwnerView(title) {
           "Connect an agent"
         ),
       ],
-      extra: codeBlock(`atwintology ingest --owner ${state.owner} --text "..."`),
     })
   );
   view.replaceChildren(root);
@@ -1145,7 +1113,7 @@ async function renderOverview() {
     if (token !== state.renderToken) return;
     state.overview = data;
     if (!data.counts.terms) {
-      renderEmptyOwnerView("The same word. Three meanings.");
+      renderEmptyOwnerView("Overview");
       return;
     }
     view.replaceChildren(buildOverview(data, grid));
@@ -1175,9 +1143,7 @@ function buildOverview(data, grid) {
   if (syntheticNote()) root.append(syntheticNote());
   root.append(
     pageHead({
-      title: "The same word. Three meanings.",
-      lede:
-        "Every word you and your agents use, when you use it, and what it comes to mean. The timestamp is kept; the definition is allowed to move.",
+      title: "Overview",
       aside: h(
         "div",
         {},
@@ -1327,7 +1293,7 @@ function buildClarificationPanel(clarifications) {
     body.append(
       h("p", {
         class: "distinction-empty",
-        text: "No open distinctions. When two definitions get too close, the ledger will ask which one is which.",
+        text: "No open distinctions.",
       })
     );
   } else {
@@ -1489,17 +1455,7 @@ function renderLexicon() {
   const results = h("div", { id: "lexicon-results" });
   const root = h("div", {});
   root.append(
-    pageHead({
-      title: "Every word, with its history.",
-      lede:
-        "Search reads both the spelling and the definition. A word with no definition yet is held as provisional, not invented.",
-      aside: h(
-        "div",
-        {},
-        h("strong", { text: "What stays" }),
-        "Every revision, its timestamp, and the sentence that supported it."
-      ),
-    })
+    pageHead({ title: "Lexicon" })
   );
   root.append(
     h(
@@ -1598,8 +1554,7 @@ function renderLexiconResults(data, container, line) {
       container.append(
         emptyState({
           title: "No word matches that.",
-          copy:
-            "The ledger searches the word and its definitions. Try a shorter phrase or capture the word first.",
+          copy: "Try a shorter phrase.",
           actions: [
             h(
               "button",
@@ -1624,7 +1579,7 @@ function renderLexiconResults(data, container, line) {
       container.append(
         emptyState({
           title: "No words yet.",
-          copy: "Capture a message and the first words will appear here, with or without a definition.",
+          copy: "Capture a message to start.",
           actions: [
             h(
               "button",
@@ -2419,19 +2374,7 @@ async function renderOntology() {
   const view = $("#view");
   const token = state.renderToken;
   const loadToken = ++state.ontology.loadToken;
-  const head = pageHead({
-    title: "Semantics",
-    lede:
-      "The written meaning layer behind the words: RDF facts, OWL rules, SHACL checks, and the mapping back to SQLite.",
-    aside: h(
-      "div",
-      {},
-      h("strong", { text: "Read-only graph" }),
-      "T-Box + on-demand A-Box",
-      h("br"),
-      h("span", { text: "open standards, not a private engine" })
-    ),
-  });
+  const head = pageHead({ title: "Semantics" });
   view.replaceChildren(head, pageSkeleton());
   try {
     const data = await apiFetch(`/ontology?owner=${encodeURIComponent(state.owner)}`, {
@@ -2504,7 +2447,7 @@ function buildValidationPanel() {
     nodes.push(
       h("p", {
         class: "field-note",
-        text: "No check has run in this session. Validation materializes the owner's graph and runs SHACL plus OWL-RL; run it when you want the current report.",
+        text: "Not run.",
       }),
       h(
         "div",
@@ -2629,7 +2572,7 @@ function buildQueryResult() {
   if (!result) {
     return h("p", {
       class: "field-note",
-      text: "No query has been run in this session. Prefixes atw, skos, rdf, rdfs, owl, xsd, schema and prov are bound.",
+      text: "Not run.",
     });
   }
   const columns = result.columns || [];
@@ -2722,21 +2665,7 @@ function buildOntologyPage(data) {
   const properties = data.properties || [];
   const rules = data.rules || [];
   const root = h("div", { class: "ontology-page" });
-  root.append(
-    pageHead({
-      title: "Semantics",
-      lede:
-        "The written meaning layer behind the words: RDF facts, OWL rules, SHACL checks, and the mapping back to SQLite.",
-      aside: h(
-        "div",
-        {},
-        h("strong", { text: "Built on written rules" }),
-        "RDF facts · RDFS kinds · OWL rules",
-        h("br"),
-        h("span", { text: "SHACL checks · R2RML mapping" })
-      ),
-    })
-  );
+  root.append(pageHead({ title: "Semantics" }));
   root.append(
     h(
       "div",
@@ -2765,11 +2694,6 @@ function buildOntologyPage(data) {
       h("div", {}, h("span", { class: "meta-label", text: "Shapes digest" }), h("code", { text: `sha256 ${ontologyShort(data.shapes_digest)}` })),
       h("div", {}, h("span", { class: "meta-label", text: "Mapping digest" }), h("code", { text: `sha256 ${ontologyShort(data.mapping_digest)}` }))
     ),
-    h("p", { class: "field-note", text: data.materialization }),
-    h("p", {
-      class: "field-note",
-      text: "Write the meaning down in open standards, reason over it, check it closed-world, and map every class back to the table where its data lives. The graph is read from SQLite on demand; the store of record is unchanged.",
-    }),
     h(
       "div",
       { class: "ontology-actions" },
@@ -2849,10 +2773,6 @@ function buildOntologyPage(data) {
       h("h2", { text: "Classes and mappings" }),
       h("span", { class: "meta-label", text: `${classes.length} classes` })
     ),
-    h("p", {
-      class: "field-note",
-      text: "HumanLexicon and AgentLexicon are inferred by OWL from atw:kind; the other classes come from tables or the v_sense_index view. The mapping table is the only address book.",
-    }),
     h("div", { class: "table-wrap" }, classTable)
   );
   const ruleItems = rules.map((rule) =>
@@ -2951,7 +2871,7 @@ function buildOntologyPage(data) {
       ),
       h("p", {
         class: "field-note",
-        text: "SELECT or ASK only. SERVICE, FROM, SPARQL Update, REGEX/REPLACE and unbounded paths are refused. The worker is capped at 30 seconds and 1,000 rows; prefixes are pre-bound.",
+        text: "SELECT / ASK only Â· 30s Â· 1,000 rows.",
       }),
       form,
       h("div", { class: "ontology-query-result" }, buildQueryResult())
@@ -3096,23 +3016,13 @@ function buildMapPage(data) {
   const root = h("div", {});
   if (syntheticNote()) root.append(syntheticNote());
   root.append(
-    pageHead({
-      title: "The shape of your vocabulary.",
-      lede:
-        "Meaning is a position, not an edge. Words move closer as they converge and drift apart as they change. The grid grows to hold them.",
-      aside: h(
-        "div",
-        {},
-        h("strong", { text: "How it is placed" }),
-        "A two-dimensional projection of the current meaning vectors. Cells slide on a reflow."
-      ),
-    })
+    pageHead({ title: "Map" })
   );
   if (!data.count) {
     root.append(
       emptyState({
-        title: "The grid has no words.",
-        copy: "Capture a message and the first words will take their places.",
+        title: "No words yet.",
+        copy: "Capture a message to start.",
         actions: [
           h("button", { class: "btn btn-signal", type: "button", onClick: openCapture }, "Capture a message"),
         ],
@@ -3232,9 +3142,7 @@ function buildMapPage(data) {
         h("p", {
           class: "field-note",
           style: { marginTop: "8px" },
-          text:
-            "Ropes join words that share a class. Dashed links are the class hierarchy. " +
-            "Words that sit close on the grid can still take different class paths.",
+          text: "Rope: shared class Â· dashed: hierarchy.",
         }),
         h(
           "div",
@@ -3287,12 +3195,11 @@ function buildMapPage(data) {
     h(
       "section",
       { class: "panel panel-pad" },
-      h("h3", { class: "meta-label", text: "Reading the plate" }),
+      h("h3", { class: "meta-label", text: "Legend" }),
       h("p", {
         class: "field-note",
         style: { marginTop: "8px" },
-        text:
-          "Each cell is one tracked word. Shades show use; a solid outline marks a settled meaning. Dashed cells are waiting for a definition. A new term can push the whole grid as the larger plate fills.",
+        text: "Shade: use Â· outline: settled Â· dashed: no definition.",
       })
     )
   );
@@ -3621,14 +3528,6 @@ function buildTaxonomySection(data, primary, taxonomy) {
     "section",
     { class: "sheet-section" },
     h("h3", { text: "Classes" }),
-    h(
-      "p",
-      {
-        class: "field-note",
-        text:
-          "Classes are shared across lanes. The grid draws a rope for shared classes and a dashed path for the hierarchy.",
-      }
-    ),
     h("div", { class: "taxonomy-chips" }, ...chips),
     h(
       "div",
@@ -3677,7 +3576,7 @@ function buildSheet(data, approvals = [], taxonomy = []) {
     primary?.provisional
       ? h("p", {
           class: "field-note",
-          text: "The word is tracked, but no meaning has been recorded. Add one below and the grid will move to reflect it.",
+          text: "No meaning yet.",
         })
       : null,
     primary && !primary.provisional && primary.effective_status === "proposal"
@@ -3913,10 +3812,6 @@ function buildSheet(data, approvals = [], taxonomy = []) {
         "section",
         { class: "sheet-section" },
         h("h3", { text: "Pragmatics" }),
-        h("p", {
-          class: "field-note",
-          text: "Speaker role, observation source, and author distribution from the stored occurrences.",
-        }),
         h("div", { class: "pragma-list" }, ...pragmaLines)
       )
     );
@@ -3963,7 +3858,7 @@ function buildSheet(data, approvals = [], taxonomy = []) {
         h("p", {
           class: "field-note",
           text: data.stem
-            ? `Stem hint: ${data.stem}. Observed spellings are below; related forms share this hint.`
+            ? `Stem hint: ${data.stem}.`
             : "Observed spellings for this term.",
         }),
         data.variants?.length
@@ -4012,7 +3907,7 @@ function buildSheet(data, approvals = [], taxonomy = []) {
           { class: "sheet-callout" },
           h("strong", { text: "This word is part of an open distinction." }),
           h("p", { text: openClarifications[0].question }),
-          h("p", { class: "field-note", text: "Resolve it on the Overview page. The answer is recorded as a relation, not a silent merge." })
+          h("p", { class: "field-note", text: "Resolve on Overview." })
         )
       )
     );
@@ -4260,19 +4155,7 @@ function buildTranslatePage() {
     return false;
   });
   const root = h("div", {});
-  root.append(
-    pageHead({
-      title: "Say it in their words.",
-      lede:
-        "The source is the ledger you are viewing. Translate replaces the words you have defined with the nearest meaning in another ledger, and shows every concept it used.",
-      aside: h(
-        "div",
-        {},
-        h("strong", { text: "How it works" }),
-        "A shared surface word wins when its meaning is compatible. Otherwise the closest defined term is chosen; an unmatched word stays as it was."
-      ),
-    })
-  );
+  root.append(pageHead({ title: "Translate" }));
   const sourceOwner = ownerLabel(state.owner);
   const sourceTarget = h(
     "div",
@@ -4280,20 +4163,14 @@ function buildTranslatePage() {
     h(
       "div",
       { class: "route-card" },
-      h(
-        "div",
-        { class: "route-title" },
-        h("strong", { text: "From" }),
-        h("span", { class: "meta-label", text: "current ledger" })
-      ),
+      h("div", { class: "route-title" }, h("strong", { text: "From" })),
       h("div", { class: "route-fields" },
         h("label", {}, "Owner", h("span", { class: "field-note", text: sourceOwner })),
         h("label", {}, "View", h("span", { class: "field-note", text: scopeLabel(state.scope) })),
         state.scope !== "human" && state.model
           ? h("label", {}, "Model", h("span", { class: "field-note", text: state.model }))
           : null
-      ),
-      h("p", { class: "field-note", style: { marginTop: "10px" }, text: "Change the source with the ledger controls above." })
+      )
     ),
     h(
       "button",
@@ -4303,12 +4180,7 @@ function buildTranslatePage() {
     h(
       "div",
       { class: "route-card" },
-      h(
-        "div",
-        { class: "route-title" },
-        h("strong", { text: "To" }),
-        h("span", { class: "meta-label", text: "their vocabulary" })
-      ),
+      h("div", { class: "route-title" }, h("strong", { text: "To" })),
       h(
         "div",
         { class: "route-fields" },
@@ -4365,8 +4237,7 @@ function buildTranslatePage() {
               )
           )
         )
-      ),
-      h("p", { class: "field-note", style: { marginTop: "10px" }, text: targetOwnersSummary() })
+      )
     )
   );
   root.append(sourceTarget);
@@ -4385,14 +4256,7 @@ function buildTranslatePage() {
     : h(
         "div",
         { class: "panel translation-empty" },
-        h("h2", { text: "The result will land here." }),
-        h(
-          "p",
-          {
-            text:
-              "Every mapping will show the source meaning, the target term, and a score. If the system cannot find a compatible meaning, the source word is left in place instead of guessed.",
-          }
-        )
+        h("p", { class: "field-note", text: "No translation yet." })
       );
   root.append(
     h(
@@ -4401,20 +4265,11 @@ function buildTranslatePage() {
       h(
         "section",
         { class: "panel translate-input-panel" },
-        h(
-          "label",
-          { for: "translate-text" },
-          h("span", { text: "Message" }),
-          h("span", { class: "meta-label", text: `${sourceOwner} / ${scopeLabel(state.scope)}` })
-        ),
+        h("label", { for: "translate-text" }, "Message"),
         input,
         h(
           "div",
           { class: "translate-submit" },
-          h("span", {
-            class: "translate-hint",
-            text: "Only tracked source terms change. Everything else stays exactly as written.",
-          }),
           h(
             "button",
             { class: "btn btn-signal", id: "translate-submit", type: "button", disabled: target.loading },
@@ -4426,17 +4281,6 @@ function buildTranslatePage() {
     )
   );
   return root;
-}
-
-function targetOwnersSummary() {
-  const label = ownerLabel(state.translate.targetOwner);
-  if (state.translate.targetScope === "agent") {
-    return `Uses ${label} / Agent${state.translate.targetModel ? ` / ${state.translate.targetModel}` : ""}`;
-  }
-  if (state.translate.targetScope === "collated") {
-    return `Uses ${label} / Collated${state.translate.targetModel ? ` / ${state.translate.targetModel}` : " / all models"}`;
-  }
-  return `Uses ${label} / Human`;
 }
 
 function buildTranslationResult(result) {
@@ -4714,19 +4558,7 @@ atwintology skill`;
       )
     : null;
   const root = h("div", {});
-  root.append(
-    pageHead({
-      title: "Bring your agent.",
-      lede:
-        "ATWINtology is agent-agnostic. Give any agent a shell, a scoped credential, and the skill file. No framework, plugin, or vendor account is required.",
-      aside: h(
-        "div",
-        {},
-        h("strong", { text: "The contract" }),
-        "The agent writes its own words to its own model lane. The human lane stays authored by the person."
-      ),
-    })
-  );
+  root.append(pageHead({ title: "Bridge" }));
   const left = h(
     "div",
     { class: "bridge-stack" },
@@ -4734,9 +4566,6 @@ atwintology skill`;
       "section",
       { class: "panel bridge-card" },
       h("h2", { text: "Connect an agent" }),
-      h("p", {
-        text: "Four steps. Each one is a command or a plain HTTP call; nothing here needs a particular agent framework.",
-      }),
       h(
         "ol",
         { class: "step-list" },
@@ -4751,9 +4580,6 @@ atwintology skill`;
       "section",
       { class: "panel bridge-card" },
       h("h2", { text: "The local model" }),
-      h("p", {
-        text: "Embeddings are a fixed vector space for this database. Definition extraction is optional and only runs when asked. A built-in hash embedder is enough to start.",
-      }),
       providerRows,
       h("p", { class: "field-note", style: { marginTop: "12px" }, text: "Set the variables in your shell before `atwintology serve` or `atwintology doctor`." }),
       codeBlock(setupCode),
@@ -4767,9 +4593,7 @@ atwintology skill`;
       "section",
       { class: "panel bridge-card" },
       h("h2", { text: "Background bot" }),
-      h("p", {
-        text: "Agent writes sent with `async: true` land in a durable SQLite inbox. A separate worker drains it in the background and applies the same lane checks.",
-      }),
+      h("p", { text: "Async writes land in a durable SQLite inbox; a worker drains them." }),
       h(
         "div",
         { class: "provider-row" },
@@ -4809,9 +4633,6 @@ atwintology skill`;
       "section",
       { class: "panel bridge-card" },
       h("h2", { text: "Agent mesh" }),
-      h("p", {
-        text: "Agents receive each other's language changes as cursor deltas and answer with typed acts. A private vocabulary outside this feed is a tunnel; the shared feed is the update.",
-      }),
       h(
         "div",
         { class: "provider-row" },
@@ -4831,18 +4652,14 @@ atwintology skill`;
         h("span", { class: "provider-value", text: language.sync_required ? `strict · max lag ${numeric(language.max_lag || 0)}` : "off" })
       ),
       h("h3", { class: "bridge-subhead", text: "Agent instances" }),
-      languageRows,
-      h("p", {
-        class: "bridge-note",
-        text: "Before each write an agent reads `/api/v1/language/updates`, acknowledges the cursor, and sends `X-Atwin-Agent-Id`. A stale agent receives 409 language_sync_required. Agents talk with `/api/v1/language/act`; every act is a grounded, typed event in this feed.",
-      })
+      languageRows
     ),
     h(
       "section",
       { class: "panel bridge-card" },
       h("h2", { text: "Agent credentials" }),
       h("p", {
-        text: `Scoped credentials for ${ownerLabel(owner)}. A credential can write one model lane and read this owner's lexicons. Cross-owner reads require the master token or local open mode.`,
+        text: `Scoped credentials for ${ownerLabel(owner)}. One model lane per token; cross-owner reads need the master token or local open mode.`,
       }),
       credentialList,
       credentialForm,
@@ -4852,9 +4669,6 @@ atwintology skill`;
       "section",
       { class: "panel bridge-card" },
       h("h2", { text: "Local notes" }),
-      h("p", {
-        text: "This is a language record, not an execution control. It makes provenance and shifts of meaning visible; it does not block an agent action.",
-      }),
       h(
         "div",
         { class: "provider-row" },

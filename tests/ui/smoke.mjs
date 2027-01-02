@@ -36,6 +36,25 @@ async function assertAccessible(page, label) {
   );
 }
 
+const marketingCopy = [
+  "The same word. Three meanings.",
+  "Every word you and your agents use",
+  "Every word, with its history.",
+  "The shape of your vocabulary.",
+  "Say it in their words.",
+  "Bring your agent.",
+  "This ledger is still quiet.",
+  "Start a private lexicon.",
+];
+
+async function assertQuietDashboard(page, label) {
+  const copy = await page.locator("#view").textContent();
+  for (const phrase of marketingCopy) {
+    assert.ok(!copy.includes(phrase), `${label} still shows marketing copy: ${phrase}`);
+  }
+  assert.equal(await page.locator("#view .lede").count(), 0, `${label} still has a page lede`);
+}
+
 const base = process.env.BASE_URL;
 if (!base) throw new Error("BASE_URL is required");
 
@@ -79,7 +98,8 @@ async function main() {
     });
 
     await page.goto(base, { waitUntil: "domcontentloaded" });
-    await page.getByRole("heading", { name: /The same word\. Three meanings\./ }).waitFor();
+    await page.getByRole("heading", { name: /Overview/ }).waitFor();
+    await assertQuietDashboard(page, "Overview");
     assert.ok(await page.locator(".ledger-strip").isVisible());
     assert.ok(await page.locator("#overview-map-canvas").isVisible());
     await assertAccessible(page, "Overview");
@@ -92,6 +112,7 @@ async function main() {
 
     await page.getByRole("link", { name: "Lexicon", exact: true }).click();
     await page.locator(".term-table tbody tr").first().waitFor();
+    await assertQuietDashboard(page, "Lexicon");
     assert.ok((await page.locator(".term-table tbody tr").count()) > 0);
     const termSearch = page.locator("#lexicon-search");
     await termSearch.fill("thorough verifiable");
@@ -150,6 +171,7 @@ async function main() {
 
     await page.getByRole("link", { name: "Map", exact: true }).click();
     await page.locator("#map-canvas").waitFor();
+    await assertQuietDashboard(page, "Map");
     const canvasBytes = await page.evaluate(() => document.querySelector("#map-canvas").toDataURL().length);
     assert.ok(canvasBytes > 5000, "map canvas is blank");
     await page.locator(".map-index summary").click();
@@ -226,6 +248,7 @@ async function main() {
 
     await page.getByRole("link", { name: "Semantics", exact: true }).click();
     await page.locator(".ontology-page").waitFor();
+    await assertQuietDashboard(page, "Semantics");
     const semanticsText = await page.locator(".ontology-page").textContent();
     assert.ok(semanticsText.includes("Classes and mappings"));
     assert.ok(semanticsText.includes("SHACL rules"));
@@ -240,6 +263,7 @@ async function main() {
 
     await page.getByRole("link", { name: "Translate", exact: true }).click();
     await page.locator("#translate-text").waitFor();
+    await assertQuietDashboard(page, "Translate");
     assert.equal(await page.locator("#translate-owner").inputValue(), "demo-peer");
     await page.locator("#translate-text").fill("Use gabagoo to clear the backlog.");
     await page.locator("#translate-submit").click();
@@ -251,6 +275,7 @@ async function main() {
 
     await page.getByRole("link", { name: "Bridge", exact: true }).click();
     await page.locator("#credential-form").waitFor();
+    await assertQuietDashboard(page, "Bridge");
     assert.ok(await page.getByRole("heading", { name: "Background bot" }).isVisible());
     assert.ok(await page.getByText(/durable SQLite inbox/).isVisible());
     assert.ok(await page.getByRole("heading", { name: "Agent mesh" }).isVisible());
@@ -281,7 +306,7 @@ async function main() {
     });
     mobilePage.on("pageerror", (error) => failures.push(`mobile pageerror: ${error.message}`));
     await mobilePage.goto(base, { waitUntil: "domcontentloaded" });
-    await mobilePage.getByRole("heading", { name: /The same word\. Three meanings\./ }).waitFor();
+    await mobilePage.getByRole("heading", { name: /Overview/ }).waitFor();
     assert.ok(await mobilePage.locator(".rail").isVisible());
     assert.ok(await mobilePage.locator(".mobile-brand").isVisible());
     assert.equal(await mobilePage.locator(".rail-link").count(), 6);
@@ -325,7 +350,7 @@ async function main() {
       });
       layoutPage.on("pageerror", (error) => failures.push(`${name} pageerror: ${error.message}`));
       await layoutPage.goto(base, { waitUntil: "domcontentloaded" });
-      await layoutPage.getByRole("heading", { name: /The same word\. Three meanings\./ }).waitFor();
+      await layoutPage.getByRole("heading", { name: /Overview/ }).waitFor();
       assert.equal(await layoutPage.locator(".rail-link").count(), 6);
       const layoutOverflow = await layoutPage.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth + 1
