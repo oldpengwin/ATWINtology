@@ -1214,7 +1214,7 @@
       "id": "security-security-model-threat-model-mcp-trust-boundary",
       "title": "Security model / Threat model / MCP trust boundary",
       "source": "Security",
-      "text": "The stdio MCP server is an agent attachment, not an enforcement boundary. It is\nread-only by default; --write --scope agent --model <model> explicitly exposes\nthe bound agent lane's write tools. The MCP process runs as the local account; a\nmalicious agent host can invoke any exposed tool. Therefore the server must\nre-check principal/lane binding per call, require the same sync cursor for\nwrites, never accept an owner override, never fall back to the HTTP master token,\nand its owner binding is not an OS sandbox.\n\nWhat the server enforces:"
+      "text": "The stdio MCP server is an agent attachment, not an enforcement boundary. It is\nread-only by default when launched by hand; --write --scope agent --model\n<model> explicitly exposes the bound agent lane's write tools. The one-command\natwintology install attaches the agent's own lane in write mode by default and\ninstalls the always-loaded language rule; --read-only keeps that attachment\nread-only. The write tools remain scoped to the credential's owner, lane and\nmodel, and every write still needs the sync cursor and the human approval gate.\nThe MCP process runs as the local account; a malicious agent host can invoke any\nexposed tool. Therefore the server must\nre-check principal/lane binding per call, require the same sync cursor for\nwrites, never accept an owner override, never fall back to the HTTP master token,\nand its owner binding is not an OS sandbox.\n\nWhat the server enforces:"
     },
     {
       "id": "security-security-model-threat-model-mcp-trust-boundary-2",
@@ -1568,7 +1568,7 @@
       "id": "agent-integration-agent-integration-1-install-the-skill-2",
       "title": "Agent integration / 1. Install the skill",
       "source": "Agent integration",
-      "text": "- which lane it may write;\n- how to read and write through the MCP server (read-only by default; --write for the bound agent lane);\n- how to capture a turn with the exact words and event time;\n- how to look up a term, a timestamp token, and evidence;\n- when to refine a definition (--mode update) versus add a separate sense;\n- how to translate through another vocabulary;\n- what it must not claim or silently merge."
+      "text": "- which lane it may write;\n- how to read and write through the MCP server (the one-command attaches the agent's own lane in write mode by default; --read-only keeps the manual read-only default);\n- how to capture a turn with the exact words and event time;\n- how to look up a term, a timestamp token, and evidence;\n- when to refine a definition (--mode update) versus add a separate sense;\n- how to translate through another vocabulary;\n- what it must not claim or silently merge."
     },
     {
       "id": "agent-integration-agent-integration-2-give-the-agent-a-scoped-credential",

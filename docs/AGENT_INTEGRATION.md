@@ -43,7 +43,7 @@ mentions it.
 The skill tells the agent:
 
 - which lane it may write;
-- how to read and write through the MCP server (read-only by default; `--write` for the bound agent lane);
+- how to read and write through the MCP server (the one-command attaches the agent's own lane in write mode by default; `--read-only` keeps the manual read-only default);
 - how to capture a turn with the exact words and event time;
 - how to look up a term, a timestamp token, and evidence;
 - when to refine a definition (`--mode update`) versus add a separate sense;

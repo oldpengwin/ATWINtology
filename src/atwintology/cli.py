@@ -1596,9 +1596,9 @@ def _cmd_install(args: argparse.Namespace) -> int:
             for target in changing:
                 installer.atomic_write_text(target.spec.path, target.new_text)
                 written.append((target.spec.path, target.old_text))
-            for target in rule_changing:
-                installer.atomic_write_text(target.path, target.new_text, mode=0o644)
-                written.append((target.path, target.old_text))
+            for rule in rule_changing:
+                installer.atomic_write_text(rule.path, rule.new_text, mode=0o644)
+                written.append((rule.path, rule.old_text))
             if skill_changed:
                 installer.atomic_write_text(skill_path, skill_text, mode=0o644)
                 written.append((skill_path, skill_old))

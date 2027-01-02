@@ -88,9 +88,14 @@ stop a process from running a command needs an execution boundary elsewhere.
 ### MCP trust boundary
 
 The stdio MCP server is an agent attachment, not an enforcement boundary. It is
-read-only by default; `--write --scope agent --model <model>` explicitly exposes
-the bound agent lane's write tools. The MCP process runs as the local account; a
-malicious agent host can invoke any exposed tool. Therefore the server must
+read-only by default when launched by hand; `--write --scope agent --model
+<model>` explicitly exposes the bound agent lane's write tools. The one-command
+`atwintology install` attaches the agent's own lane in write mode by default and
+installs the always-loaded language rule; `--read-only` keeps that attachment
+read-only. The write tools remain scoped to the credential's owner, lane and
+model, and every write still needs the sync cursor and the human approval gate.
+The MCP process runs as the local account; a malicious agent host can invoke any
+exposed tool. Therefore the server must
 re-check principal/lane binding per call, require the same sync cursor for
 writes, never accept an owner override, never fall back to the HTTP master token,
 and its owner binding is not an OS sandbox.
