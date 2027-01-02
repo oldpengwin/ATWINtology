@@ -30,6 +30,7 @@ export const inject = ["systemPrompt", "tools"];
 
 const DEFAULTS = {
   owner: "frost",
+  humanName: "Frost",
   agentModel: "deepseek-flash",
   clientId: "dsh-web",
   agentToken: "",
@@ -64,6 +65,11 @@ export function resolveSettings(config = {}) {
     ...DEFAULTS,
     ...overrides,
     owner: textSetting(config?.owner, env.ATWINTOLOGY_OWNER, DEFAULTS.owner),
+    humanName: textSetting(
+      config?.humanName,
+      env.ATWINTOLOGY_HUMAN_NAME,
+      DEFAULTS.humanName,
+    ),
     agentModel: textSetting(
       config?.agentModel,
       env.ATWINTOLOGY_AGENT_MODEL,
@@ -269,6 +275,11 @@ async function syncContext(settings, client) {
 }
 
 async function recall(settings, client, prompt) {
+  // Prompt assembly must never wait on a cold Python child. The client starts
+  // eagerly at apply; a first turn that arrives before it is ready gets no
+  // pre-turn block, and later turns get it. Tool calls may still wait for the
+  // in-flight start because the model explicitly asked for that work.
+  if (!client.initialized) return "";
   let updates = { events: [] };
   try {
     updates = (await syncContext(settings, client)).updates;
@@ -537,6 +548,16 @@ function rememberCapture(state, key) {
   }
 }
 
+function ambiguousWrite(error) {
+  // A timeout or transport failure may have landed server-side. Retrying the
+  // same assistant message would duplicate the observation, so remember the
+  // key and surface the ambiguity instead.
+  const text = String(error?.message ?? error);
+  return /timed out|exited before replying|client is closed|write failed|stdin failed|failed to start|failed to spawn/i.test(
+    text,
+  );
+}
+
 function captureRequestKey(sessionId, message, role, observedAt) {
   const identity = message?.id ?? observedAt;
   const raw = `dsh:${sessionId}:${identity}:${role}`;
@@ -555,7 +576,7 @@ function humanCaptureArgs(settings, text, observedAt, sessionId, requestKey) {
     "--author",
     "human",
     "--name",
-    "Frost",
+    settings.humanName,
     "--role",
     "user",
     "--source",
@@ -580,7 +601,7 @@ function humanCaptureFileArgs(settings, observedAt, sessionId, requestKey) {
     "--author",
     "human",
     "--name",
-    "Frost",
+    settings.humanName,
     "--role",
     "user",
     "--source",
@@ -599,11 +620,11 @@ function humanCaptureFileArgs(settings, observedAt, sessionId, requestKey) {
   ];
 }
 
-function humanCaptureObservation(text, observedAt, sessionId, requestKey) {
+function humanCaptureObservation(settings, text, observedAt, sessionId, requestKey) {
   return JSON.stringify({
     text,
     author_kind: "human",
-    author_name: "Frost",
+    author_name: settings.humanName,
     role: "user",
     source: "chat",
     conversation_id: sessionId,
@@ -707,11 +728,15 @@ export async function captureTurn(
       ? humanCaptureFileArgs(settings, observedAt, sessionId, humanRequest)
       : humanCaptureArgs(settings, humanText, observedAt, sessionId, humanRequest);
     const stdin = large
-      ? humanCaptureObservation(humanText, observedAt, sessionId, humanRequest)
+      ? humanCaptureObservation(settings, humanText, observedAt, sessionId, humanRequest)
       : undefined;
     tasks.push(
       Promise.resolve()
         .then(() => runCli(settings, args, stdin))
+        // The async enqueue only writes an inbox row. With no HTTP service or
+        // viewer running, this adapter owns the drain; the worker is a local
+        // CLI child, not the web view.
+        .then(() => runCli(settings, ["worker", "--once"]))
         .then(() => rememberCapture(state, humanRequest))
         .catch((error) => log("human capture failed (fail-open)", error?.message ?? error)),
     );
@@ -735,7 +760,13 @@ export async function captureTurn(
           }),
         )
         .then(() => rememberCapture(state, agentRequest))
-        .catch((error) => log("assistant capture failed (fail-open)", error?.message ?? error)),
+        .catch((error) => {
+          if (ambiguousWrite(error)) rememberCapture(state, agentRequest);
+          log(
+            "assistant capture failed (fail-open; possibly written)",
+            error?.message ?? error,
+          );
+        }),
     );
   }
   await Promise.all(tasks);

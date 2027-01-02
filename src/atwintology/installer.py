@@ -759,18 +759,37 @@ def rule_path(client_key: str, root: Path) -> Path:
     raise ValidationError(f"Unknown client: {client_key}.")
 
 
-def merge_marked_rule(existing: str | None, rule: str) -> str:
-    """Insert or replace the marked rule without touching other instructions."""
+def merge_marked_rule(existing: str | None, rule: str, label: str = "") -> str:
+    """Insert or replace the marked rule without touching other instructions.
+
+    A file with unbalanced, reversed or duplicated ATWINtology markers is
+    refused rather than appended to: an always-loaded rule that silently keeps a
+    stale half has no safe merge.
+    """
 
     block = f"{RULE_BEGIN}\n{rule.strip()}\n{RULE_END}"
     if existing is None or not existing.strip():
         return block + "\n"
+    begins = existing.count(RULE_BEGIN)
+    ends = existing.count(RULE_END)
+    if begins == 0 and ends == 0:
+        separator = (
+            "" if existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
+        )
+        return existing + separator + block + "\n"
+    where = f" in {label}" if label else ""
+    if begins != 1 or ends != 1:
+        raise ValidationError(
+            f"the ATWINtology rule markers{where} are unbalanced or duplicated "
+            f"({begins} begin, {ends} end); remove the old block before reinstalling"
+        )
     begin = existing.find(RULE_BEGIN)
-    end = existing.find(RULE_END, begin + len(RULE_BEGIN)) if begin != -1 else -1
-    if begin != -1 and end != -1:
-        return existing[:begin] + block + existing[end + len(RULE_END) :]
-    separator = "" if existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
-    return existing + separator + block + "\n"
+    end = existing.find(RULE_END)
+    if end < begin:
+        raise ValidationError(
+            f"the ATWINtology rule markers{where} are reversed; remove the old block before reinstalling"
+        )
+    return existing[:begin] + block + existing[end + len(RULE_END) :]
 
 
 def cursor_rule(rule: str) -> str:

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from atwintology import installer
+from atwintology.errors import ValidationError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -286,7 +287,44 @@ def test_install_is_idempotent_and_read_only_is_explicit(context: InstallContext
         assert entry["args"][entry["args"].index("--scope") + 1] == "collated"
     assert "--write" not in codex
     assert "--write" not in opencode
+    assert all(rule["changed"] for rule in read_only_payload["rules"])
+    read_only_rule = (context.project / "CLAUDE.md").read_text(encoding="utf-8")
+    assert "ATWINtology (read-only)" in read_only_rule
+    assert "Do not call `atwin_define`" in read_only_rule
+    assert "the call would fail" in read_only_rule
     assert len(_credentials(context)) == 1
+
+
+def test_rule_merge_refuses_malformed_markers() -> None:
+    begin = installer.RULE_BEGIN
+    end = installer.RULE_END
+    for existing in (
+        f"# Project\n\n{begin}\nold\n",
+        f"# Project\n\n{end}\n{begin}\n",
+        f"# Project\n\n{begin}\nold\n{end}\n{begin}\nnew\n{end}\n",
+    ):
+        with pytest.raises(ValidationError):
+            installer.merge_marked_rule(existing, "new rule", "CLAUDE.md")
+
+
+def test_rule_goes_to_project_root_not_the_skill_target(context: InstallContext) -> None:
+    skills = context.project / "skills"
+    skills.mkdir()
+    result = context.install(
+        "--owner",
+        "alice",
+        "--model",
+        "test-model",
+        "--client",
+        "claude",
+        "--skill-target",
+        str(skills),
+        "--json",
+    )
+    assert result.returncode == 0, result.stderr
+    assert (context.project / "CLAUDE.md").exists()
+    assert not (skills / "CLAUDE.md").exists()
+    assert (skills / "atwintology" / "SKILL.md").exists()
 
 
 def test_install_dry_run_does_nothing(context: InstallContext) -> None:

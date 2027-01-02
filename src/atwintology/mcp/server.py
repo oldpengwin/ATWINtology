@@ -372,6 +372,7 @@ class AtwinMcpTools:
         observed_at: str | None = None,
         definitions: list[dict[str, Any]] | None = None,
         extract: bool = False,
+        provisional_terms: bool | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         principal = self._gate()
@@ -390,6 +391,7 @@ class AtwinMcpTools:
             observed_at=observed_at,
             definitions=definitions,
             extract=extract,
+            provisional_terms=provisional_terms,
             metadata=metadata,
             principal=principal,
         )
@@ -879,6 +881,7 @@ def build_server(session: McpSession) -> MCPServer:
             observed_at: str | None = None,
             definitions: list[dict[str, Any]] | None = None,
             extract: bool = False,
+            provisional_terms: bool | None = None,
             metadata: dict[str, Any] | None = None,
         ) -> dict[str, Any]:
             return _call(
@@ -891,6 +894,7 @@ def build_server(session: McpSession) -> MCPServer:
                 observed_at=observed_at,
                 definitions=definitions,
                 extract=extract,
+                provisional_terms=provisional_terms,
                 metadata=metadata,
             )
 

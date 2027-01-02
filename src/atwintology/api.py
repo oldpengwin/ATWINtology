@@ -1274,10 +1274,17 @@ def _prepare_ingest(body: dict[str, Any], principal: Principal | None) -> dict[s
         "observed_at": body.get("observed_at"),
         "definitions": body.get("definitions"),
         "extract": bool(body.get("extract", False)),
-        "provisional_terms": body.get("provisional_terms"),
+        "provisional_terms": _validate_provisional_terms(body),
         "metadata": body.get("metadata"),
         "principal": principal,
     }
+
+
+def _validate_provisional_terms(body: dict[str, Any]) -> bool | None:
+    value = body.get("provisional_terms")
+    if value is not None and not isinstance(value, bool):
+        raise ValidationError("body field 'provisional_terms' must be a boolean or null")
+    return value
 
 
 def _prepare_define(body: dict[str, Any], principal: Principal | None) -> dict[str, Any]:

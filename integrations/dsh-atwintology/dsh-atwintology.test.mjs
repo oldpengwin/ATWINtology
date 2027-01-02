@@ -388,8 +388,10 @@ test("post-turn capture uses the CLI for the human lane and MCP for the agent la
 
   await captureTurn(settings, fakeClient, state, "sess-1", session, timestamp, runCli);
 
-  assert.equal(cliCalls.length, 1);
-  const args = cliCalls[0].args;
+  assert.equal(cliCalls.length, 2);
+  const [ingestCall, workerCall] = cliCalls;
+  assert.deepEqual(workerCall.args, ["worker", "--once"]);
+  const args = ingestCall.args;
   assert.equal(args[0], "ingest");
   assert.equal(valueAfter(args, "--owner"), "alice");
   assert.equal(valueAfter(args, "--text"), humanText);
@@ -424,7 +426,7 @@ test("post-turn capture uses the CLI for the human lane and MCP for the agent la
 
   // A repeated turn/end in the same process does not duplicate either side.
   await captureTurn(settings, fakeClient, state, "sess-1", session, timestamp, runCli);
-  assert.equal(cliCalls.length, 1);
+  assert.equal(cliCalls.length, 2);
   assert.equal(mcpCalls.length, 1);
 });
 
@@ -477,8 +479,9 @@ test("long human text uses the CLI stdin file path and keeps the exact text", as
     runCli,
   );
 
-  assert.equal(cliCalls.length, 1);
-  const [call] = cliCalls;
+  assert.equal(cliCalls.length, 2);
+  const [call, workerCall] = cliCalls;
+  assert.deepEqual(workerCall.args, ["worker", "--once"]);
   assert.ok(call.args.includes("--file"));
   assert.equal(valueAfter(call.args, "--file"), "-");
   assert.equal(call.args.includes("--text"), false);
@@ -693,6 +696,157 @@ test(
       await assert.rejects(() => client.callTool("atwin_lookup", { term: "x" }), /closed/);
     } finally {
       if (client) await client.close();
+      await removeDir(home);
+    }
+  },
+);
+
+test(
+  "human turn capture drains through the local CLI worker without the HTTP service",
+  { timeout: 120_000 },
+  async (t) => {
+    const spec = realServerSpec();
+    const home = tempDir("atwintology-dsh-human");
+    const cliCommand = join(
+      dirname(spec.cli.command),
+      process.platform === "win32" ? "atwintology.exe" : "atwintology",
+    );
+    if (!existsSync(cliCommand)) {
+      t.skip(`real atwintology CLI is not beside ${spec.cli.command}`);
+      return;
+    }
+    const baseEnv = {
+      ...process.env,
+      ...spec.env,
+      ATWINTOLOGY_HOME: home,
+      ATWINTOLOGY_TOKEN: "",
+      ATWINTOLOGY_MCP_TOKEN: "",
+    };
+    const cliProbe = probe(cliCommand, [], baseEnv);
+    if (!cliProbe.ok) {
+      t.skip(`real atwintology CLI is not launchable: ${cliProbe.detail}`);
+      return;
+    }
+    const mcpProbe = probe(spec.mcp.command, spec.mcp.args, baseEnv);
+    if (!mcpProbe.ok) {
+      t.skip(`real atwintology-mcp is not launchable: ${mcpProbe.detail}`);
+      return;
+    }
+
+    const owner = "frost";
+    const model = "deepseek-flash";
+    const clientId = "dsh-human-test";
+    const previous = {
+      home: process.env.ATWINTOLOGY_HOME,
+      token: process.env.ATWINTOLOGY_TOKEN,
+      mcpToken: process.env.ATWINTOLOGY_MCP_TOKEN,
+      pythonPath: process.env.PYTHONPATH,
+    };
+    let client;
+    try {
+      const tokenRun = spawnSync(
+        cliCommand,
+        [
+          "token",
+          "create",
+          "--owner",
+          owner,
+          "--kind",
+          "agent",
+          "--model",
+          model,
+          "--label",
+          "dsh-human-test",
+          "--json",
+        ],
+        { env: baseEnv, encoding: "utf8", timeout: 120_000, windowsHide: true },
+      );
+      assert.equal(tokenRun.status, 0, tokenRun.stderr || tokenRun.stdout);
+      const token = JSON.parse(tokenRun.stdout).token;
+      client = new McpStdioClient({
+        command: spec.mcp.command,
+        args: [
+          ...spec.mcp.args,
+          "--owner",
+          owner,
+          "--scope",
+          "agent",
+          "--model",
+          model,
+          "--write",
+          "--client-id",
+          clientId,
+        ],
+        env: { ...baseEnv, ATWINTOLOGY_MCP_TOKEN: token },
+        timeoutMs: 20_000,
+      });
+      await client.start();
+
+      // runCliCommand reads process.env, so the human-capture CLI must see the
+      // same temporary store as the MCP child.
+      process.env.ATWINTOLOGY_HOME = home;
+      process.env.ATWINTOLOGY_TOKEN = "";
+      process.env.ATWINTOLOGY_MCP_TOKEN = "";
+      if (spec.env.PYTHONPATH) process.env.PYTHONPATH = spec.env.PYTHONPATH;
+
+      const settings = resolveSettings({
+        owner,
+        agentModel: model,
+        clientId,
+        agentToken: token,
+        cliCommand,
+        timeoutMs: 20_000,
+        capture: true,
+      });
+      const sessionId = "sess-human";
+      const humanText = "the exact human words for the worker";
+      const session = {
+        id: sessionId,
+        deriveMessages: () => [
+          {
+            role: "user",
+            source: { kind: "user" },
+            id: "u-human",
+            content: [{ type: "text", text: humanText }],
+          },
+          {
+            role: "assistant",
+            id: "a-human",
+            content: [{ type: "text", text: "assistant ack" }],
+          },
+        ],
+      };
+
+      await captureTurn(
+        settings,
+        client,
+        createCaptureState(),
+        sessionId,
+        session,
+        Date.UTC(2027, 0, 1, 12, 0, 0),
+      );
+
+      const searched = spawnSync(
+        cliCommand,
+        ["search", "human", "--owner", owner, "--scope", "human", "--json"],
+        { env: baseEnv, encoding: "utf8", timeout: 120_000, windowsHide: true },
+      );
+      assert.equal(searched.status, 0, searched.stderr || searched.stdout);
+      const found = JSON.parse(searched.stdout);
+      assert.ok(
+        found.items.some((item) => item.norm === "human"),
+        `human observation was not drained into the store: ${searched.stdout}`,
+      );
+    } finally {
+      if (client) await client.close();
+      if (previous.home === undefined) delete process.env.ATWINTOLOGY_HOME;
+      else process.env.ATWINTOLOGY_HOME = previous.home;
+      if (previous.token === undefined) delete process.env.ATWINTOLOGY_TOKEN;
+      else process.env.ATWINTOLOGY_TOKEN = previous.token;
+      if (previous.mcpToken === undefined) delete process.env.ATWINTOLOGY_MCP_TOKEN;
+      else process.env.ATWINTOLOGY_MCP_TOKEN = previous.mcpToken;
+      if (previous.pythonPath === undefined) delete process.env.PYTHONPATH;
+      else process.env.PYTHONPATH = previous.pythonPath;
       await removeDir(home);
     }
   },

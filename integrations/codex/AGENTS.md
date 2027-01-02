@@ -1,4 +1,4 @@
-﻿# ATWINtology
+# ATWINtology
 
 ATWINtology is the shared, owner-scoped meaning layer for this project and its
 agents. It is not only a dictionary: it is how the person and the agents keep

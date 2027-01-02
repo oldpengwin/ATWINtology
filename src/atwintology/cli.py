@@ -1276,8 +1276,9 @@ def _skill_text() -> str:
     return (Path(__file__).resolve().parent / "agent_skill.md").read_text(encoding="utf-8")
 
 
-def _rule_text() -> str:
-    return (Path(__file__).resolve().parent / "agent_rules.md").read_text(encoding="utf-8")
+def _rule_text(read_only: bool = False) -> str:
+    name = "agent_rules_readonly.md" if read_only else "agent_rules.md"
+    return (Path(__file__).resolve().parent / name).read_text(encoding="utf-8")
 
 
 def _rule_targets(
@@ -1294,7 +1295,7 @@ def _rule_targets(
         if spec.key == "cursor":
             new_text = installer.cursor_rule(rule_text)
         else:
-            new_text = installer.merge_marked_rule(old_text, rule_text)
+            new_text = installer.merge_marked_rule(old_text, rule_text, str(path))
         targets.append(
             _RuleTarget(
                 key=spec.key,
@@ -1447,8 +1448,8 @@ def _cmd_install(args: argparse.Namespace) -> int:
         targets.append(_InstallTarget(spec, old_text))
     rule_targets = _rule_targets(
         selected,
-        Path(args.skill_target).expanduser().resolve(),
-        _rule_text(),
+        Path(args.project_root).expanduser().resolve(),
+        _rule_text(not args.write),
     )
 
     # Preflight every existing config before creating a token or writing
@@ -1582,7 +1583,12 @@ def _cmd_install(args: argparse.Namespace) -> int:
             + [
                 (f"rule-{target.key}-{target.path.name}", target.path)
                 for target in rule_changing
-            ],
+            ]
+            + (
+                [(f"skill-{skill_path.name}", skill_path)]
+                if skill_changed and skill_path.exists()
+                else []
+            ),
             config.home,
         )
         skill_old: str | None = None
@@ -1602,15 +1608,21 @@ def _cmd_install(args: argparse.Namespace) -> int:
             if skill_changed:
                 installer.atomic_write_text(skill_path, skill_text, mode=0o644)
                 written.append((skill_path, skill_old))
-        except Exception:
+        except Exception as error:
+            restore_errors: list[str] = []
             for path, old_text in reversed(written):
                 try:
                     if old_text is None:
                         path.unlink()
                     else:
                         installer.atomic_write_text(path, old_text)
-                except OSError:
-                    pass
+                except OSError as restore_error:
+                    restore_errors.append(f"{path}: {restore_error}")
+            if restore_errors:
+                raise ValidationError(
+                    f"install failed ({error}); rollback also failed: "
+                    + "; ".join(restore_errors)
+                ) from error
             raise
 
     would_create = args.dry_run and not token_reused
@@ -1655,6 +1667,16 @@ def _cmd_install(args: argparse.Namespace) -> int:
             else "unchanged"
         )
         print(f"  {target.spec.label}: {target.spec.path} ({status})")
+    print("rules:")
+    for rule in rule_targets:
+        status = (
+            "would update"
+            if args.dry_run and rule.changed
+            else "updated"
+            if rule.changed
+            else "unchanged"
+        )
+        print(f"  {rule.key}: {rule.path} ({status})")
     if backup:
         print(f"backup: {backup}")
     if not args.dry_run:
@@ -1964,16 +1986,19 @@ def build_parser() -> argparse.ArgumentParser:
     install = sub.add_parser(
         "install",
         aliases=["setup"],
-        help="install the skill, create an agent token and patch detected MCP clients",
+        help="install the skill and language rule, create an agent token and patch detected MCP clients",
         description=(
-            "One-command client setup. Installs atwintology/SKILL.md, creates or "
-            "reuses a scoped agent token, detects Claude Code, Cursor, Codex and "
-            "OpenCode, and patches their private MCP configs. Read-only by default."
+            "One-command client setup. Installs atwintology/SKILL.md and the "
+            "always-loaded language rule, creates or reuses a scoped agent token, "
+            "detects Claude Code, Cursor, Codex and OpenCode, and patches their "
+            "private MCP configs. It wires the agent's own lane for read, define "
+            "and act by default; --read-only installs the read-only rule and a "
+            "read-only attachment."
         ),
         epilog=(
             "Examples:\n"
             "  atwintology install --owner alice --model claude-sonnet\n"
-            "  atwintology install --owner alice --model claude-sonnet --write\n"
+            "  atwintology install --owner alice --model claude-sonnet --read-only\n"
             "  atwintology install --owner alice --model claude-sonnet --client claude,cursor\n"
             "  atwintology install --owner alice --model claude-sonnet --dry-run"
         ),
@@ -2011,6 +2036,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--skill-target",
         default=".",
         help="directory that receives atwintology/SKILL.md (default: current directory)",
+    )
+    install.add_argument(
+        "--project-root",
+        default=".",
+        help=(
+            "directory whose CLAUDE.md, AGENTS.md and .cursor/rules receive the "
+            "language rule (default: current directory)"
+        ),
     )
     install.add_argument("--json", action="store_true")
     install.set_defaults(func=_cmd_install)

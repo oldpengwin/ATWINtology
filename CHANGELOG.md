@@ -14,11 +14,13 @@ the versioning policy in [docs/RELEASE.md](docs/RELEASE.md).
   by default; `--read-only` keeps the attachment read-only. `--client`,
   `--dry-run` and `--rotate-token` are supported; the token is not printed.
 
-- **Always-loaded language rule.** The installer writes the same agent contract
-  into `CLAUDE.md`, `AGENTS.md` and `.cursor/rules/atwintology.mdc`, including
-  the agent-to-agent language acts. The rule is merged into existing project
-  instructions without replacing them, so the agent uses the shared lexicon in
-  ordinary work rather than only when a task mentions it.
+- **Always-loaded language rule.** The installer writes the agent contract into
+  `CLAUDE.md`, `AGENTS.md` and `.cursor/rules/atwintology.mdc`, including the
+  agent-to-agent language acts. The shared `CLAUDE.md`/`AGENTS.md` files are
+  merged without replacing existing instructions; the dedicated Cursor rule is
+  written in place. `--read-only` installs a read-only rule that names no write
+  tools. The agent therefore uses the shared lexicon in ordinary work rather
+  than only when a task mentions it.
 
 - **Agents share meaning without the website.** The DSH adapter now uses the
   local stdio MCP server for the agent path and the CLI for the human lane, so

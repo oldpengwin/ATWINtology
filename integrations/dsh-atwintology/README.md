@@ -16,7 +16,9 @@ optional viewer is a separate convenience, not a dependency.
   does not expose an approval tool.
 - **At the end of a completed turn** (`session/event`) it captures the exact
   human and assistant text. The human message goes through the local CLI
-  (`atwintology ingest --author human --async --request-key ...`); the assistant
+  (`atwintology ingest --author human --async --request-key ...`) and the adapter
+  immediately drains that inbox with `atwintology worker --once`, so no
+  `atwintology serve` and no web view is needed for the human lane. The assistant
   message goes through the agent-lane MCP tool `atwin_ingest`. An agent-scoped
   MCP server cannot write the human lane, which is why the CLI is the human path.
 - It is **fail-open**: a missing, slow or misconfigured MCP server never blocks
@@ -81,7 +83,8 @@ not use the master token. The human lane needs no credential.
 `atwintology-mcp` is the agent path and `atwintology` is the human-capture path.
 Both must be on the PATH of the process that runs the Harness, or set
 `mcpCommand` / `cliCommand` to absolute paths. The CLI requirement is real: the
-human lane is recorded by the local CLI, not by the agent-scoped MCP server.
+human lane is recorded by the local CLI (`ingest` and `worker --once`), not by
+the agent-scoped MCP server.
 
 ### 3. Install the plugin in a DSH profile
 
@@ -133,6 +136,7 @@ instead of an HTTP API.
 | Field | Default | Environment fallback | Meaning |
 | --- | --- | --- | --- |
 | `owner` | `frost` | `ATWINTOLOGY_OWNER` | Bound owner. |
+| `humanName` | `Frost` | `ATWINTOLOGY_HUMAN_NAME` | Author name recorded for the person's lane. |
 | `agentModel` | `deepseek-flash` | `ATWINTOLOGY_AGENT_MODEL` | Agent lane and MCP `--model`. |
 | `clientId` | `dsh-web` | `ATWINTOLOGY_CLIENT_ID` | Stable sync-cursor client id. |
 | `agentToken` | empty | `ATWINTOLOGY_MCP_TOKEN`, then `ATWINTOLOGY_AGENT_TOKEN` | Agent credential, passed in the MCP child's environment. |
@@ -153,7 +157,8 @@ instead of an HTTP API.
   observed time) is the idempotency key.
 - The plugin excludes its own agent's language events from recall.
 - The human lane uses the CLI's idempotent async queue (`--async
-  --request-key`); a retried turn does not duplicate it.
+  --request-key`) and the adapter runs `worker --once` to drain it; a retried
+  turn does not duplicate it, and nothing needs `serve`.
 
 ## Limits
 

@@ -1220,22 +1220,28 @@
       "id": "security-security-model-threat-model-mcp-trust-boundary",
       "title": "Security model / Threat model / MCP trust boundary",
       "source": "Security",
-      "text": "The stdio MCP server is an agent attachment, not an enforcement boundary. It is\nread-only by default when launched by hand; --write --scope agent --model\n<model> explicitly exposes the bound agent lane's write tools. The one-command\natwintology install attaches the agent's own lane in write mode by default and\ninstalls the always-loaded language rule; --read-only keeps that attachment\nread-only. The write tools remain scoped to the credential's owner, lane and\nmodel, and every write still needs the sync cursor and the human approval gate.\nThe MCP process runs as the local account; a malicious agent host can invoke any\nexposed tool. Therefore the server must\nre-check principal/lane binding per call, require the same sync cursor for\nwrites, never accept an owner override, never fall back to the HTTP master token,\nand its owner binding is not an OS sandbox.\n\nWhat the server enforces:"
+      "text": "The stdio MCP server is an agent attachment, not an enforcement boundary. It is\nread-only by default when launched by hand; --write --scope agent --model\n<model> explicitly exposes the bound agent lane's write tools. The one-command\natwintology install attaches the agent's own lane in write mode by default and\ninstalls the always-loaded language rule; --read-only keeps that attachment\nread-only. The write tools remain scoped to the credential's owner, lane and\nmodel, and every MCP write still needs the current sync cursor. Approval and\nwithdrawal remain human-only, but in the default current mode an agent's\ndefinition is effective immediately; it does not wait for an approval. The MCP\nprocess runs as the local account; a malicious agent host can invoke any exposed\ntool. Therefore the server must\nre-check principal/lane binding per call, require the same sync cursor for\nwrites, never accept an owner override, never fall back to the HTTP master token,\nand its owner binding is not an OS"
     },
     {
       "id": "security-security-model-threat-model-mcp-trust-boundary-2",
       "title": "Security model / Threat model / MCP trust boundary",
       "source": "Security",
-      "text": "- **Per-call principal and lane binding.** ATWINTOLOGY_MCP_TOKEN is\n  authenticated on every tool call; the credential's owner, kind, and model are\n  the principal. Revocation takes effect on the next call. scope and model\n  are validated by the shared view resolver and cannot leave the bound owner or\n  the credential's lane. No tool has an owner parameter, so a model cannot\n  override the startup owner.\n- **Writes are opt-in.** Without --write, the read-only server has no ingest,\n  define, record, act, handoff, classify, resolve or approve/withdraw tools. With\n  --write, the write tools call the same require_agent_sync gate and lane\n  checks as HTTP; the process must be started with --scope agent and a model\n  the credential may write. Approval and withdrawal are never MCP tools.\n  atwin_resolve is available only in --write and, for an agent credential,\n  only in current mode for same/dismiss at or above the configured\n  similarity threshold; different and steward mode stay human."
+      "text": "What the server enforces:"
     },
     {
       "id": "security-security-model-threat-model-mcp-trust-boundary-3",
       "title": "Security model / Threat model / MCP trust boundary",
       "source": "Security",
-      "text": "Consequences:"
+      "text": "- **Per-call principal and lane binding.** ATWINTOLOGY_MCP_TOKEN is\n  authenticated on every tool call; the credential's owner, kind, and model are\n  the principal. Revocation takes effect on the next call. scope and model\n  are validated by the shared view resolver and cannot leave the bound owner or\n  the credential's lane. No tool has an owner parameter, so a model cannot\n  override the startup owner.\n- **Writes are opt-in.** Without --write, the read-only server has no ingest,\n  define, record, act, handoff, classify, resolve or approve/withdraw tools. With\n  --write, the write tools call the same require_agent_sync gate and lane\n  checks as HTTP; the process must be started with --scope agent and a model\n  the credential may write. Approval and withdrawal are never MCP tools.\n  atwin_resolve is available only in --write and, for an agent credential,\n  only in current mode for same/dismiss at or above the configured\n  similarity threshold; different and steward mode stay human."
     },
     {
       "id": "security-security-model-threat-model-mcp-trust-boundary-4",
+      "title": "Security model / Threat model / MCP trust boundary",
+      "source": "Security",
+      "text": "Consequences:"
+    },
+    {
+      "id": "security-security-model-threat-model-mcp-trust-boundary-5",
       "title": "Security model / Threat model / MCP trust boundary",
       "source": "Security",
       "text": "- **Host compromise.** A malicious or compromised host controls which tools are\n  called and can read the process environment, so it can exercise the full\n  authority of the token it was given, not only the exposed tools. In write mode\n  it can use the bound lane's write tools; if that token is a master credential,\n  the host can also write through HTTP. Give the MCP process a scoped agent\n  credential and revoke it when the host is retired; the MCP surface is not a\n  containment for the token.\n- **Token placement.** ATWINTOLOGY_MCP_TOKEN belongs in the environment, not\n  in process arguments, which are visible to other local processes. An\n  environment variable is readable by the host and by other processes on the\n  same local account, so it is not a secret store. The server never logs the\n  token and never accepts it as a tool argument. A token known to a compromised\n  host is a bearer credential for its full authority.\n- **No transcript.** The MCP tools do not receive the"

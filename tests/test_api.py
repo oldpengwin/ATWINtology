@@ -751,3 +751,32 @@ def test_master_can_cross_owner_translate(tmp_path):
             assert payload["output"] == "blorp"
     finally:
         runtime.close()
+
+
+def test_ingest_provisional_terms_must_be_boolean(fake_runtime):
+    with serve(fake_runtime) as port:
+        status, _, payload, _ = request(
+            port,
+            "POST",
+            "/api/v1/ingest",
+            body={
+                "owner": "alice",
+                "text": "The quasar is bright.",
+                "provisional_terms": "false",
+            },
+        )
+        assert status == 400
+        assert "provisional_terms" in (payload.get("error", {}).get("message") or "")
+
+        for value in (None, True, False):
+            status, _, payload, _ = request(
+                port,
+                "POST",
+                "/api/v1/ingest",
+                body={
+                    "owner": "alice",
+                    "text": f"The quasar {value} is bright.",
+                    "provisional_terms": value,
+                },
+            )
+            assert status == 201, payload

@@ -2747,7 +2747,7 @@ class LexiconService:
             # The person's own vocabulary keeps surface terms by default; an
             # agent lane grows from definitions, not from every word the model
             # happened to use. Callers can override either way.
-            keep_provisional = author_kind == "human"
+            keep_provisional = inputs["kind"] == "human"
         if not keep_provisional:
             provisional_norms = {occurrence.norm for occurrence, _ in provisional}
             occurrence_items = {

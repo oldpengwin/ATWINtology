@@ -172,6 +172,19 @@ def test_provisional_terms_default_to_the_human_lane(fake_runtime):
     human = fake_runtime.retrieval.browse("alice", scope="human", limit=10)
     assert "nebula" not in {item["norm"] for item in human["items"]}
 
+    for offset, word, spelling in (
+        (4000, "quasar", "Human"),
+        (5000, "pulsar", None),
+    ):
+        service.ingest(
+            owner="alice",
+            text=f"The {word} is bright.",
+            author_kind=spelling,
+            observed_at=BASE + offset,
+        )
+        human = fake_runtime.retrieval.browse("alice", scope="human", limit=20)
+        assert word in {item["norm"] for item in human["items"]}
+
 
 def test_extraction_marks_inferred_definitions(tmp_path):
     chat = FakeChat(
