@@ -56,7 +56,7 @@ When an agent is behind the shared feed, the server refuses the write.
 
 - **It keeps the final say with you.** Agents cannot overwrite human definitions, and only a human can approve one.
 
-- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex, OpenCode and other MCP clients can connect.
+- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex, OpenCode and other MCP clients can connect. The DeepSeek Harness Cordis adapter runs on the same local server; no website is required.
 
 - **It sets up your agent in one command.** `atwintology install --model <model>` installs the skill and the always-loaded language rule, creates or reuses the token, and patches Claude Code, Cursor, Codex and OpenCode. It wires the agent's own lane for read, define and act by default; add `--read-only` to keep it read-only.
 

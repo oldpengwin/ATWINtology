@@ -62,7 +62,13 @@
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-2",
       "title": "You know what `safe` means here. Your agent should too.",
       "source": "Overview",
-      "text": "- **It keeps the final say with you.** Agents cannot overwrite human definitions, and only a human can approve one.\n\n- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex, OpenCode and other MCP clients can connect.\n\n- **It sets up your agent in one command.** atwintology install --model <model> installs the skill and the always-loaded language rule, creates or reuses the token, and patches Claude Code, Cursor, Codex and OpenCode. It wires the agent's own lane for read, define and act by default; add --read-only to keep it read-only.\n\n- **The graph is optional.** The core runs without RDF, OWL or SPARQL. Install the semantics extra when you want the graph.\n\nThe words are yours. So is the record.\n\nStart with the quickstart. The live site shows the grid and has a guide you can ask about the repository. Read the API. Free and open source (MIT).\n\n---"
+      "text": "- **It keeps the final say with you.** Agents cannot overwrite human definitions, and only a human can approve one.\n\n- **It fits the tools you already use.** CLI, local UI, HTTP API and MCP (Model Context Protocol). Claude, Cursor, Codex, OpenCode and other MCP clients can connect. The DeepSeek Harness Cordis adapter runs on the same local server; no website is required.\n\n- **It sets up your agent in one command.** atwintology install --model <model> installs the skill and the always-loaded language rule, creates or reuses the token, and patches Claude Code, Cursor, Codex and OpenCode. It wires the agent's own lane for read, define and act by default; add --read-only to keep it read-only.\n\n- **The graph is optional.** The core runs without RDF, OWL or SPARQL. Install the semantics extra when you want the graph.\n\nThe words are yours. So is the record."
+    },
+    {
+      "id": "overview-you-know-what-safe-means-here-your-agent-should-too-3",
+      "title": "You know what `safe` means here. Your agent should too.",
+      "source": "Overview",
+      "text": "Start with the quickstart. The live site shows the grid and has a guide you can ask about the repository. Read the API. Free and open source (MIT).\n\n---"
     },
     {
       "id": "overview-you-know-what-safe-means-here-your-agent-should-too-same-migration-twice",
